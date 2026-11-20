@@ -4,6 +4,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -30,30 +31,51 @@ MAX_CRASH_CHARS = 3000
 # package's chemotion_api comes from pip.
 PIP_ADVICE = (' with pip (release line XYZ is made for ELN X.Y.Z: pip install '
               '"chemotion-api==401.*" for 4.0.1, "chemotion-api==312.*" for 3.1.2)')
-# Version checks already made in this process: (url, installed release) -> warning.
-_version_checks: dict[tuple[str, str], str] = {}
+# Version checks already made in this process: (url, api_path, installed release) -> warning.
+_version_checks: dict[tuple[str, str, str], str] = {}
 
 
 class ChemotionVersionWarning(UserWarning):
     """The installed chemotion_api is not made for the server's ELN version."""
 
 
-def installed_release() -> str:
-    """The pip-installed chemotion_api as a release tag ("v401.1.1"), or ""."""
+def installed_release(api_path: str | os.PathLike | None = None) -> str:
+    """The pip-installed chemotion_api as a release tag ("v401.1.1"), or "".
+    `api_path`: judge the chemotion_api installed in that directory (its
+    dist-info, e.g. pip install --target) instead of this environment's."""
     from importlib import metadata
 
-    try:
-        return "v" + metadata.version("chemotion-api")
-    except metadata.PackageNotFoundError:
-        return ""
+    if api_path is None:
+        try:
+            return "v" + metadata.version("chemotion-api")
+        except metadata.PackageNotFoundError:
+            return ""
+    for dist in metadata.distributions(path=[str(api_path)]):
+        name = re.sub(r"[-_.]+", "-", dist.metadata["Name"] or "").lower()
+        if name == "chemotion-api" and dist.version:
+            return "v" + dist.version
+    return ""
 
 
-def version_warning(config: Config) -> str:
-    """The warning when the installed chemotion_api does not fit the ELN
-    version of `config.url` (its public /about page), else "" (also when the
-    server or the release list cannot be read). Cached per process."""
-    installed = installed_release()
-    key = (config.url, installed)
+def runner_env(api_path: str | os.PathLike | None) -> dict[str, str] | None:
+    """The runner's environment: None (inherit) without `api_path`, else a
+    copy of os.environ with `api_path` first on PYTHONPATH, so the runner
+    imports that chemotion_api (os.environ itself stays as it is)."""
+    if api_path is None:
+        return None
+    env = dict(os.environ)
+    rest = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = os.pathsep.join([str(api_path)] + [rest] * bool(rest))
+    return env
+
+
+def version_warning(config: Config, api_path: str | os.PathLike | None = None) -> str:
+    """The warning when the installed chemotion_api (the one in `api_path`
+    when given) does not fit the ELN version of `config.url` (its public
+    /about page), else "" (also when the server or the release list cannot
+    be read). Cached per process."""
+    installed = installed_release(api_path)
+    key = (config.url, str(api_path or ""), installed)
     if key in _version_checks:
         return _version_checks[key]
     try:
@@ -139,12 +161,17 @@ class ChemAssistent:
     ``check_version``: compare the installed chemotion_api with the server's
     ELN version (public /about page, the release list via git) and warn
     with a ChemotionVersionWarning on a mismatch (also in ``version_warning``).
+    ``api_path``: a directory with another chemotion_api (and its
+    dependencies), e.g. from ``pip install --target``; it is put first on
+    PYTHONPATH of the runner that executes the snippets (only in the
+    runner's environment, os.environ is not changed), and the version check
+    judges the chemotion_api installed there. None: this environment's.
     """
 
     def __init__(self, config: Config | str = "", *,
                  approve: Callable[[str, str], bool] | None = None, report_bugs: bool = False,
                  jupyter: bool = False, exchange_dir: str | os.PathLike | None = None,
-                 check_version: bool = True) -> None:
+                 check_version: bool = True, api_path: str | os.PathLike | None = None) -> None:
         if config == "":
             config = saved_config()
         if not isinstance(config, Config):
@@ -162,7 +189,8 @@ class ChemAssistent:
             exchange_dir = Path(exchange_dir) if exchange_dir else Path(tempfile.mkdtemp(prefix="chemassistent-"))
         self.jupyter = jupyter
         self.exchange_dir = Path(exchange_dir).expanduser().resolve() if jupyter else None
-        self.version_warning = version_warning(config) if check_version else ""
+        self.api_path = Path(api_path).expanduser().resolve() if api_path is not None else None
+        self.version_warning = version_warning(config, self.api_path) if check_version else ""
         if self.version_warning:
             warnings.warn(self.version_warning, ChemotionVersionWarning, stacklevel=2)
         self.conversations = Conversations(self)
@@ -235,7 +263,8 @@ class Conversation:
         try:
             process = subprocess.Popen([sys.executable, str(RUNNER)], stdin=subprocess.PIPE,
                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                       encoding="utf-8", start_new_session=not WINDOWS,
+                                       encoding="utf-8", env=runner_env(self._assistant.api_path),
+                                       start_new_session=not WINDOWS,
                                        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if WINDOWS else 0)
         except OSError as exc:
             return f"{FAILED_TEXT}\nCould not start the runner: {exc}"

@@ -310,7 +310,7 @@ def test_jupyter_conversation_shares_the_exchange_folder(fake_ai, config, runner
 def _versions(monkeypatch, eln, tags, installed="v401.1.1"):
     """The server runs ELN `eln`, git lists `tags`, pip installed `installed`."""
     monkeypatch.setattr(headless, "_version_checks", {})
-    monkeypatch.setattr(headless, "installed_release", lambda: installed)
+    monkeypatch.setattr(headless, "installed_release", lambda api_path=None: installed)
     monkeypatch.setattr(headless.api_versions, "server_eln_version", lambda url, verify: eln)
     monkeypatch.setattr(headless.api_versions, "list_tags", lambda timeout: tags)
 
@@ -347,3 +347,55 @@ def test_version_check_without_git_or_server(config, monkeypatch):
     _versions(monkeypatch, "", None)
     monkeypatch.setattr(headless.api_versions, "server_eln_version", unreachable)
     assert ChemAssistent(config).version_warning == ""
+
+
+def fake_site(root: Path, version: str = "401.1.1") -> Path:
+    """A `pip install --target` directory with a chemotion_api of `version`."""
+    (root / "chemotion_api").mkdir(parents=True)
+    (root / "chemotion_api" / "__init__.py").write_text("SITE = True\n", encoding="utf-8")
+    info = root / f"chemotion_api-{version}.dist-info"
+    info.mkdir()
+    (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: chemotion_api\nVersion: {version}\n",
+                                   encoding="utf-8")
+    return root
+
+
+def test_api_path_goes_first_on_the_runners_pythonpath(fake_ai, config, runner, tmp_path, monkeypatch):
+    site = fake_site(tmp_path / "site")
+    monkeypatch.setenv("PYTHONPATH", "/elsewhere")
+    before = dict(os.environ)
+    conv = ChemAssistent(config, approve=lambda p, c: True, api_path=site).conversations.new_conversation()
+    run_snippet(fake_ai, conv)
+    env = runner.calls[0][1]["env"]
+    assert env["PYTHONPATH"] == os.pathsep.join([str(site.resolve()), "/elsewhere"])
+    assert dict(os.environ) == before
+    # Without api_path the runner inherits the environment, as before.
+    conv = ChemAssistent(config, approve=lambda p, c: True).conversations.new_conversation()
+    run_snippet(fake_ai, conv)
+    assert runner.calls[1][1]["env"] is None
+
+
+def test_runner_env_imports_the_api_path_copy(tmp_path):
+    site = fake_site(tmp_path / "site")
+    done = subprocess.run([sys.executable, "-c", "import chemotion_api; print(chemotion_api.__file__)"],
+                          capture_output=True, text=True, env=headless.runner_env(site), cwd=tmp_path)
+    assert Path(done.stdout.strip()) == site / "chemotion_api" / "__init__.py", done.stderr
+    assert headless.runner_env(None) is None
+
+
+def test_installed_release_of_an_api_path(tmp_path):
+    assert headless.installed_release(fake_site(tmp_path / "site")) == "v401.1.1"
+    assert headless.installed_release(tmp_path / "empty") == ""
+
+
+def test_version_check_judges_the_api_path(config, monkeypatch, tmp_path):
+    """Per api_path its own release and cache entry: 312 fits ELN 3.1.2, 401 does not."""
+    monkeypatch.setattr(headless, "_version_checks", {})
+    monkeypatch.setattr(headless.api_versions, "server_eln_version", lambda url, verify: "3.1.2")
+    monkeypatch.setattr(headless.api_versions, "list_tags", lambda timeout: ["v401.1.1", "v312.1.1"])
+    old = fake_site(tmp_path / "312", "312.1.1")
+    new = fake_site(tmp_path / "401", "401.1.1")
+    assert ChemAssistent(config, api_path=old).version_warning == ""
+    with pytest.warns(headless.ChemotionVersionWarning, match="ELN 3.1.2"):
+        assert "v401.1.1" in ChemAssistent(config, api_path=new).version_warning
+    assert {key[1] for key in headless._version_checks} == {str(old.resolve()), str(new.resolve())}

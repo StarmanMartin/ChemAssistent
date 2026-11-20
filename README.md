@@ -715,6 +715,13 @@ release list via `git ls-remote` when git is there) and on a mismatch issues a
 `chemassistent.ChemotionVersionWarning` naming the pip command; the text is
 also in `assistant.version_warning`. `check_version=False` skips the check.
 
+Several assistants in one process may use different `chemotion_api`
+releases: install each into its own directory (`pip install --target
+<dir>/site "chemotion-api==312.*"`) and pass `ChemAssistent(...,
+api_path="<dir>/site")`. The snippets then run with that directory first on
+`PYTHONPATH` (only in the runner's environment; `os.environ` is not changed),
+and the version check judges the release installed there.
+
 The package includes a short API reference. To use a full generated workspace,
 set `CHEMASSISTENT_WORKSPACE` to its path before importing the package.
 Otherwise, a source checkout's or a Linux desktop install's workspace is used
