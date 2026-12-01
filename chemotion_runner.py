@@ -86,11 +86,20 @@ def login(instance, user: str, password: str, token: str = ""):
     token = (token or "").strip()
     if token:
         instance.login_token(token)
-        if instance._con.get(CURRENT_USER_PATH).status_code == 200:
+        try:
+            accepted = instance._con.get(CURRENT_USER_PATH).status_code == 200
+        except Exception:
+            # e.g. chemotion_api's TokenExpiredError for a JWT past its `exp`:
+            # refused like a 401 when there is a password to fall back to.
+            if not (user and password):
+                raise
+            accepted = False
+        if accepted:
             return instance
         if not (user and password):
             raise PermissionError("the Chemotion API token was refused")
-    # login() replaces the refused token with the one it gets for user/password.
+        # login() sends the session header: not with the refused token in it.
+        instance._con.reset_bearer_token()
     return instance.login(user, password)
 
 

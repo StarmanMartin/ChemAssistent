@@ -460,6 +460,7 @@ def test_export_overwrites(tmp_path):
 
 def test_windows_paths_are_scrubbed_with_either_separator_and_any_case():
     pattern = training.path_pattern(r"C:\Users\Ana Ölz\AppData")
-    for text in (r"C:\Users\Ana Ölz\AppData\x", "C:/Users/Ana Ölz/AppData/x", r"c:\users\ana ölz\appdata"):
+    for text in (r"C:\Users\Ana Ölz\AppData\x", "C:/Users/Ana Ölz/AppData/x", r"c:\users\ana ölz\appdata",
+                 json.dumps({"path": r"C:\Users\Ana Ölz\AppData\x"}, ensure_ascii=False)):
         assert pattern.search(text), text
     assert not training.path_pattern("/home/ana").search("/HOME/ana")  # POSIX paths keep their case

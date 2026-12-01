@@ -5,7 +5,7 @@ ExplorerProxy starts a new helper then).
 
 Line-delimited JSON (UTF-8) on stdin/stdout, one request at a time:
     request  {"id": n, "method": "collections" | "types" | "page" | "details" | "preview" | "download" | "ping", "args": [...],
-              "config": {"url", "user", "password", "verify_tls", "explorer_types"}}
+              "config": {"url", "user", "password", "chemotion_token", "verify_tls", "explorer_types"}}
     answer   {"id": n, "result": ...}  or  {"id": n, "error": "<text>", "kind": "explorer" | "bug"}
 "ping" answers with the installed chemotion_api's version (the Windows self-test).
 `config` comes with every request (the credentials never go on the command

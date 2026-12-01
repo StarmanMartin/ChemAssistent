@@ -107,6 +107,16 @@ class SettingsWindow(Gtk.Window):
         self.password = self._secret_entry(str(self.data.get("password", "")))
         row = self._add_row(grid, row, "Password", self.password)
 
+        if os.environ.get("CHEMOTION_PASSWORD"):
+            note = Gtk.Label(
+                label="CHEMOTION_PASSWORD is set in the environment and overrides this password.",
+                xalign=0,
+                wrap=True,
+            )
+            note.get_style_context().add_class("dim-label")
+            grid.attach(note, 1, row, 1, 1)
+            row += 1
+
         # The ELN API token (chemtoken_…): tried first; user and password are
         # then only the fallback (chemotion_runner.login()).
         self.chemotion_token = self._secret_entry(str(self.data.get("chemotion_token") or ""))
@@ -121,16 +131,6 @@ class SettingsWindow(Gtk.Window):
         note.get_style_context().add_class("dim-label")
         grid.attach(note, 1, row, 1, 1)
         row += 1
-
-        if os.environ.get("CHEMOTION_PASSWORD"):
-            note = Gtk.Label(
-                label="CHEMOTION_PASSWORD is set in the environment and overrides this password.",
-                xalign=0,
-                wrap=True,
-            )
-            note.get_style_context().add_class("dim-label")
-            grid.attach(note, 1, row, 1, 1)
-            row += 1
 
         # Passwords and tokens of all tabs (config.SECRET_KEYS).
         self.use_keyring = Gtk.Switch(halign=Gtk.Align.START)

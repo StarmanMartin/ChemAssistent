@@ -219,7 +219,7 @@ class Chemotion:
     def run(self, code: str, variables: dict) -> dict:
         """The runner's outcome: {ok, result, stdout, error}."""
         request = {"url": self.config.url, "user": self.config.user, "password": self.config.password,
-                   "verify_tls": self.config.verify_tls,
+                   "token": self.config.chemotion_token, "verify_tls": self.config.verify_tls,
                    "code": PRELUDE.format(variables=json.dumps(variables, ensure_ascii=False)) + code}
         process = subprocess.Popen([sys.executable, str(headless.RUNNER)], stdin=subprocess.PIPE,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
@@ -591,7 +591,7 @@ def build_config(args) -> Config:
     base = dataclasses.replace(base, github_token=github_token)
     base = _with_jupyter(base, args.jupyter)
     if args.no_chemotion:
-        return dataclasses.replace(base, url="", user="", password="")
+        return dataclasses.replace(base, url="", user="", password="", chemotion_token="")
     if args.saved_chemotion:
         if not base.url:
             raise SystemExit("--saved-chemotion: the app has no complete Chemotion settings")
@@ -600,8 +600,9 @@ def build_config(args) -> Config:
     if login is None:
         raise SystemExit("No Chemotion test instance login found (set CHEMOTION_TEST_CONFIG to chemotionapi's "
                          "tests/config.json), or use --saved-chemotion, or --no-chemotion for tasks without it.")
+    # The saved API token belongs to the saved ELN: never send it to the test instance.
     return dataclasses.replace(base, url=login["url"], user=login["user"], password=login["password"],
-                               verify_tls=True)
+                               chemotion_token="", verify_tls=True)
 
 
 def _git_commit() -> str:

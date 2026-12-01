@@ -181,7 +181,12 @@ class FakeConnection:
 
     def get(self, path):
         assert path == chemotion_runner.CURRENT_USER_PATH
+        if self._bearer_token == "expired-jwt":
+            raise RuntimeError("The login token expired")
         return type("Response", (), {"status_code": 200 if self._bearer_token in self.accepted else 401})()
+
+    def reset_bearer_token(self):
+        self._bearer_token = None
 
 
 class FakeInstance:
@@ -195,7 +200,7 @@ class FakeInstance:
         return self
 
     def login(self, user, password):
-        self.calls.append(("password", user))
+        self.calls.append(("password", user, self._con._bearer_token))
         if password != "pw":
             raise PermissionError("wrong")
         self._con._bearer_token = "jwt-from-password"
@@ -211,8 +216,16 @@ def test_login_tries_the_token_first():
 def test_login_falls_back_to_the_password_when_the_token_is_refused():
     instance = FakeInstance()
     chemotion_runner.login(instance, "u", "pw", "chemtoken_bad")
-    assert instance.calls == ["token", ("password", "u")]
+    assert instance.calls == ["token", ("password", "u", None)]  # not sent with the refused token
     assert instance._con._bearer_token == "jwt-from-password"
+
+
+def test_an_expired_token_falls_back_to_the_password():
+    instance = FakeInstance()
+    chemotion_runner.login(instance, "u", "pw", "expired-jwt")
+    assert instance.calls == ["token", ("password", "u", None)]
+    with pytest.raises(RuntimeError):
+        chemotion_runner.login(FakeInstance(), "", "", "expired-jwt")
 
 
 def test_a_refused_token_without_a_password_is_a_login_error():
@@ -223,4 +236,4 @@ def test_a_refused_token_without_a_password_is_a_login_error():
 def test_login_without_a_token_uses_user_and_password():
     instance = FakeInstance()
     chemotion_runner.login(instance, "u", "pw", "  ")
-    assert instance.calls == [("password", "u")]
+    assert instance.calls == [("password", "u", None)]

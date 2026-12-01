@@ -56,7 +56,7 @@ PSEUDO_TYPES = {"generic_element"}
 SHARED_LABEL = "Shared with me"
 ALL_LABEL = "All"
 
-NOT_CONFIGURED = "Chemotion is not set up yet: enter URL, user and password in the settings."
+NOT_CONFIGURED = "Chemotion is not set up yet: enter URL and an API token or user and password in the settings."
 LOGIN_FAILED = "Login to Chemotion failed: check the API token or user and password in the settings."
 
 
@@ -145,7 +145,7 @@ def type_label(name: str, types: dict[str, dict]) -> str:
 
 class ExplorerSource:
     """Logs in on the first request with fresh credentials (`load_config`),
-    again after a 401 or when URL, user, password or TLS setting changed."""
+    again after a 401 or when URL, user, password, API token or TLS setting changed."""
 
     def __init__(self, load_config: Callable[[], Any] | None = None,
                  instance_factory: Callable[..., Any] | None = None,

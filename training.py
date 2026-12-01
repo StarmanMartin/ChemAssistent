@@ -212,10 +212,11 @@ def clear() -> int:
 def path_pattern(text: str) -> re.Pattern:
     """A folder as a pattern. A Windows path (with "\\") also matches with "/"
     as separator and in any case, as Windows reads it: models and users often
-    write C:/Users/… (the Go export does the same)."""
+    write C:/Users/… (the Go export does the same). A separator may also be
+    doubled, as in JSON text (tool-call arguments, results): C:\\\\Users."""
     if "\\" not in text:
         return re.compile(re.escape(text))
-    return re.compile(r"[\\/]".join(re.escape(part) for part in text.split("\\")), re.I)
+    return re.compile(r"[\\/]+".join(re.escape(part) for part in text.split("\\")), re.I)
 
 
 class Scrubber:

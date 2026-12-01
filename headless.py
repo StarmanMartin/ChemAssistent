@@ -131,7 +131,7 @@ def saved_config() -> Config:
     if raw.keyring_problem:
         missing = []
         if not (os.environ.get("CHEMOTION_PASSWORD") or raw.get("password") or raw.get("chemotion_token")):
-            missing.append("the Chemotion password (or set CHEMOTION_PASSWORD)")
+            missing.append("the Chemotion API token or password (or set CHEMOTION_PASSWORD)")
         if agent_of(raw) == "api" and not ai_token(raw):
             missing.append(f"the AI token (or set {AI_TOKEN_ENV})")
         if missing:
