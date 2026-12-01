@@ -69,9 +69,10 @@ func TestRunSequenceAndResult(t *testing.T) {
 	if !strings.Contains(prov, `"402.0.1"`) || !strings.Contains(prov, "900") {
 		t.Fatalf("provision cell: %s", prov)
 	}
-	// the second run: nothing is defined, set up or logged in again
+	// the second run: nothing is defined or set up again, but the credentials go along again
+	// (the kernel keeps only a hash and decides itself whether to log in)
 	rt.Run(context.Background(), request("result = 2"))
-	if got := names(k); len(got) != len(want)+1 || got[len(got)-1] != "_ca_run" {
+	if got := names(k); len(got) != len(want)+2 || got[len(got)-2] != "_ca_login" || got[len(got)-1] != "_ca_run" {
 		t.Fatalf("calls after the second run: %v", got)
 	}
 }
@@ -103,36 +104,43 @@ func TestCredentialsOnlyInTheSilentLogin(t *testing.T) {
 	}
 }
 
-func TestLoginAgainWhenCredentialsChange(t *testing.T) {
+func TestCredentialsGoWithEveryRun(t *testing.T) {
 	k := goodKernel(nil)
 	rt := newRT(k)
-	count := func() int {
-		n := 0
-		for _, name := range names(k) {
-			if name == "_ca_login" {
-				n++
+	var sent []map[string]any
+	collect := func() {
+		sent = nil
+		for _, c := range k.snapshot() {
+			if fn(c.Code) == "_ca_login" {
+				sent = append(sent, decodeArg(t, c.Code))
 			}
 		}
-		return n
 	}
 	rt.Run(context.Background(), request("1"))
 	rt.Run(context.Background(), request("2"))
-	if count() != 1 {
-		t.Fatalf("logins: %d", count())
-	}
 	changed := request("3")
 	changed.Password = "other"
-	rt.Run(context.Background(), changed)
-	rt.Run(context.Background(), changed)
-	if count() != 2 {
-		t.Fatalf("logins: %d", count())
-	}
 	changed.Token = ""
-	rt.Run(context.Background(), changed)
 	changed.VerifyTLS = false
 	rt.Run(context.Background(), changed)
-	if count() != 4 {
-		t.Fatalf("logins: %d", count())
+	collect()
+	if len(sent) != 3 {
+		t.Fatalf("logins: %d", len(sent))
+	}
+	if sent[0]["password"] != "s3cret-pw" || sent[1]["password"] != "s3cret-pw" ||
+		sent[2]["password"] != "other" || sent[2]["token"] != "" || sent[2]["verify_tls"] != false {
+		t.Fatalf("%v", sent)
+	}
+	// the login always comes right before its snippet, and nothing but the login cell carries credentials
+	got := names(k)
+	for i, n := range got {
+		if n == "_ca_run" && got[i-1] != "_ca_login" {
+			t.Fatalf("run without login: %v", got)
+		}
+	}
+	// the kernel side hashes the same fields the same way regardless of Go (see _ca_hash)
+	if !strings.Contains(PySource("preamble.py"), "def _ca_hash(") || strings.Contains(PySource("preamble.py"), "_ca_creds") {
+		t.Fatal("preamble.py must hash the credentials and not keep them")
 	}
 }
 
@@ -279,12 +287,12 @@ func TestTimeoutInterrupts(t *testing.T) {
 	if k.interrupts != 1 || k.restarts != 0 {
 		t.Fatalf("interrupts %d restarts %d", k.interrupts, k.restarts)
 	}
-	// login and kernel survive: the next snippet is just a run
+	// the kernel survives: the next snippet is a login (credentials, the kernel hashes) and a run
 	before := len(k.snapshot())
 	if res := rt.Run(context.Background(), request("fast")); !res.OK {
 		t.Fatalf("%+v", res)
 	}
-	if names(k)[before] != "_ca_run" || len(k.snapshot()) != before+1 {
+	if names(k)[before] != "_ca_login" || names(k)[before+1] != "_ca_run" || len(k.snapshot()) != before+2 {
 		t.Fatalf("%v", names(k))
 	}
 }
