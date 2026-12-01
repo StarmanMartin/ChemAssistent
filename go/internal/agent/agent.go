@@ -1,0 +1,801 @@
+package agent
+
+// The agent loop: a port of agent.py's class Agent. One Agent is one
+// conversation. Send/Retry run in the caller's goroutine (the app starts them
+// in one, like Python's worker thread) and report through OnEvent:
+//
+//	("text", string)     streamed answer text
+//	("thinking", nil)    the model reasons before answering
+//	("tool", string)     a read-only tool ran (summary)
+//	("image", map)       view_page showed the model an image: summary, data
+//	                     ([]byte), mime, path
+//	("status", string)   a longer wait (MCP servers starting)
+//	("warning", string)  something the user should know (MCP start problem,
+//	                     a model that cannot see images)
+//	("done", nil)        the answer to this message is complete
+//	("error", string)
+//	("stopped", nil)     Cancel ended the turn
+//
+// Cancel may be called from any goroutine.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"github.com/StarmanMartin/ChemAssistent/go/internal/config"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/paths"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/tools"
+)
+
+// Executor runs the code of execute_python (target "chemotion"),
+// execute_jupyter ("jupyter"), start_jupyter_job ("job") and the MCP tools
+// ("mcp" with tool = the agent's tool name; "mcp-add"/"mcp-remove" for the
+// admin tools, code = the settings entry / {"name": ...} as JSON). It asks the
+// user (or the approval function), runs the code and returns the text for the
+// model; it must return when ctx is cancelled.
+type Executor interface {
+	Execute(ctx context.Context, purpose, code, target, tool string) string
+}
+
+// ExecutorFunc is an Executor as a function.
+type ExecutorFunc func(ctx context.Context, purpose, code, target, tool string) string
+
+// Execute calls f.
+func (f ExecutorFunc) Execute(ctx context.Context, purpose, code, target, tool string) string {
+	return f(ctx, purpose, code, target, tool)
+}
+
+// MCPHub is the conversation's MCP servers (mcp_client.McpHub).
+type MCPHub interface {
+	// Waiting reports whether servers still have to be started.
+	Waiting() bool
+	// Start starts them and returns one problem text per failure.
+	Start(ctx context.Context) []string
+	// OpenAITools are the servers' tools in the OpenAI form (names "mcp__<server>__<tool>").
+	OpenAITools() []map[string]any
+	// Has reports whether name is one of them.
+	Has(name string) bool
+	// Describe is the answer of list_mcp_servers.
+	Describe() string
+}
+
+// Options configure an Agent. Python takes a Config and module globals; here
+// everything is a value.
+type Options struct {
+	// Client is the endpoint (URL, token, transport); nil = built from URL/Token.
+	Client     *Client
+	URL, Token string
+	Model      string
+	// SystemPrompt is the first message.
+	SystemPrompt string
+	// Execute runs code (see Executor).
+	Execute Executor
+	// OnEvent receives the events listed above (may be nil).
+	OnEvent func(kind string, data any)
+	// AutoRun is the auto-run mode (off, readonly, always); unknown = off.
+	AutoRun string
+	// Exchange is the conversation's exchange folder; non-empty = JupyterLab is on.
+	Exchange string
+	// Jobs is the text of the jupyter_jobs tool (nil: the tool is unknown).
+	Jobs func() string
+	// Headless: no save_lesson, no job tools, the approval function decides.
+	Headless bool
+	// MCP is the conversation's hub (nil = none).
+	MCP MCPHub
+	// Vision: whether the model takes images; nil = unknown (treated as yes
+	// until the server refuses one).
+	Vision *bool
+	// Workspace is the workspace the file tools read; SkillsDir the app's own
+	// skills (readable with JupyterLab on); HistoryAccess/HistoryDir the saved
+	// conversations (HistoryDir "" = paths.HistoryDir()).
+	Workspace, SkillsDir string
+	HistoryAccess        bool
+	HistoryDir           string
+	// Developer is the developer mode (report_api_bug is offered).
+	Developer bool
+	// ExtraBody is merged into every request (evals: {"cache": {"no-cache": true}}).
+	ExtraBody map[string]any
+	// ReportOrigin names who found a reported bug (evals set their own).
+	ReportOrigin string
+	// MaxRounds overrides tools.MaxRounds (tests).
+	MaxRounds int
+
+	// Lessons is the save_lesson tool: args = the call's arguments (key, topic,
+	// text, remove); returns the answer. A text starting with "Lesson " (saved or
+	// removed) also becomes a "tool" event. Wire: tools' SaveLesson handler.
+	// nil = the tool is unknown.
+	Lessons func(args map[string]any) string
+	// ReportAPIBug is the report_api_bug tool (only with Developer): args =
+	// title, description; origin = ReportOrigin. nil = unknown.
+	ReportAPIBug func(args map[string]any, origin string) string
+}
+
+// Agent is one conversation.
+type Agent struct {
+	opts   Options
+	client *Client
+
+	mu            sync.Mutex // guards the fields below
+	messages      []Message
+	usage         []UsageEntry
+	model         string
+	vision        *bool
+	autoRun       string
+	tools         []tools.Tool
+	mcpAdmin      bool
+	failedRun     bool
+	busy          bool
+	attachments   []string
+	pending       []PendingImage
+	callID        string
+	sandbox       *tools.Sandbox
+	jupyter       bool
+	dropReasoning bool
+
+	cancelMu  sync.Mutex
+	cancelFn  context.CancelFunc
+	cancelled atomic.Bool
+}
+
+// New starts a conversation with the system prompt as its first message.
+func New(o Options) *Agent {
+	a := &Agent{opts: o, model: o.Model, vision: o.Vision, jupyter: o.Exchange != ""}
+	a.client = o.Client
+	if a.client == nil {
+		a.client = &Client{URL: o.URL, Token: o.Token}
+	}
+	a.autoRun = validMode(o.AutoRun)
+	a.tools = a.buildTools()
+	a.messages = []Message{{"role": "system", "content": o.SystemPrompt}}
+	historyDir := o.HistoryDir
+	if historyDir == "" && o.HistoryAccess {
+		historyDir = paths.HistoryDir()
+	}
+	a.sandbox = tools.NewSandbox(o.Workspace, o.SkillsDir, o.HistoryAccess, historyDir)
+	if o.Exchange != "" {
+		os.MkdirAll(o.Exchange, 0o755)
+		a.sandbox.AddRoot(o.Exchange)
+		// The calculation skills are about execute_jupyter code.
+		if o.SkillsDir != "" {
+			if info, err := os.Stat(o.SkillsDir); err == nil && info.IsDir() {
+				a.sandbox.AddRoot(o.SkillsDir)
+			}
+		}
+	}
+	return a
+}
+
+func validMode(mode string) string {
+	for _, m := range config.AutoRunModes {
+		if m == mode {
+			return mode
+		}
+	}
+	return "off"
+}
+
+// buildTools is the tool list for the current mode and vision (a.mu held or
+// not yet shared).
+func (a *Agent) buildTools() []tools.Tool {
+	return tools.BuildTools(tools.Options{Mode: a.autoRun, Jupyter: a.jupyter, Developer: a.opts.Developer,
+		Headless: a.opts.Headless, Vision: a.vision == nil || *a.vision})
+}
+
+func (a *Agent) emit(kind string, data any) {
+	if a.opts.OnEvent != nil {
+		a.opts.OnEvent(kind, data)
+	}
+}
+
+// SetAutoRun switches the auto-run mode mid-conversation (the header menu);
+// the changed tool description goes out with the next request.
+func (a *Agent) SetAutoRun(mode string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.autoRun = validMode(mode)
+	a.tools = a.buildTools()
+}
+
+// SetModel switches the model mid-conversation; the next request uses it.
+// Reasoning only goes back to the model that wrote it (DeepSeek wants it,
+// other backends may refuse the field); the loop drops it before the next request.
+func (a *Agent) SetModel(model string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.model = model
+	a.dropReasoning = true
+}
+
+// Model is the current model.
+func (a *Agent) Model() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.model
+}
+
+// SetVision tells whether the current model takes images (the app learns it
+// with the model list, possibly after the conversation started).
+func (a *Agent) SetVision(vision *bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.setVision(vision)
+}
+
+func (a *Agent) setVision(vision *bool) {
+	a.vision = vision
+	a.tools = a.buildTools()
+}
+
+// Vision is what the agent knows about image support (nil = unknown).
+func (a *Agent) Vision() *bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.vision
+}
+
+// Messages is a copy of the message list (the messages themselves are shared).
+func (a *Agent) Messages() []Message {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]Message(nil), a.messages...)
+}
+
+// Usage is one entry per chat completion so far.
+func (a *Agent) Usage() []UsageEntry {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]UsageEntry(nil), a.usage...)
+}
+
+// CurrentCallID is the id of the tool call being dispatched ("" outside a call).
+func (a *Agent) CurrentCallID() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.callID
+}
+
+// Busy reports whether a turn is running.
+func (a *Agent) Busy() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.busy
+}
+
+// Roots are what the file tools may read.
+func (a *Agent) Roots() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]string(nil), a.sandbox.Roots...)
+}
+
+// Attachments are the files and folders the user attached (a part of Roots);
+// the app saves them with the conversation.
+func (a *Agent) Attachments() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]string(nil), a.attachments...)
+}
+
+// ToolDefinitions are what the next request offers: the built-in tools, the MCP
+// servers' and, in a "/mcp" turn, the MCP admin tools (current_tools).
+func (a *Agent) ToolDefinitions() []tools.Tool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.currentTools()
+}
+
+func (a *Agent) currentTools() []tools.Tool {
+	list := append([]tools.Tool(nil), a.tools...)
+	if a.opts.MCP != nil {
+		list = append(list, a.opts.MCP.OpenAITools()...)
+		if a.mcpAdmin {
+			list = append(list, tools.MCPAdminTools()...)
+		}
+	}
+	return list
+}
+
+func resolvePath(p string) string {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		abs = p
+	}
+	if r, err := filepath.EvalSymlinks(abs); err == nil {
+		return r
+	}
+	return abs
+}
+
+// attach makes a file or folder readable from now on (a.mu held).
+func (a *Agent) attach(path string) {
+	for _, root := range a.sandbox.Roots {
+		if root == path {
+			return
+		}
+	}
+	a.sandbox.AddRoot(path)
+	a.attachments = append(a.attachments, path)
+}
+
+// Restore continues a saved conversation (history): its messages after the
+// current system prompt, and the attachments that still exist.
+func (a *Agent) Restore(messages []Message, roots []string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.messages = a.messages[:1:1]
+	for _, m := range messages {
+		if m != nil && m["role"] != "system" {
+			a.messages = append(a.messages, m)
+		}
+	}
+	for _, item := range roots {
+		if _, err := os.Stat(item); err == nil {
+			a.attach(resolvePath(item))
+		}
+	}
+	a.closeOpenCalls()
+}
+
+// ToMessages converts decoded JSON (history.Load's messages) into messages.
+func ToMessages(v any) []Message {
+	switch x := v.(type) {
+	case []Message:
+		return x
+	case []any:
+		out := make([]Message, 0, len(x))
+		for _, item := range x {
+			if m, ok := item.(map[string]any); ok {
+				out = append(out, m)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+// Cancel ends the running turn: the HTTP stream is closed and a waiting
+// Execute returns. Safe from any goroutine; a turn that has not started is
+// not affected (Send/Retry clear it).
+func (a *Agent) Cancel() {
+	a.cancelMu.Lock()
+	defer a.cancelMu.Unlock()
+	a.cancelled.Store(true)
+	if a.cancelFn != nil {
+		a.cancelFn()
+	}
+}
+
+// Cancelled reports whether Cancel was called since the turn began.
+func (a *Agent) Cancelled() bool { return a.cancelled.Load() }
+
+// begin clears the cancel state and makes the turn's context.
+func (a *Agent) begin() context.Context {
+	a.cancelMu.Lock()
+	defer a.cancelMu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	a.cancelFn = cancel
+	a.cancelled.Store(false)
+	return ctx
+}
+
+// Send adds the user's message (with the attachments' note) and runs the turn
+// in the caller's goroutine. attachments are files and folders the user attached.
+func (a *Agent) Send(text string, attachments []string) { a.send(text, attachments, false) }
+
+// SendMCPAdmin is Send for a message that started with "/mcp" (tools.MCPCommand):
+// the MCP admin tools are offered in this turn.
+func (a *Agent) SendMCPAdmin(text string, attachments []string) { a.send(text, attachments, true) }
+
+func (a *Agent) send(text string, attachments []string, mcpAdmin bool) {
+	ctx := a.begin()
+	a.mu.Lock()
+	a.busy = true
+	a.failedRun = false
+	a.mcpAdmin = mcpAdmin
+	var lines []string
+	for _, item := range attachments {
+		path := resolvePath(item)
+		if _, err := os.Stat(path); err == nil {
+			a.attach(path)
+			lines = append(lines, tools.DescribeAttachment(path))
+		}
+	}
+	if len(lines) > 0 {
+		text += tools.AttachmentNote + strings.Join(lines, "\n")
+	}
+	a.messages = append(a.messages, Message{"role": "user", "content": text})
+	a.mu.Unlock()
+	a.run(ctx)
+}
+
+// Retry repeats the request after an error: the messages end with the user's
+// message or with tool results, which still wait for an answer.
+func (a *Agent) Retry() {
+	ctx := a.begin()
+	a.mu.Lock()
+	a.busy = true
+	a.mu.Unlock()
+	a.run(ctx)
+}
+
+func (a *Agent) startMCP(ctx context.Context) {
+	hub := a.opts.MCP
+	if hub == nil || !hub.Waiting() {
+		return
+	}
+	a.emit("status", "Starting the MCP servers…")
+	for _, problem := range hub.Start(ctx) {
+		a.emit("warning", problem)
+	}
+}
+
+func (a *Agent) maxRounds() int {
+	if a.opts.MaxRounds > 0 {
+		return a.opts.MaxRounds
+	}
+	return tools.MaxRounds
+}
+
+func (a *Agent) run(ctx context.Context) {
+	defer func() {
+		a.cancelMu.Lock()
+		if a.cancelFn != nil {
+			a.cancelFn()
+		}
+		a.cancelMu.Unlock()
+		a.mu.Lock()
+		a.pending = nil // a cancelled round's images go nowhere
+		a.busy = false
+		a.mu.Unlock()
+	}()
+	defer func() {
+		// A bug must not leave the panel waiting forever.
+		if r := recover(); r != nil {
+			a.mu.Lock()
+			a.closeOpenCalls()
+			a.mu.Unlock()
+			a.emit("error", fmt.Sprintf("panic: %v", r))
+		}
+	}()
+
+	a.startMCP(ctx)
+	for round := 0; round < a.maxRounds(); round++ {
+		message, err := a.complete(ctx)
+		if err != nil && !IsStopped(err) {
+			a.mu.Lock()
+			a.closeOpenCalls()
+			a.mu.Unlock()
+			if a.Cancelled() {
+				a.emit("stopped", nil)
+			} else {
+				a.emit("error", err.Error())
+			}
+			return
+		}
+		if err != nil || a.Cancelled() {
+			break
+		}
+		calls := toolCallsOf(message)
+		if len(calls) == 0 {
+			a.emit("done", nil)
+			return
+		}
+		for _, call := range calls {
+			if a.Cancelled() {
+				break
+			}
+			a.runTool(ctx, call)
+		}
+		if a.Cancelled() {
+			break
+		}
+		a.addImages()
+		if round == a.maxRounds()-1 {
+			a.mu.Lock()
+			a.messages = append(a.messages, Message{"role": "user", "content": tools.StoppedNote})
+			a.mu.Unlock()
+			a.emit("error", fmt.Sprintf("Stopped after %d tool rounds. Send a message to continue.", a.maxRounds()))
+			return
+		}
+	}
+	a.mu.Lock()
+	a.closeOpenCalls()
+	a.mu.Unlock()
+	a.emit("stopped", nil)
+}
+
+// toolCallsOf are a message's tool calls, whether live ([]Message) or loaded
+// from the history ([]any).
+func toolCallsOf(message Message) []Message {
+	switch calls := message["tool_calls"].(type) {
+	case []Message:
+		return calls
+	case []any:
+		out := make([]Message, 0, len(calls))
+		for _, c := range calls {
+			if m, ok := c.(map[string]any); ok {
+				out = append(out, m)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+// addImages appends view_page's images of this round as one user message
+// after the tool answers (a message between them would break the tool calls).
+func (a *Agent) addImages() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if message := ImagesMessage(a.pending); message != nil {
+		a.messages = append(a.messages, message)
+	}
+	a.pending = nil
+}
+
+// closeOpenCalls answers every tool call without an answer, or the next
+// request is refused (a.mu held).
+func (a *Agent) closeOpenCalls() {
+	answered := map[string]bool{}
+	for _, message := range a.messages {
+		if message["role"] == "tool" {
+			answered[pyStr(message["tool_call_id"])] = true
+		}
+	}
+	for _, message := range append([]Message(nil), a.messages...) {
+		for _, call := range toolCallsOf(message) {
+			id := pyStr(call["id"])
+			if !answered[id] {
+				a.messages = append(a.messages, Message{"role": "tool", "tool_call_id": call["id"],
+					"content": "Not run: the user stopped the assistant."})
+			}
+		}
+	}
+}
+
+// imagesRefused: the server refused the request because the model takes no
+// images: drop them, switch view_page off for this conversation and say so.
+func (a *Agent) imagesRefused(err error) bool {
+	a.mu.Lock()
+	if !ImagesRefused(err, a.messages) {
+		a.mu.Unlock()
+		return false
+	}
+	a.messages = WithoutImages(a.messages, NoImagesWhy)
+	off := false
+	a.setVision(&off)
+	a.mu.Unlock()
+	a.emit("warning", "This model cannot see images; view_page is off for this conversation.")
+	return true
+}
+
+func (a *Agent) request() Request {
+	return Request{Model: a.model, Messages: RequestMessages(a.messages), Tools: a.currentTools(), ExtraBody: a.opts.ExtraBody}
+}
+
+// complete is one streamed chat completion; it appends the assistant message
+// to the history (also a partial one when a cancel ended the stream).
+func (a *Agent) complete(ctx context.Context) (Message, error) {
+	a.mu.Lock()
+	if a.dropReasoning {
+		a.dropReasoning = false
+		for _, message := range a.messages {
+			delete(message, "reasoning_content")
+		}
+	}
+	PruneImages(a.messages, a.vision)
+	req := a.request()
+	a.mu.Unlock()
+
+	result, err := a.client.Complete(ctx, req, a.emit)
+	if err != nil && !IsStopped(err) && a.imagesRefused(err) {
+		a.mu.Lock()
+		req = a.request()
+		a.mu.Unlock()
+		result, err = a.client.Complete(ctx, req, a.emit)
+	}
+	if result != nil {
+		a.mu.Lock()
+		a.usage = append(a.usage, result.Entry)
+		if result.Keep() {
+			a.messages = append(a.messages, result.Message)
+		}
+		a.mu.Unlock()
+	}
+	if result == nil {
+		return nil, err
+	}
+	return result.Message, err
+}
+
+// decodeArguments parses a call's arguments (numbers as json.Number).
+func decodeArguments(raw string) (map[string]any, error) {
+	if raw == "" {
+		raw = "{}"
+	}
+	value, err := decodeValue(raw)
+	if err != nil {
+		return nil, err
+	}
+	obj, ok := value.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("not an object")
+	}
+	return obj, nil
+}
+
+func decodeValue(raw string) (any, error) {
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, err
+	}
+	if dec.More() {
+		return nil, fmt.Errorf("extra data")
+	}
+	return v, nil
+}
+
+func (a *Agent) runTool(ctx context.Context, call Message) {
+	function := asMap(call["function"])
+	name := pyStr(function["name"])
+	rawArguments := pyStr(function["arguments"])
+	var result string
+	arguments, err := decodeArguments(rawArguments)
+	if err != nil {
+		result = fmt.Sprintf("Invalid JSON arguments (%s); call %s again with a JSON object.", err, name)
+	} else {
+		a.mu.Lock()
+		a.callID = ""
+		if truthy(call["id"]) {
+			a.callID = pyStr(call["id"])
+		}
+		a.mu.Unlock()
+		func() {
+			defer func() {
+				a.mu.Lock()
+				a.callID = ""
+				a.mu.Unlock()
+			}()
+			result = a.dispatch(ctx, name, arguments, rawArguments)
+		}()
+	}
+	a.mu.Lock()
+	a.messages = append(a.messages, Message{"role": "tool", "tool_call_id": call["id"], "content": result})
+	a.mu.Unlock()
+}
+
+// argString is str(arguments.get(key) or "").
+func argString(arguments map[string]any, key string) string {
+	if v := arguments[key]; truthy(v) {
+		return pyStr(v)
+	}
+	return ""
+}
+
+func (a *Agent) execute(ctx context.Context, purpose, code, target, tool string) string {
+	if a.opts.Execute == nil {
+		return "Error: no executor is configured."
+	}
+	return a.opts.Execute.Execute(ctx, purpose, code, target, tool)
+}
+
+func (a *Agent) dispatch(ctx context.Context, name string, arguments map[string]any, raw string) string {
+	hub := a.opts.MCP
+	a.mu.Lock()
+	vision := a.vision
+	mcpAdmin := a.mcpAdmin
+	a.mu.Unlock()
+	if raw == "" {
+		raw = "{}"
+	}
+
+	target := ""
+	switch {
+	case name == "execute_python":
+		target = "chemotion"
+	case a.jupyter && name == "execute_jupyter":
+		target = "jupyter"
+	case a.jupyter && name == "start_jupyter_job":
+		target = "job"
+	}
+	if target != "" {
+		code := argString(arguments, "code")
+		if strings.TrimSpace(code) == "" {
+			return "No code given."
+		}
+		answer := a.execute(ctx, argString(arguments, "purpose"), code, target, "")
+		if strings.Contains(answer, tools.FailedText) {
+			a.mu.Lock()
+			a.failedRun = true
+			a.mu.Unlock()
+		} else if strings.Contains(answer, tools.RanText) {
+			a.mu.Lock()
+			reminder := a.failedRun
+			a.failedRun = false // one reminder per fixed failure
+			a.mu.Unlock()
+			if reminder && !a.opts.Headless {
+				answer += "\n\n" + tools.LessonReminder
+			}
+		}
+		return answer
+	}
+	if hub != nil && strings.HasPrefix(name, tools.MCPToolPrefix) && hub.Has(name) {
+		return a.execute(ctx, tools.ToolSummary(name, arguments), tools.IndentJSON(raw), "mcp", name)
+	}
+	if hub != nil && mcpAdmin && tools.IsMCPAdminTool(name) {
+		switch name {
+		case "list_mcp_servers":
+			a.emit("tool", tools.ToolSummary(name, arguments))
+			return hub.Describe()
+		case "add_mcp_server":
+			return a.execute(ctx, tools.ToolSummary(name, arguments), tools.MCPServerEntryJSON(raw), "mcp-add", "")
+		}
+		return a.execute(ctx, tools.ToolSummary(name, arguments),
+			pyDumps(map[string]any{"name": argString(arguments, "name")}), "mcp-remove", "")
+	}
+	if name == "jupyter_jobs" && a.jupyter && a.opts.Jobs != nil {
+		text := a.opts.Jobs()
+		a.emit("tool", tools.ToolSummary(name, arguments))
+		return text
+	}
+	if name == "save_lesson" && !a.opts.Headless && a.opts.Lessons != nil {
+		text := a.opts.Lessons(arguments)
+		if strings.HasPrefix(text, "Lesson ") { // saved or removed; refusals stay out of the chat
+			a.emit("tool", tools.ToolSummary(name, arguments))
+		}
+		return text
+	}
+	if name == "report_api_bug" && a.opts.Developer && a.opts.ReportAPIBug != nil {
+		a.emit("tool", tools.ToolSummary(name, arguments))
+		return a.opts.ReportAPIBug(arguments, a.opts.ReportOrigin)
+	}
+	switch {
+	case name == "view_page" && (vision == nil || *vision):
+		a.mu.Lock()
+		full := len(a.pending) >= MaxInlineImages
+		a.mu.Unlock()
+		if full {
+			return fmt.Sprintf("Not shown: at most %d images per step. Look at the others in the next step.", MaxInlineImages)
+		}
+		answer := a.sandbox.Call(name, arguments)
+		if answer.Image == nil {
+			return answer.Text
+		}
+		region := "full"
+		if truthy(arguments["region"]) {
+			region = pyStr(arguments["region"])
+		}
+		a.mu.Lock()
+		a.pending = append(a.pending, PendingImage{DataURL: answer.Image.DataURL(), Path: answer.Path,
+			Page: arguments["page"], Region: region})
+		a.mu.Unlock()
+		a.emit("image", map[string]any{"summary": tools.ToolSummary(name, arguments), "data": answer.Image.Data,
+			"mime": answer.Image.Mime, "path": answer.Path})
+		return answer.Text
+	case name == "read_file" || name == "grep" || name == "list_files":
+		answer := a.sandbox.Call(name, arguments)
+		if !strings.HasPrefix(answer.Text, "Error: ") {
+			a.emit("tool", tools.ToolSummary(name, arguments))
+		}
+		return answer.Text
+	}
+	a.mu.Lock()
+	var names []string
+	for _, tool := range a.currentTools() {
+		names = append(names, tools.ToolName(tool))
+	}
+	a.mu.Unlock()
+	hint := ""
+	if tools.IsMCPAdminTool(name) {
+		hint = " MCP servers can only be added or removed in a turn whose message starts with /mcp; tell the user to write one."
+	}
+	return fmt.Sprintf("There is no tool %s. Use one of: %s.%s", name, strings.Join(names, ", "), hint)
+}
