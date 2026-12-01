@@ -11,8 +11,8 @@ func TestQuoteLikePythonRepr(t *testing.T) {
 		{"a'b\"c", `'a\'b"c'`},
 		{"a\\b\n\t", `'a\\b\n\t'`},
 		{"\x00\x7f", `'\x00\x7f'`},
-		{"Ölz ü", "'Ölz ü'"},
-		{" ", `' '`},
+		{"\u00d6lz \u00fc", "'\u00d6lz \u00fc'"},
+		{"\u2028", "'" + `\u2028` + "'"}, // repr escapes U+2028 (LINE SEPARATOR)
 		{"\U0001f600", "'\U0001f600'"},
 	}
 	for _, c := range cases {
