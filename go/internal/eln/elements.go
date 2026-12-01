@@ -206,7 +206,9 @@ func (c *Client) element(ctx context.Context, classes map[string]Class, typeName
 		raw.URL = fmt.Sprintf("%s/mydb/collection/%s/%s/%d", c.base, collectionID, typeName, id)
 	}
 	var answer map[string]any
-	if _, err := c.getJSON(ctx, fmt.Sprintf("%s/%d.json", route, id), nil, fmt.Sprintf("loading %s %d", typeName, id), &answer); err != nil {
+	// views.ParseJSON: numbers stay json.Number and every object remembers its
+	// key order, which three of the views depend on (see views.OrderKey).
+	if _, err := c.getJSON(ctx, fmt.Sprintf("%s/%d.json", route, id), nil, fmt.Sprintf("loading %s %d", typeName, id), (*orderedJSON)(&answer)); err != nil {
 		return nil, err
 	}
 	raw.Attachments = answer["attachments"]

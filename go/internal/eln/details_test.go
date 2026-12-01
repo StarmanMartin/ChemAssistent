@@ -2,9 +2,12 @@ package eln
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/StarmanMartin/ChemAssistent/go/internal/views"
 )
 
 var sample5 = map[string]any{"id": 5.0, "short_label": "S-5", "name": "Ethanol", "molecule_name_hash": "x",
@@ -57,7 +60,7 @@ func TestDetailsRawRoutesPerType(t *testing.T) {
 	for typ, id := range map[string]int64{"reaction": 3, "cell_line": 4, "research_plan": 5, "wellplate": 6, "screen": 7,
 		"device_description": 8, "sequence_based_macromolecule_sample": 9} {
 		raw, err := s.DetailsRaw(bg, typ, id, "1")
-		if err != nil || raw.Unsupported || raw.Data["id"] != float64(id) {
+		if err != nil || raw.Unsupported || fmt.Sprint(raw.Data["id"]) != fmt.Sprint(id) {
 			t.Fatalf("%s: %v %+v", typ, err, raw)
 		}
 	}
@@ -135,7 +138,7 @@ func TestDetailsRawOfAGenericElement(t *testing.T) {
 	wantError(t, err, `Element 5 is a "alpha", not a "wrk"`)
 	// The element's own class stays.
 	raw, err = s.DetailsRaw(bg, "alpha", 6, "")
-	if err != nil || !reflect.DeepEqual(raw.Data["element_klass"], map[string]any{"name": "alpha", "label": "Alpha"}) {
+	if err != nil || !reflect.DeepEqual(plainKlass(raw.Data["element_klass"]), map[string]any{"name": "alpha", "label": "Alpha"}) {
 		t.Fatalf("%v %+v", err, raw)
 	}
 	// An inactive class and the pseudo class are no view.
@@ -239,4 +242,16 @@ func TestLoadImagesLeavesFailuresAsNotes(t *testing.T) {
 	if err != nil || images["scheme"].Data == "" || f.posts != 2 {
 		t.Fatalf("%v %+v %d", err, images, f.posts)
 	}
+}
+
+// plainKlass is a decoded object without the key order views.ParseJSON records.
+func plainKlass(v any) map[string]any {
+	out := map[string]any{}
+	m, _ := v.(map[string]any)
+	for k, x := range m {
+		if k != views.OrderKey {
+			out[k] = x
+		}
+	}
+	return out
 }

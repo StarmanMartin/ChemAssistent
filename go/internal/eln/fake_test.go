@@ -45,6 +45,8 @@ type fakeELN struct {
 	cutAfter    int                       // a file answer breaks off after this many bytes
 	slowBody    time.Duration             // a file answer waits before its body
 	details     map[string]map[string]any // "<route>/<id>" -> the answer
+	rawDetails  map[string][]byte         // "<route>/<id>" -> the answer's bytes (key order kept), before details
+	failOnce    map[string]bool           // a path answered 401 once (an expired session in the middle of a request)
 	files       map[string]fakeFile       // path -> answer (images, attachments, thumbnails)
 	listingKeys []string                  // the query of every listing
 }
@@ -52,7 +54,7 @@ type fakeELN struct {
 func newFake(t *testing.T, version string) *fakeELN {
 	f := &fakeELN{t: t, version: version, users: map[string]string{"ann": "pw"}, apiTokens: map[string]bool{},
 		issued: map[string]bool{}, allID: 9, rows: map[string][]map[string]any{},
-		details: map[string]map[string]any{}, files: map[string]fakeFile{}}
+		details: map[string]map[string]any{}, rawDetails: map[string][]byte{}, failOnce: map[string]bool{}, files: map[string]fakeFile{}}
 	f.classes = []map[string]any{
 		{"name": "reaction", "label": "Reaction", "is_generic": false, "is_active": true, "place": 2.0},
 		{"name": "sample", "label": "Sample", "is_generic": false, "is_active": true, "place": 1.0},
@@ -160,7 +162,8 @@ func (f *fakeELN) serve(w http.ResponseWriter, r *http.Request) {
 	bearer := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	f.mu.Lock()
 	ok := f.issued[bearer] || f.apiTokens[bearer]
-	inject := false
+	inject := f.failOnce[path]
+	delete(f.failOnce, path)
 	if ok && path != "/api/v1/users/current.json" && f.unauthorized > 0 {
 		f.unauthorized--
 		inject = true
@@ -189,6 +192,11 @@ func (f *fakeELN) serve(w http.ResponseWriter, r *http.Request) {
 		f.listing(w, r)
 	case strings.HasSuffix(path, ".json"):
 		key := strings.TrimSuffix(strings.TrimPrefix(path, "/api/v1/"), ".json")
+		if raw, found := f.rawDetails[key]; found {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(raw)
+			return
+		}
 		answer, found := f.details[key]
 		if !found {
 			http.Error(w, "not found", http.StatusNotFound)

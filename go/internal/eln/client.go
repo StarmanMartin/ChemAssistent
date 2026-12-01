@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/StarmanMartin/ChemAssistent/go/internal/views"
 )
 
 // Line is the ELN release line: collections and shared listings differ.
@@ -198,6 +200,9 @@ func (c *Client) statusError(resp *http.Response, path, context string) *HTTPErr
 	return &HTTPError{Status: resp.StatusCode, Method: http.MethodGet, URL: c.target(path, nil), Snippet: snippet(body), Context: context}
 }
 
+// orderedJSON as the out of getJSON: the object is decoded with views.ParseJSON.
+type orderedJSON map[string]any
+
 // getJSON decodes a 200 JSON answer into out and returns the headers. A
 // failure becomes an *HTTPError naming `context` ("listing sample of collection 10").
 func (c *Client) getJSON(ctx context.Context, path string, query url.Values, context string, out any) (http.Header, error) {
@@ -213,7 +218,13 @@ func (c *Client) getJSON(ctx context.Context, path string, query url.Values, con
 	if err != nil {
 		return nil, &ConnectError{fmt.Sprintf("The answer of %s broke off: %v", path, err)}
 	}
-	if out != nil {
+	if o, ok := out.(*orderedJSON); ok {
+		parsed, err := views.ParseJSON(body)
+		if err != nil {
+			return nil, fmt.Errorf("%s: the answer is not JSON: %w", path, err)
+		}
+		*o = parsed
+	} else if out != nil {
 		if err := json.Unmarshal(body, out); err != nil {
 			return nil, fmt.Errorf("%s: the answer is not JSON: %w", path, err)
 		}
