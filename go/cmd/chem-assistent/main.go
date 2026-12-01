@@ -23,7 +23,9 @@ import (
 
 	"github.com/StarmanMartin/ChemAssistent/go/internal/app"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/config"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/eln"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/ui"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/uilogic"
 )
 
 func main() {
@@ -48,10 +50,13 @@ func main() {
 		// TODO: JobNotice -> notification, JobItems -> tray menu.
 	})
 	a.StartJobs()
-	s := &shell{app: a, results: func() ui.ResultsSink { return ui.NewResultsView() }}
+	source := eln.NewSource(eln.Options{})
+	defer source.Close()
+	s := &shell{app: a, source: source, results: func() ui.ResultsSink { return ui.NewResultsView() }}
 	s.showPrompt()
 	gtk.Main()
 	a.Close(5 * time.Second)
+	ui.LayoutSaver.Flush(ui.SaveFlushSeconds) // its goroutine dies with the process
 	os.Exit(0)
 }
 
@@ -61,11 +66,14 @@ type shell struct {
 	win *ui.Window
 	// results makes the Results panel (nil = the window's placeholder).
 	results func() ui.ResultsSink
+	// source is the ELN for the Explorer and the Details panel (nil = "not set up").
+	source uilogic.Source
 }
 
 func (s *shell) options() ui.Options {
 	return ui.Options{
 		NewResults:        s.results,
+		Source:            s.source,
 		OnNewConversation: s.showPrompt,
 		OnResume: func(id string) {
 			s.showPrompt()

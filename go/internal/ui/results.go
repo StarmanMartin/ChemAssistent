@@ -28,6 +28,9 @@ type ResultsView struct {
 	// OnWaiting is called with the number of cards waiting for the user when it changes (the
 	// window may show it); nil = nobody listens.
 	OnWaiting func(n int)
+	// OnClosed is called with the card's number when the user closed its tab (not for CardRemoved):
+	// the window tells the app (Conversation.ForgetCard).
+	OnClosed func(number int)
 }
 
 // NewResultsView builds the panel (heading, empty hint, hidden notebook).
@@ -152,7 +155,7 @@ func (r *ResultsView) tabLabel(c *requestCard, v app.CardView) gtk.IWidget {
 	tab := newBox(gtk.ORIENTATION_HORIZONTAL, 4)
 	c.dot = newLabel("●", "tab-state", false, false)
 	tab.PackStart(c.dot, false, false, 0)
-	title := resultview.TabTitle(v.Number, v.Purpose)
+	title := resultview.TabTitle(v.Number, v.RawPurpose)
 	text := newLabel(title, "", false, false)
 	text.SetEllipsize(pango.ELLIPSIZE_END)
 	text.SetWidthChars(min(len([]rune(title)), resultview.TabTitleWidth))
@@ -178,8 +181,13 @@ func (r *ResultsView) updateTab(c *requestCard) {
 	c.closeBtn.SetVisible(resultview.Closable(c.state))
 }
 
-// closeTab is the tab's close button (the app is not told: a later CardRemoved is ignored).
-func (r *ResultsView) closeTab(c *requestCard) { r.RemoveCard(c.number) }
+// closeTab is the tab's close button; OnClosed tells the app (a later CardRemoved is ignored).
+func (r *ResultsView) closeTab(c *requestCard) {
+	r.RemoveCard(c.number)
+	if r.OnClosed != nil {
+		r.OnClosed(c.number)
+	}
+}
 
 func (r *ResultsView) updateCounter() {
 	n := r.Waiting()

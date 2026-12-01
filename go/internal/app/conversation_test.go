@@ -412,6 +412,66 @@ func TestPruneKeepsWaitingCards(t *testing.T) {
 	}
 }
 
+// A tab the user closes no longer counts for the pruning (Python counted the pages on screen); a card
+// that still waits cannot be forgotten.
+func TestForgetCardDropsAFinishedCardFromThePruningCount(t *testing.T) {
+	var script []fakeai.Turn
+	for i := 0; i < MaxResultTabs+1; i++ {
+		script = append(script, toolTurn("p", "x"))
+	}
+	script = append(script, fakeai.Turn{Content: "end"})
+	e := newEnv(t, script...)
+	e.cfg.AutoRun = "always"
+	conv := e.start(StartOptions{Text: "go"})
+	conv.Begin()
+	e.col.waitFor(isTurnEnded("done"), 0)
+	// MaxResultTabs+1 cards ran: the oldest was pruned, the rest stay
+	if n := len(conv.cardList()); n != MaxResultTabs {
+		t.Fatalf("%d cards", n)
+	}
+	first := conv.cardList()[0].Number()
+	conv.ForgetCard(first)
+	conv.ForgetCard(9999) // unknown: ignored
+	if n := len(conv.cardList()); n != MaxResultTabs-1 {
+		t.Fatalf("%d cards after forgetting one", n)
+	}
+	for _, c := range conv.cardList() {
+		if c.Number() == first {
+			t.Fatal("the forgotten card is still counted")
+		}
+	}
+}
+
+func TestForgetCardKeepsAWaitingCard(t *testing.T) {
+	e := newEnv(t, toolTurn("", "x"), fakeai.Turn{Content: "end"})
+	conv := e.start(StartOptions{Text: "go"})
+	conv.Begin()
+	added, pos := e.col.waitFor(isCardAdded, 0)
+	card := added.(CardAdded)
+	// no purpose from the model: Purpose shows the target's default, RawPurpose stays empty (the tab says "#1 Code")
+	if card.Card.RawPurpose != "" || card.Card.Purpose == "" {
+		t.Fatalf("purpose %q raw %q", card.Card.Purpose, card.Card.RawPurpose)
+	}
+	conv.ForgetCard(card.Card.Number)
+	if n := len(conv.cardList()); n != 1 {
+		t.Fatalf("a waiting card must stay: %d", n)
+	}
+	conv.cardList()[0].Run("x")
+	e.col.waitFor(isTurnEnded("done"), pos)
+}
+
+func TestRawPurposeIsTheModelsOwn(t *testing.T) {
+	e := newEnv(t, toolTurn("Create a sample", "x"), fakeai.Turn{Content: "end"})
+	conv := e.start(StartOptions{Text: "go"})
+	conv.Begin()
+	added, pos := e.col.waitFor(isCardAdded, 0)
+	if got := added.(CardAdded).Card.RawPurpose; got != "Create a sample" {
+		t.Fatalf("raw purpose %q", got)
+	}
+	conv.cardList()[0].Run("x")
+	e.col.waitFor(isTurnEnded("done"), pos)
+}
+
 func TestErrorNoteHasRetryAndChangeModel(t *testing.T) {
 	e := newEnv(t, fakeai.Turn{Status: 503, Message: "model is overloaded"}, fakeai.Turn{Content: "back again"})
 	conv := e.start(StartOptions{Text: "hello"})

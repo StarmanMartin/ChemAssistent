@@ -829,6 +829,28 @@ func (c *Conversation) prune() []int {
 	return removed
 }
 
+// ForgetCard drops card n from the pruning count: the user closed its tab (Python counted the pages on
+// screen). A card that is still waiting or running stays (its tab cannot be closed then).
+func (c *Conversation) ForgetCard(n int) {
+	var found *Card
+	for _, card := range c.cardList() {
+		if card.number == n {
+			found = card
+		}
+	}
+	if found == nil || !found.Finished() {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i, card := range c.cards {
+		if card == found {
+			c.cards = append(c.cards[:i:i], c.cards[i+1:]...)
+			return
+		}
+	}
+}
+
 // run runs a decided request in the runner.
 func (c *Conversation) run(ctx context.Context, req executor.Request) executor.Result {
 	if c.runner == nil {

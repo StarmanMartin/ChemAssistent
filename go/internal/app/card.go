@@ -99,6 +99,7 @@ type CardResult struct {
 type CardView struct {
 	Number     int
 	Purpose    string // shown: the model's, else the target's default
+	RawPurpose string // the model's purpose as it came ("" = none: the tab says "#n Code")
 	Code       string // the model's code: where the editor starts
 	Language   string // "python" or "json"
 	Target     string
@@ -181,7 +182,7 @@ func (c *Card) view() CardView {
 	case AutoAlways:
 		badge = "auto-run"
 	}
-	return CardView{Number: c.number, Purpose: purpose, Code: c.req.Code, Language: language, Target: c.req.Target,
+	return CardView{Number: c.number, Purpose: purpose, RawPurpose: c.req.Purpose, Code: c.req.Code, Language: language, Target: c.req.Target,
 		Tool: c.req.Tool, Tag: tag, Time: c.when.Format("15:04:05"), Auto: c.auto, AutoBadge: badge, AutoReason: c.reason,
 		RunLabel: info.RunLabel, RunTooltip: info.RunTooltip, Noun: info.Noun, State: c.state, Status: c.status,
 		Editable: c.state == StateWaiting && c.auto == "", Actions: c.state == StateWaiting && c.auto == "",

@@ -14,6 +14,7 @@ import (
 	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/gtkx"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/markdown"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/replay"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/uilogic"
 )
 
 // GrowWaitMS is how long the window waits for the configure-event of its growth (app.py GROW_WAIT_MS).
@@ -33,6 +34,15 @@ type Options struct {
 	OnResume func(id string)
 	// OnClosed runs when the window is gone.
 	OnClosed func(*Window)
+	// Source is the ELN for the Explorer and the Details panel (the binary: *eln.Source; nil: "Chemotion is
+	// not set up").
+	Source uilogic.Source
+	// Install installs the chemotionapi release the Explorer's error suggests ("Change to …"); nil: no button.
+	Install func(release string) (ok bool, text string)
+	// LayoutSaver saves the dock layout (default: LayoutSaver); LoadLayout reads the saved one (default: the
+	// saver's latest value, else the config's dock_layout).
+	LayoutSaver *uilogic.SettingSaver
+	LoadLayout  func() any
 }
 
 // Window is app.py's AssistantWindow: an undecorated window that starts as a centered prompt and grows
@@ -61,8 +71,13 @@ type Window struct {
 	chat     *ChatPanel
 	results  ResultsSink
 	hdr      *header
-	paned    *gtk.Paned
-	panedFor int // the paned's width its position was last set for
+	dock     *Dock
+	explorer *ExplorerPanel
+	details  *DetailsPanel
+	saver    *uilogic.SettingSaver
+	dockSize [2]int // the dock's size the pane positions were last set for
+
+	layoutTimer glib.SourceHandle
 
 	expanded bool
 	closed   bool
@@ -181,7 +196,10 @@ func (w *Window) handle(e app.Event) {
 	case app.ImageNote:
 		chat.AddImage(e.Summary, e.Data, e.Path)
 	case app.CardAdded:
-		w.results.AddCard(e) // TODO round 3: e.Present brings the Results panel's dock tab forward
+		w.results.AddCard(e)
+		if e.Present && w.dock != nil {
+			w.dock.Present(PanelResults) // auto-run cards do not
+		}
 	case app.CardChanged:
 		w.results.UpdateCard(e.Card)
 	case app.CardRemoved:
@@ -298,6 +316,7 @@ func (w *Window) startConversation(o app.StartOptions) {
 	w.buildConversation(conv)
 	w.stack.AddNamed(w.conversationPage(), "conversation")
 	w.stack.ShowAll()
+	w.dock.ShowAll() // the zones are no_show_all: they show what the layout says
 	w.stack.SetVisibleChildName("conversation")
 	w.expanded = true
 	w.win.SetKeepAbove(false)
@@ -420,6 +439,7 @@ func (w *Window) Close() {
 		return
 	}
 	w.closed = true
+	w.closePanels()
 	if w.conv != nil {
 		w.conv.Close()
 	}
