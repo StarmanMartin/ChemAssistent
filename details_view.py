@@ -30,7 +30,7 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import GdkPixbuf, Gio, GLib, Gtk, Pango  # type: ignore  # noqa: E402
 
 from details_logic import (  # noqa: E402
-    MAX_DOWNLOAD_BYTES, analysis_mention, file_mention, human_size, inherit_collection, jupyter_path, linked_mention,
+    MAX_DOWNLOAD_BYTES, analysis_mention, checkable_markup, file_mention, human_size, inherit_collection, jupyter_path, linked_mention,
     needs_confirmation, open_path, relative_to_exchange, sanitize_name,
 )
 import history  # noqa: E402
@@ -71,7 +71,7 @@ def cache_key(item: dict) -> tuple:
 def valid_markup(markup: str) -> bool:
     """True when Pango accepts the view model's `markup` of a text section."""
     try:
-        Pango.parse_markup(markup, -1, "\0")
+        Pango.parse_markup(checkable_markup(markup), -1, "\0")
     except GLib.Error:
         return False
     return True

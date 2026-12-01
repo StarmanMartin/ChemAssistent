@@ -163,3 +163,14 @@ def relative_to_exchange(exchange: Path, path: Path) -> str:
         return Path(path).relative_to(exchange).as_posix()
     except ValueError:
         return str(path)
+
+
+# Pango.parse_markup() does not know <a href="…">: only a Gtk.Label's own
+# markup parser does. Links are checked as plain spans, so markup with a link is
+# not refused (it was shown as plain text before).
+_LINK_OPEN = re.compile(r"<a\s[^>]*>")
+
+
+def checkable_markup(markup: str) -> str:
+    """`markup` with every <a …>…</a> made a <span>…</span>, for Pango.parse_markup()."""
+    return _LINK_OPEN.sub("<span>", markup).replace("</a>", "</span>")

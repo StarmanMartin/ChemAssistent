@@ -88,6 +88,7 @@ from agent import (  # noqa: E402
     looks_read_only, message_text, model_infos, without_images, mcp_command, tool_summary,
 )
 from cli_agent import CliAgent, cli_models, command_problem  # noqa: E402
+from details_logic import checkable_markup  # noqa: E402
 from details_view import DetailsPanel  # noqa: E402
 from dock import Dock  # noqa: E402
 from dock_layout import normalize_layout  # noqa: E402
@@ -1409,7 +1410,7 @@ def set_markdown(widget: Gtk.Label, text: str) -> None:
     """Show `text` (Markdown) in `widget`; plain text if the markup is invalid."""
     markup = markdown_markup(text)
     try:
-        Pango.parse_markup(markup, -1, "\0")
+        Pango.parse_markup(checkable_markup(markup), -1, "\0")
         widget.set_markup(markup)
     except GLib.Error:
         widget.set_text(text.strip())

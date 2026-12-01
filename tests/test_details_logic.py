@@ -1,3 +1,5 @@
+import pytest
+
 import details_logic as d
 
 
@@ -68,3 +70,18 @@ def test_jupyter_and_open_paths(tmp_path):
     assert d.relative_to_exchange(tmp_path, path) == "chemotion/API-12/NMR_1/_x.jdx"
     assert d.jupyter_path(tmp_path, {"type": "reaction", "id": 5}, analysis, file).parts[-3] == "reaction-5"
     assert d.open_path(tmp_path, file) == tmp_path / "34" / "_x.jdx"
+
+
+def test_checkable_markup_turns_links_into_spans():
+    markup = 'see <a href="https://example.org/?a=1&amp;b=2">the <b>docs</b></a> and <tt>x</tt>'
+    assert d.checkable_markup(markup) == 'see <span>the <b>docs</b></span> and <tt>x</tt>'
+
+
+def test_checkable_markup_is_accepted_by_pango():
+    gi = pytest.importorskip("gi")
+    gi.require_version("Pango", "1.0")
+    from gi.repository import GLib, Pango
+    markup = 'a <a href="https://example.org">link</a> and <b>bold</b>'
+    with pytest.raises(GLib.Error):
+        Pango.parse_markup(markup, -1, "\0")
+    Pango.parse_markup(d.checkable_markup(markup), -1, "\0")
