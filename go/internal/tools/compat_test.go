@@ -127,6 +127,8 @@ type toolsFixture struct {
 func checkSpec(t *testing.T, label string, fx *toolsFixture, tool Tool, sha string) {
 	t.Helper()
 	got := dumps(t, tool)
+	// The one deliberate difference: grep names its RE2 syntax (GrepSyntax).
+	got = strings.Replace(got, "("+GrepSyntax+",", "("+PythonGrepSyntax+",", 1)
 	if shaOf(got) != sha {
 		t.Errorf("%s differs from Python:\n got: %s\nwant: %s", label, got, fx.Specs[sha])
 	}

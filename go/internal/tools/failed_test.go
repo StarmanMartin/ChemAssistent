@@ -3,6 +3,7 @@ package tools
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -33,4 +34,19 @@ func outsideFile(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+// grep's description names RE2 (owner decision): the compat test maps exactly
+// this text back to Python's, so it must be there.
+func TestGrepDescribesRE2(t *testing.T) {
+	for _, tool := range ReadOnlyTools() {
+		if ToolName(tool) == "grep" {
+			text := dumps(t, tool)
+			if !strings.Contains(text, "("+GrepSyntax+", case-insensitive)") || strings.Contains(text, PythonGrepSyntax) {
+				t.Fatal(text)
+			}
+			return
+		}
+	}
+	t.Fatal("no grep tool")
 }

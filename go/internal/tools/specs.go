@@ -244,8 +244,8 @@ func ReadOnlyTools() []Tool {
 				"limit":  obj{"type": "integer", "description": fmt.Sprintf("Number of lines, default %d.", MaxReadLines)},
 			}, "path")),
 		function("grep",
-			"Search the workspace or an attachment with a regular expression (Python "+
-				"syntax, case-insensitive). Returns path:line: text; in a PDF path:line (page n): "+
+			"Search the workspace or an attachment with a regular expression ("+GrepSyntax+
+				", case-insensitive). Returns path:line: text; in a PDF path:line (page n): "+
 				"text, where line is read_file's line number.",
 			params(obj{
 				"pattern": obj{"type": "string"},
@@ -355,3 +355,13 @@ func BuildTools(o Options) []Tool {
 	}
 	return list
 }
+
+// GrepSyntax names grep's pattern syntax in its tool description. The Go port
+// matches with RE2 (owner decision, 2026-12-01: no regexp2 dependency), which
+// has no look-around and no back-references, so the description says so
+// instead of Python's "Python syntax" (PythonGrepSyntax) — the one deliberate
+// difference to Python's tool definitions.
+const (
+	GrepSyntax       = "RE2 syntax: like Python's re, but without look-around and back-references"
+	PythonGrepSyntax = "Python syntax"
+)
