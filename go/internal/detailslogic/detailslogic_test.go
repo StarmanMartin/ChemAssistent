@@ -137,3 +137,10 @@ func TestCheckableMarkupTurnsLinksIntoSpans(t *testing.T) {
 
 // test_checkable_markup_is_accepted_by_pango needs Pango (GTK): not portable
 // to Go; the string transformation is the part tested above.
+
+// json.dumps(ensure_ascii=False) keeps U+2028/U+2029 and escapes a backslash.
+func TestJSONStringLikePython(t *testing.T) {
+	if got, want := jsonString("a\u2028b\u2029 \\u2028 \"q\"\x01é"), "\"a\u2028b\u2029 \\\\u2028 \\\"q\\\"\\u0001é\""; got != want {
+		t.Errorf("%q != %q", got, want)
+	}
+}

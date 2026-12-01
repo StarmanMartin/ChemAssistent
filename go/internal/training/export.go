@@ -66,7 +66,9 @@ func sortedKeys(m map[string]int) []string {
 	return keys
 }
 
-// Options of Export. The zero value is Python's default call.
+// Options of Export. The zero value is Python's default call except for the
+// scrubbed folders: Python always scrubs WORKSPACE_DIR and SKILLS_DIR, Go only
+// when the caller sets Dirs.Workspace and Dirs.Skills (the app does; G5).
 type Options struct {
 	// Private holds "url" and "user" of the ELN login (scrubbed).
 	Private map[string]string

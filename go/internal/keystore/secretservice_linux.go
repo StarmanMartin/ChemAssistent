@@ -166,13 +166,16 @@ func (s *SecretService) prompt(ctx context.Context, p dbus.ObjectPath) (dismisse
 	for {
 		select {
 		case sig := <-ch:
-			if sig.Path != p || sig.Name != promptIface+".Completed" {
+			if sig.Path != p || sig.Name != promptIface+".Completed" || len(sig.Body) == 0 {
 				continue
 			}
 			d, _ := sig.Body[0].(bool)
 			return d, nil
 		case <-ctx.Done():
-			obj.Call(promptIface+".Dismiss", 0)
+			// Bounded too: a Secret Service that hangs must not block this call for good.
+			dismiss, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			obj.CallWithContext(dismiss, promptIface+".Dismiss", 0)
+			cancel()
 			return true, Errorf("the keyring did not answer within %g s", Timeout.Seconds())
 		}
 	}

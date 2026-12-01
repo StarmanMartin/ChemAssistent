@@ -4,7 +4,6 @@
 package detailslogic
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -107,15 +106,37 @@ func idText(id ID) string {
 }
 
 // jsonString is json.dumps(text, ensure_ascii=False).
+// Written here rather than with encoding/json, which always escapes U+2028 and
+// U+2029 (Python writes them as they are).
 func jsonString(text string) string {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(text); err != nil {
-		return `""`
+	var buf strings.Builder
+	buf.WriteByte('"')
+	for _, r := range text { // invalid UTF-8 becomes U+FFFD, as encoding/json does
+		switch r {
+		case '"':
+			buf.WriteString(`\"`)
+		case '\\':
+			buf.WriteString(`\\`)
+		case '\n':
+			buf.WriteString(`\n`)
+		case '\r':
+			buf.WriteString(`\r`)
+		case '\t':
+			buf.WriteString(`\t`)
+		case '\b':
+			buf.WriteString(`\b`)
+		case '\f':
+			buf.WriteString(`\f`)
+		default:
+			if r < 0x20 {
+				fmt.Fprintf(&buf, `\u%04x`, r)
+			} else {
+				buf.WriteRune(r)
+			}
+		}
 	}
-	out := strings.TrimSuffix(buf.String(), "\n")
-	return strings.NewReplacer(` `, " ", ` `, " ").Replace(out)
+	buf.WriteByte('"')
+	return buf.String()
 }
 
 // MentionText is explorer.mention_text: what "Mention in message" puts into

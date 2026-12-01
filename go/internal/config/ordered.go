@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -357,6 +358,26 @@ func (e *encoder) value(v any, level int) error {
 	return nil
 }
 
+// Plain turns the *Map values of a parsed config (also nested ones) into
+// map[string]any, for packages that take generic JSON values (docklayout).
+func Plain(v any) any {
+	switch t := v.(type) {
+	case *Map:
+		out := make(map[string]any, len(t.keys))
+		for _, k := range t.keys {
+			out[k] = Plain(t.vals[k])
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, item := range t {
+			out[i] = Plain(item)
+		}
+		return out
+	}
+	return v
+}
+
 func (e *encoder) object(keys []string, get func(string) any, level int) error {
 	if len(keys) == 0 {
 		e.buf.WriteString("{}")
@@ -399,9 +420,24 @@ func (e *encoder) array(n int, get func(int) any, level int) error {
 	return nil
 }
 
+// formatFloat is Python's repr(float): the shortest digits, positional for
+// exponents -4..15 (1234567.0, 1e+16, 1e-05), as json.dumps writes them.
 func formatFloat(f float64) string {
-	s := strconv.FormatFloat(f, 'g', -1, 64)
-	if !strings.ContainsAny(s, ".eEnN") {
+	switch {
+	case math.IsNaN(f):
+		return "NaN"
+	case math.IsInf(f, 1):
+		return "Infinity"
+	case math.IsInf(f, -1):
+		return "-Infinity"
+	}
+	e := strconv.FormatFloat(f, 'e', -1, 64)
+	exp, _ := strconv.Atoi(e[strings.IndexByte(e, 'e')+1:])
+	if exp < -4 || exp >= 16 {
+		return e
+	}
+	s := strconv.FormatFloat(f, 'f', -1, 64)
+	if !strings.Contains(s, ".") {
 		s += ".0"
 	}
 	return s

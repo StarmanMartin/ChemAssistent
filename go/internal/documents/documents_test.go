@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -535,4 +536,32 @@ func TestMeasure(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("first PDF %v (engine start %v), render 1600 px page %v (%d bytes)", first, StartTime(), time.Since(begin), len(img.Data))
+}
+
+// A picture whose header claims more pixels than Pillow would decode is
+// refused before decoding (no allocation of width × height pixels).
+func TestLoadImageRefusesHugePictures(t *testing.T) {
+	ihdr := make([]byte, 13)
+	binary.BigEndian.PutUint32(ihdr[0:], 40000)
+	binary.BigEndian.PutUint32(ihdr[4:], 40000)
+	ihdr[8], ihdr[9] = 8, 6 // 8 bit RGBA
+	var data bytes.Buffer
+	data.WriteString("\x89PNG\r\n\x1a\n")
+	chunk := func(kind string, body []byte) {
+		binary.Write(&data, binary.BigEndian, uint32(len(body)))
+		data.WriteString(kind)
+		data.Write(body)
+		binary.Write(&data, binary.BigEndian, crc32.ChecksumIEEE(append([]byte(kind), body...)))
+	}
+	chunk("IHDR", ihdr)
+	chunk("IEND", nil)
+	path := filepath.Join(t.TempDir(), "huge.png")
+	if err := os.WriteFile(path, data.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := LoadImage(path, "")
+	var docErr *DocumentError
+	if !errors.As(err, &docErr) || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("%v", err)
+	}
 }

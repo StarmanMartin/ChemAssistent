@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"sort"
 	"testing"
+
+	"github.com/StarmanMartin/ChemAssistent/go/internal/config"
 )
 
 var panels = []Panel{{"conversation", "bottom"}, {"results", "right"}, {"explorer", "left"}, {"details", "center"}}
@@ -289,5 +291,23 @@ func TestMeasurableSizes(t *testing.T) {
 		if !reflect.DeepEqual(got, c.expected) {
 			t.Errorf("%v: %v, want %v", c.zones, got, c.expected)
 		}
+	}
+}
+
+// The layout goes through config.json: config.Encode writes it, the config's
+// parser gives a *config.Map back, and Normalize reads that.
+func TestLayoutThroughConfigFile(t *testing.T) {
+	layout := Normalize(map[string]any{"zones": map[string]any{"left": list("results")},
+		"hidden": list("right"), "sizes": map[string]any{"left": 0.3}}, panels)
+	raw, err := config.Encode(config.MapOf("dock_layout", layout.ConfigValue()), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := config.ParseMap(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := Normalize(parsed.Value("dock_layout"), panels); !reflect.DeepEqual(got, layout) {
+		t.Errorf("%+v != %+v", got, layout)
 	}
 }

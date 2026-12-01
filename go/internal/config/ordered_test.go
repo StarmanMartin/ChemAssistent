@@ -105,3 +105,15 @@ func TestCloneIsDeep(t *testing.T) {
 		t.Fatal("the original changed")
 	}
 }
+
+// Floats as Python's repr writes them (json.dumps).
+func TestEncodeFloatsLikePython(t *testing.T) {
+	for value, want := range map[float64]string{1234567: "1234567.0", 1e15: "1000000000000000.0", 1e16: "1e+16",
+		0.0001: "0.0001", 1e-5: "1e-05", 0.22: "0.22", -0.0: "0.0", 2.5e300: "2.5e+300"} {
+		out, err := Encode(value, false)
+		must(t, err)
+		if string(out) != want {
+			t.Errorf("%v: %s, want %s", value, out, want)
+		}
+	}
+}

@@ -79,16 +79,25 @@ func EnsureExampleConfig() error {
 
 // readFile is config.json as a Map (an unreadable or invalid file is empty).
 func readFile() *Map {
+	m, _ := readFileChecked()
+	return m
+}
+
+// readFileChecked is readFile that also returns why config.json could not be
+// read (config.py's _read_file raises OSError): a caller that writes the file
+// back must not replace it with an empty Map then. Invalid JSON is an empty
+// Map without an error, as in Python.
+func readFileChecked() (*Map, error) {
 	_ = EnsureExampleConfig()
 	data, err := os.ReadFile(paths.ConfigFile())
 	if err != nil {
-		return NewMap()
+		return NewMap(), err
 	}
 	m, err := ParseMap(data)
 	if err != nil {
-		return NewMap()
+		return NewMap(), nil
 	}
-	return m
+	return m, nil
 }
 
 // saveLock is held by every SaveRawConfig, across processes (the app's

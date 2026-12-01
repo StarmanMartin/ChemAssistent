@@ -861,3 +861,27 @@ func TestStorageLocation(t *testing.T) {
 		t.Fatal(StorageLocationFor(true))
 	}
 }
+
+// config.py's save_setting raises when config.json cannot be read; writing it
+// back then would leave only the one key.
+func TestSaveSettingKeepsAnUnreadableFile(t *testing.T) {
+	setup(t)
+	saveCfg(t, settings())
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	file := paths.ConfigFile()
+	before, err := os.ReadFile(file)
+	must(t, err)
+	must(t, os.Chmod(file, 0))
+	t.Cleanup(func() { os.Chmod(file, 0o600) })
+	if err := SaveSetting("dock_layout", MapOf("n", 1)); err == nil {
+		t.Fatal("no error")
+	}
+	must(t, os.Chmod(file, 0o600))
+	after, err := os.ReadFile(file)
+	must(t, err)
+	if string(after) != string(before) {
+		t.Fatalf("config.json changed:\n%s", after)
+	}
+}

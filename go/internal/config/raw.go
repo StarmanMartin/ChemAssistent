@@ -211,7 +211,10 @@ func SaveSetting(key string, value any) error {
 	}
 	defer release()
 	old := FileStamp()
-	data := readFile()
+	data, err := readFileChecked()
+	if err != nil { // writing would replace config.json with this one key
+		return err
+	}
 	data.Set(key, value)
 	secretsMu.Lock()
 	defer secretsMu.Unlock()

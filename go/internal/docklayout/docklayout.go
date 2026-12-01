@@ -22,6 +22,8 @@ package docklayout
 import (
 	"encoding/json"
 	"math"
+
+	"github.com/StarmanMartin/ChemAssistent/go/internal/config"
 )
 
 // Zones in their fixed order.
@@ -106,10 +108,13 @@ func isZone(name string) bool {
 	return false
 }
 
-// plain turns a Layout (or its pointer) into generic JSON values; everything
-// else is taken as it is.
+// plain turns a Layout (or its pointer) and the config's ordered *config.Map
+// (what config.ReadRawConfig gives for dock_layout) into generic JSON values;
+// everything else is taken as it is.
 func plain(saved any) any {
 	switch saved.(type) {
+	case *config.Map:
+		return config.Plain(saved)
 	case Layout, *Layout:
 		raw, err := json.Marshal(saved)
 		if err != nil {
@@ -124,8 +129,29 @@ func plain(saved any) any {
 	return saved
 }
 
+// ConfigValue is the layout as config.SaveSetting("dock_layout", …) takes it
+// (config.Encode writes only its own value types, not this struct).
+func (l Layout) ConfigValue() *config.Map {
+	zones := config.NewMap()
+	for _, zone := range Zones {
+		zones.Set(zone, append([]string{}, l.Zones[zone]...))
+	}
+	current := map[string]string{}
+	for zone, id := range l.Current {
+		current[zone] = id
+	}
+	sizes := config.NewMap()
+	for _, key := range []string{"left", "right", "bottom"} {
+		if value, ok := l.Sizes[key]; ok {
+			sizes.Set(key, value)
+		}
+	}
+	return config.MapOf("zones", zones, "current", current, "hidden", append([]string{}, l.Hidden...), "sizes", sizes)
+}
+
 // Normalize returns a valid layout for `panels` from any `saved` value
-// (typically the decoded JSON of the config: map[string]any; nil = default).
+// (typically the config's dock_layout: a *config.Map, or map[string]any from
+// encoding/json; nil = default).
 func Normalize(saved any, panels []Panel) Layout {
 	known := map[string]bool{}
 	var order []Panel

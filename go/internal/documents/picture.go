@@ -52,6 +52,13 @@ func LoadImage(path, region string) (Image, error) {
 		}
 		return Image{}, errorf("%s is too large to show (%.1f MB) and a %s picture cannot be shrunk.", name, float64(len(data))/1e6, kind)
 	}
+	// The header first: decoding allocates width × height pixels (several
+	// times over below), so a huge or forged one must not get that far
+	// (Pillow refuses such "decompression bombs" in Python).
+	if cfg, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil &&
+		int64(cfg.Width)*int64(cfg.Height) > maxDecodePixels {
+		return Image{}, errorf("%s is too large to show (%d×%d pixels).", name, cfg.Width, cfg.Height)
+	}
 	picture, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return Image{}, errorf("%s cannot be read as a picture (%v).", name, err)
@@ -89,6 +96,10 @@ func LoadImage(path, region string) (Image, error) {
 	}
 	return Image{out, kind, part.Bounds().Dx(), part.Bounds().Dy()}, nil
 }
+
+// maxDecodePixels is the largest picture LoadImage decodes: Pillow's limit
+// (2 × Image.MAX_IMAGE_PIXELS), where it raises DecompressionBombError.
+const maxDecodePixels = 2 * 89_478_485
 
 func toNRGBA(src image.Image, rect image.Rectangle) *image.NRGBA {
 	dst := image.NewNRGBA(image.Rect(0, 0, rect.Dx(), rect.Dy()))
