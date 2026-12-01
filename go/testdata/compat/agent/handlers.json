@@ -1,0 +1,944 @@
+{
+ "cases": [
+  {
+   "answers": [],
+   "flags": {},
+   "id": "lessons",
+   "lessons_after": [],
+   "names": [
+    "execute_python",
+    "read_file",
+    "grep",
+    "list_files",
+    "view_page",
+    "save_lesson"
+   ],
+   "results": [
+    {
+     "answer": "Lesson collection-path saved; later conversations will see it.",
+     "events": [
+      [
+       "tool",
+       "Saved a lesson: collection-path"
+      ]
+     ],
+     "executions": [],
+     "name": "save_lesson",
+     "raw": "{\"key\": \"collection-path\", \"topic\": \"chemotion_api\", \"text\": \"Paths start with a slash.\"}"
+    },
+    {
+     "answer": "Not saved: `key` must be a short slug (lowercase letters, digits, dashes), e.g. sample-save-order.",
+     "events": [],
+     "executions": [],
+     "name": "save_lesson",
+     "raw": "{\"key\": \"BAD KEY\", \"topic\": \"other\", \"text\": \"x\"}"
+    },
+    {
+     "answer": "Not saved: `topic` must be one of chemotion_api, jupyter, package, app, other.",
+     "events": [],
+     "executions": [],
+     "name": "save_lesson",
+     "raw": "{\"key\": \"ok-key\", \"topic\": \"nonsense\", \"text\": \"x\"}"
+    },
+    {
+     "answer": "Not saved: `text` is empty.",
+     "events": [],
+     "executions": [],
+     "name": "save_lesson",
+     "raw": "{\"key\": \"ok-key\", \"topic\": \"app\", \"text\": \"   \"}"
+    },
+    {
+     "answer": "Not saved: `text` has 601 characters, at most 600. Shorten it.",
+     "events": [],
+     "executions": [],
+     "name": "save_lesson",
+     "raw": "{\"key\": \"ok-key\", \"topic\": \"app\", \"text\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}"
+    },
+    {
+     "answer": "Not saved: `text` must not contain `## ` headings.",
+     "events": [],
+     "executions": [],
+     "name": "save_lesson",
+     "raw": "{\"key\": \"ok-key\", \"topic\": \"app\", \"text\": \"a\\n## heading\"}"
+    },
+    {
+     "answer": "Lesson collection-path replaced; later conversations will see it.",
+     "events": [
+      [
+       "tool",
+       "Saved a lesson:   Collection-Path "
+      ]
+     ],
+     "executions": [],
+     "name": "save_lesson",
+     "raw": "{\"key\": \"  Collection-Path \", \"topic\": \"jupyter\", \"text\": \"  Replaced. \"}"
+    },
+    {
+     "answer": "Lesson numbers saved; later conversations will see it.",
+     "events": [
+      [
+       "tool",
+       "Saved a lesson: numbers"
+      ]
+     ],
+     "executions": [],
+     "name": "save_lesson",
+     "raw": "{\"key\": \"numbers\", \"topic\": \"other\", \"text\": 12}"
+    },
+    {
+     "answer": "Not saved: `key` must be a short slug (lowercase letters, digits, dashes), e.g. sample-save-order.",
+     "events": [],
+     "executions": [],
+     "name": "save_lesson",
+     "raw": "{\"topic\": \"other\", \"text\": \"no key\"}"
+    },
+    {
+     "answer": "Lesson numbers removed.",
+     "events": [
+      [
+       "tool",
+       "Removed a lesson: numbers"
+      ]
+     ],
+     "executions": [],
+     "name": "save_lesson",
+     "raw": "{\"key\": \"numbers\", \"remove\": \"yes\"}"
+    },
+    {
+     "answer": "There is no lesson numbers.",
+     "events": [],
+     "executions": [],
+     "name": "save_lesson",
+     "raw": "{\"key\": \"numbers\", \"remove\": true}"
+    },
+    {
+     "answer": "Lesson collection-path replaced; later conversations will see it.",
+     "events": [
+      [
+       "tool",
+       "Saved a lesson: collection-path"
+      ]
+     ],
+     "executions": [],
+     "name": "save_lesson",
+     "raw": "{\"key\": \"collection-path\", \"remove\": 0, \"topic\": \"app\", \"text\": \"back again\"}"
+    },
+    {
+     "answer": "Lesson collection-path removed.",
+     "events": [
+      [
+       "tool",
+       "Removed a lesson: collection-path"
+      ]
+     ],
+     "executions": [],
+     "name": "save_lesson",
+     "raw": "{\"key\": \"collection-path\", \"remove\": 1}"
+    }
+   ]
+  },
+  {
+   "answers": [],
+   "flags": {
+    "headless": true
+   },
+   "id": "lessons-headless",
+   "lessons_after": [],
+   "names": [
+    "execute_python",
+    "read_file",
+    "grep",
+    "list_files",
+    "view_page"
+   ],
+   "results": [
+    {
+     "answer": "There is no tool save_lesson. Use one of: execute_python, read_file, grep, list_files, view_page.",
+     "events": [],
+     "executions": [],
+     "name": "save_lesson",
+     "raw": "{\"key\": \"collection-path\", \"topic\": \"app\", \"text\": \"x\"}"
+    }
+   ]
+  },
+  {
+   "answers": [
+    "The code failed:\nAttributeError",
+    "The code ran successfully.\nout",
+    "The code ran successfully.\nagain",
+    "Something else",
+    "The code failed:\nboom",
+    "weird",
+    "The code ran successfully.",
+    "The code ran successfully.",
+    "The code ran successfully."
+   ],
+   "flags": {},
+   "id": "execute",
+   "lessons_after": [],
+   "names": [
+    "execute_python",
+    "read_file",
+    "grep",
+    "list_files",
+    "view_page",
+    "save_lesson"
+   ],
+   "results": [
+    {
+     "answer": "The code failed:\nAttributeError",
+     "events": [],
+     "executions": [
+      {
+       "code": "x = 1",
+       "purpose": "p",
+       "target": "chemotion",
+       "tool": ""
+      }
+     ],
+     "name": "execute_python",
+     "raw": "{\"purpose\": \"p\", \"code\": \"x = 1\"}"
+    },
+    {
+     "answer": "The code ran successfully.\nout\n\nAn earlier snippet in this turn failed and this one worked. If the failure came from a non-obvious behaviour of chemotion_api, a package, JupyterLab or this app (not a typo or a wrong guess), record what works with save_lesson.",
+     "events": [],
+     "executions": [
+      {
+       "code": "x = 2",
+       "purpose": "p",
+       "target": "chemotion",
+       "tool": ""
+      }
+     ],
+     "name": "execute_python",
+     "raw": "{\"purpose\": \"p\", \"code\": \"x = 2\"}"
+    },
+    {
+     "answer": "The code ran successfully.\nagain",
+     "events": [],
+     "executions": [
+      {
+       "code": "x = 3",
+       "purpose": "",
+       "target": "chemotion",
+       "tool": ""
+      }
+     ],
+     "name": "execute_python",
+     "raw": "{\"code\": \"x = 3\"}"
+    },
+    {
+     "answer": "No code given.",
+     "events": [],
+     "executions": [],
+     "name": "execute_python",
+     "raw": "{\"purpose\": \"p\"}"
+    },
+    {
+     "answer": "No code given.",
+     "events": [],
+     "executions": [],
+     "name": "execute_python",
+     "raw": "{\"purpose\": \"p\", \"code\": \" \\n\\t\"}"
+    },
+    {
+     "answer": "Something else",
+     "events": [],
+     "executions": [
+      {
+       "code": "['a']",
+       "purpose": "5",
+       "target": "chemotion",
+       "tool": ""
+      }
+     ],
+     "name": "execute_python",
+     "raw": "{\"purpose\": 5, \"code\": [\"a\"]}"
+    },
+    {
+     "answer": "The code failed:\nboom",
+     "events": [],
+     "executions": [
+      {
+       "code": "y",
+       "purpose": "p",
+       "target": "chemotion",
+       "tool": ""
+      }
+     ],
+     "name": "execute_python",
+     "raw": "{\"purpose\": \"p\", \"code\": \"y\"}"
+    },
+    {
+     "answer": "weird",
+     "events": [],
+     "executions": [
+      {
+       "code": "y",
+       "purpose": "p",
+       "target": "chemotion",
+       "tool": ""
+      }
+     ],
+     "name": "execute_python",
+     "raw": "{\"purpose\": \"p\", \"code\": \"y\"}"
+    },
+    {
+     "answer": "The code ran successfully.\n\nAn earlier snippet in this turn failed and this one worked. If the failure came from a non-obvious behaviour of chemotion_api, a package, JupyterLab or this app (not a typo or a wrong guess), record what works with save_lesson.",
+     "events": [],
+     "executions": [
+      {
+       "code": "y",
+       "purpose": "p",
+       "target": "chemotion",
+       "tool": ""
+      }
+     ],
+     "name": "execute_python",
+     "raw": "{\"purpose\": \"p\", \"code\": \"y\"}"
+    },
+    {
+     "answer": "The code ran successfully.",
+     "events": [],
+     "executions": [
+      {
+       "code": "y",
+       "purpose": "p",
+       "target": "chemotion",
+       "tool": ""
+      }
+     ],
+     "name": "execute_python",
+     "raw": "{\"purpose\": \"p\", \"code\": \"y\"}"
+    },
+    {
+     "answer": "There is no tool execute_jupyter. Use one of: execute_python, read_file, grep, list_files, view_page, save_lesson.",
+     "events": [],
+     "executions": [],
+     "name": "execute_jupyter",
+     "raw": "{\"purpose\": \"p\", \"code\": \"y\"}"
+    },
+    {
+     "answer": "There is no tool start_jupyter_job. Use one of: execute_python, read_file, grep, list_files, view_page, save_lesson.",
+     "events": [],
+     "executions": [],
+     "name": "start_jupyter_job",
+     "raw": "{\"purpose\": \"p\", \"code\": \"y\"}"
+    }
+   ]
+  },
+  {
+   "answers": [
+    "The code failed:\nx",
+    "The code ran successfully.",
+    "The code ran successfully.",
+    "The code ran successfully.",
+    "The code ran successfully."
+   ],
+   "flags": {
+    "jupyter": true
+   },
+   "id": "execute-jupyter",
+   "lessons_after": [],
+   "names": [
+    "execute_python",
+    "execute_jupyter",
+    "start_jupyter_job",
+    "jupyter_jobs",
+    "read_file",
+    "grep",
+    "list_files",
+    "view_page",
+    "save_lesson"
+   ],
+   "results": [
+    {
+     "answer": "The code failed:\nx",
+     "events": [],
+     "executions": [
+      {
+       "code": "a",
+       "purpose": "p",
+       "target": "chemotion",
+       "tool": ""
+      }
+     ],
+     "name": "execute_python",
+     "raw": "{\"purpose\": \"p\", \"code\": \"a\"}"
+    },
+    {
+     "answer": "The code ran successfully.\n\nAn earlier snippet in this turn failed and this one worked. If the failure came from a non-obvious behaviour of chemotion_api, a package, JupyterLab or this app (not a typo or a wrong guess), record what works with save_lesson.",
+     "events": [],
+     "executions": [
+      {
+       "code": "import rdkit",
+       "purpose": "analysis",
+       "target": "jupyter",
+       "tool": ""
+      }
+     ],
+     "name": "execute_jupyter",
+     "raw": "{\"purpose\": \"analysis\", \"code\": \"import rdkit\"}"
+    },
+    {
+     "answer": "The code ran successfully.",
+     "events": [],
+     "executions": [
+      {
+       "code": "run()",
+       "purpose": "long",
+       "target": "job",
+       "tool": ""
+      }
+     ],
+     "name": "start_jupyter_job",
+     "raw": "{\"purpose\": \"long\", \"code\": \"run()\"}"
+    },
+    {
+     "answer": "No code given.",
+     "events": [],
+     "executions": [],
+     "name": "execute_jupyter",
+     "raw": "{\"purpose\": \"again\"}"
+    },
+    {
+     "answer": "The code ran successfully.",
+     "events": [],
+     "executions": [
+      {
+       "code": "z",
+       "purpose": "p",
+       "target": "job",
+       "tool": ""
+      }
+     ],
+     "name": "start_jupyter_job",
+     "raw": "{\"purpose\": \"p\", \"code\": \"z\"}"
+    }
+   ]
+  },
+  {
+   "answers": [
+    "The code failed:\nx",
+    "The code ran successfully."
+   ],
+   "flags": {
+    "headless": true
+   },
+   "id": "execute-headless",
+   "lessons_after": [],
+   "names": [
+    "execute_python",
+    "read_file",
+    "grep",
+    "list_files",
+    "view_page"
+   ],
+   "results": [
+    {
+     "answer": "The code failed:\nx",
+     "events": [],
+     "executions": [
+      {
+       "code": "a",
+       "purpose": "p",
+       "target": "chemotion",
+       "tool": ""
+      }
+     ],
+     "name": "execute_python",
+     "raw": "{\"purpose\": \"p\", \"code\": \"a\"}"
+    },
+    {
+     "answer": "The code ran successfully.",
+     "events": [],
+     "executions": [
+      {
+       "code": "b",
+       "purpose": "p",
+       "target": "chemotion",
+       "tool": ""
+      }
+     ],
+     "name": "execute_python",
+     "raw": "{\"purpose\": \"p\", \"code\": \"b\"}"
+    }
+   ]
+  },
+  {
+   "answers": [
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok"
+   ],
+   "flags": {
+    "mcp": true,
+    "mcp_admin": true
+   },
+   "id": "mcp-admin",
+   "lessons_after": [],
+   "names": [
+    "execute_python",
+    "read_file",
+    "grep",
+    "list_files",
+    "view_page",
+    "save_lesson",
+    "mcp__fake__echo",
+    "list_mcp_servers",
+    "add_mcp_server",
+    "remove_mcp_server"
+   ],
+   "results": [
+    {
+     "answer": "No MCP servers are configured.",
+     "events": [
+      [
+       "tool",
+       "Listed the MCP servers"
+      ]
+     ],
+     "executions": [],
+     "name": "list_mcp_servers",
+     "raw": "{}"
+    },
+    {
+     "answer": "ok",
+     "events": [],
+     "executions": [
+      {
+       "code": "{\n  \"name\": \"time\",\n  \"command\": \"uvx\",\n  \"args\": [\n    \"mcp-server-time\"\n  ],\n  \"env\": {\n    \"TZ\": \"UTC\",\n    \"A\": \"1\"\n  }\n}",
+       "purpose": "Add the MCP server time",
+       "target": "mcp-add",
+       "tool": ""
+      }
+     ],
+     "name": "add_mcp_server",
+     "raw": "{\"name\": \"time\", \"command\": \"uvx\", \"args\": [\"mcp-server-time\"], \"env\": {\"TZ\": \"UTC\", \"A\": \"1\"}}"
+    },
+    {
+     "answer": "ok",
+     "events": [],
+     "executions": [
+      {
+       "code": "{\n  \"name\": \"web\",\n  \"url\": \"https://x.example/mcp\",\n  \"headers\": {\n    \"Z\": \"1\",\n    \"A\": \"2\"\n  }\n}",
+       "purpose": "Add the MCP server web",
+       "target": "mcp-add",
+       "tool": ""
+      }
+     ],
+     "name": "add_mcp_server",
+     "raw": "{\"name\": \"web\", \"url\": \"https://x.example/mcp\", \"headers\": {\"Z\": \"1\", \"A\": \"2\"}, \"extra\": 1, \"command\": \"\"}"
+    },
+    {
+     "answer": "ok",
+     "events": [],
+     "executions": [
+      {
+       "code": "{\n  \"name\": \"ä \",\n  \"command\": \"x\"\n}",
+       "purpose": "Add the MCP server ä ",
+       "target": "mcp-add",
+       "tool": ""
+      }
+     ],
+     "name": "add_mcp_server",
+     "raw": "{\"name\": \"\\u00e4\\u2028\", \"command\": \"x\", \"args\": [], \"env\": {}}"
+    },
+    {
+     "answer": "ok",
+     "events": [],
+     "executions": [
+      {
+       "code": "{}",
+       "purpose": "Add the MCP server None",
+       "target": "mcp-add",
+       "tool": ""
+      }
+     ],
+     "name": "add_mcp_server",
+     "raw": "{}"
+    },
+    {
+     "answer": "ok",
+     "events": [],
+     "executions": [
+      {
+       "code": "{\"name\": \"time\"}",
+       "purpose": "Remove the MCP server time",
+       "target": "mcp-remove",
+       "tool": ""
+      }
+     ],
+     "name": "remove_mcp_server",
+     "raw": "{\"name\": \"time\"}"
+    },
+    {
+     "answer": "ok",
+     "events": [],
+     "executions": [
+      {
+       "code": "{\"name\": \"caf\\u00e9 \\\"q\\\" \\\\ \\ud83d\\ude00 \\u007f\\u0001 \\n\"}",
+       "purpose": "Remove the MCP server café \"q\" \\ 😀 \u0001 \n",
+       "target": "mcp-remove",
+       "tool": ""
+      }
+     ],
+     "name": "remove_mcp_server",
+     "raw": "{\"name\": \"caf\\u00e9 \\\"q\\\" \\\\ \\ud83d\\ude00 \\u007f\\u0001 \\n\"}"
+    },
+    {
+     "answer": "ok",
+     "events": [],
+     "executions": [
+      {
+       "code": "{\"name\": \"\"}",
+       "purpose": "Remove the MCP server ",
+       "target": "mcp-remove",
+       "tool": ""
+      }
+     ],
+     "name": "remove_mcp_server",
+     "raw": "{\"name\": \"\"}"
+    },
+    {
+     "answer": "ok",
+     "events": [],
+     "executions": [
+      {
+       "code": "{\"name\": \"7\"}",
+       "purpose": "Remove the MCP server 7",
+       "target": "mcp-remove",
+       "tool": ""
+      }
+     ],
+     "name": "remove_mcp_server",
+     "raw": "{\"name\": 7}"
+    },
+    {
+     "answer": "ok",
+     "events": [],
+     "executions": [
+      {
+       "code": "{\"name\": \"\"}",
+       "purpose": "Remove the MCP server None",
+       "target": "mcp-remove",
+       "tool": ""
+      }
+     ],
+     "name": "remove_mcp_server",
+     "raw": "{}"
+    },
+    {
+     "answer": "ok",
+     "events": [],
+     "executions": [
+      {
+       "code": "{\n  \"text\": \"hi\",\n  \"n\": 1.5,\n  \"list\": [\n    1,\n    {\n      \"b\": 2,\n      \"a\": 3\n    }\n  ],\n  \"u\": \"ä\"\n}",
+       "purpose": "MCP fake · echo",
+       "target": "mcp",
+       "tool": "mcp__fake__echo"
+      }
+     ],
+     "name": "mcp__fake__echo",
+     "raw": "{\"text\": \"hi\", \"n\": 1.50, \"list\": [1, {\"b\": 2, \"a\": 3}], \"u\": \"\\u00e4\"}"
+    },
+    {
+     "answer": "There is no tool mcp__other__x. Use one of: execute_python, read_file, grep, list_files, view_page, save_lesson, mcp__fake__echo, list_mcp_servers, add_mcp_server, remove_mcp_server.",
+     "events": [],
+     "executions": [],
+     "name": "mcp__other__x",
+     "raw": "{}"
+    }
+   ]
+  },
+  {
+   "answers": [
+    "ok"
+   ],
+   "flags": {
+    "mcp": true
+   },
+   "id": "mcp-without-admin",
+   "lessons_after": [],
+   "names": [
+    "execute_python",
+    "read_file",
+    "grep",
+    "list_files",
+    "view_page",
+    "save_lesson",
+    "mcp__fake__echo"
+   ],
+   "results": [
+    {
+     "answer": "There is no tool list_mcp_servers. Use one of: execute_python, read_file, grep, list_files, view_page, save_lesson, mcp__fake__echo. MCP servers can only be added or removed in a turn whose message starts with /mcp; tell the user to write one.",
+     "events": [],
+     "executions": [],
+     "name": "list_mcp_servers",
+     "raw": "{}"
+    },
+    {
+     "answer": "There is no tool add_mcp_server. Use one of: execute_python, read_file, grep, list_files, view_page, save_lesson, mcp__fake__echo. MCP servers can only be added or removed in a turn whose message starts with /mcp; tell the user to write one.",
+     "events": [],
+     "executions": [],
+     "name": "add_mcp_server",
+     "raw": "{\"name\": \"a\", \"command\": \"b\"}"
+    },
+    {
+     "answer": "There is no tool remove_mcp_server. Use one of: execute_python, read_file, grep, list_files, view_page, save_lesson, mcp__fake__echo. MCP servers can only be added or removed in a turn whose message starts with /mcp; tell the user to write one.",
+     "events": [],
+     "executions": [],
+     "name": "remove_mcp_server",
+     "raw": "{\"name\": \"a\"}"
+    },
+    {
+     "answer": "ok",
+     "events": [],
+     "executions": [
+      {
+       "code": "{}",
+       "purpose": "MCP fake · echo",
+       "target": "mcp",
+       "tool": "mcp__fake__echo"
+      }
+     ],
+     "name": "mcp__fake__echo",
+     "raw": "{}"
+    }
+   ]
+  },
+  {
+   "answers": [],
+   "flags": {},
+   "id": "no-mcp",
+   "lessons_after": [],
+   "names": [
+    "execute_python",
+    "read_file",
+    "grep",
+    "list_files",
+    "view_page",
+    "save_lesson"
+   ],
+   "results": [
+    {
+     "answer": "There is no tool add_mcp_server. Use one of: execute_python, read_file, grep, list_files, view_page, save_lesson. MCP servers can only be added or removed in a turn whose message starts with /mcp; tell the user to write one.",
+     "events": [],
+     "executions": [],
+     "name": "add_mcp_server",
+     "raw": "{\"name\": \"a\", \"command\": \"b\"}"
+    },
+    {
+     "answer": "There is no tool mcp__fake__echo. Use one of: execute_python, read_file, grep, list_files, view_page, save_lesson.",
+     "events": [],
+     "executions": [],
+     "name": "mcp__fake__echo",
+     "raw": "{}"
+    }
+   ]
+  },
+  {
+   "answers": [],
+   "flags": {
+    "jupyter": true
+   },
+   "id": "jobs",
+   "lessons_after": [],
+   "names": [
+    "execute_python",
+    "execute_jupyter",
+    "start_jupyter_job",
+    "jupyter_jobs",
+    "read_file",
+    "grep",
+    "list_files",
+    "view_page",
+    "save_lesson"
+   ],
+   "results": [
+    {
+     "answer": "JOBS TEXT",
+     "events": [
+      [
+       "tool",
+       "Checked the background jobs"
+      ]
+     ],
+     "executions": [],
+     "name": "jupyter_jobs",
+     "raw": "{}"
+    }
+   ]
+  },
+  {
+   "answers": [],
+   "flags": {},
+   "id": "jobs-no-jupyter",
+   "lessons_after": [],
+   "names": [
+    "execute_python",
+    "read_file",
+    "grep",
+    "list_files",
+    "view_page",
+    "save_lesson"
+   ],
+   "results": [
+    {
+     "answer": "There is no tool jupyter_jobs. Use one of: execute_python, read_file, grep, list_files, view_page, save_lesson.",
+     "events": [],
+     "executions": [],
+     "name": "jupyter_jobs",
+     "raw": "{}"
+    }
+   ]
+  },
+  {
+   "answers": [],
+   "flags": {
+    "developer": true
+   },
+   "id": "bug",
+   "lessons_after": [],
+   "names": [
+    "execute_python",
+    "read_file",
+    "grep",
+    "list_files",
+    "view_page",
+    "save_lesson",
+    "report_api_bug"
+   ],
+   "results": [
+    {
+     "answer": "Give a title and a description (what you did, the code, what you expected, what happened).",
+     "events": [
+      [
+       "tool",
+       "Reported a chemotion_api bug: "
+      ]
+     ],
+     "executions": [],
+     "name": "report_api_bug",
+     "raw": "{\"title\": \"\", \"description\": \"d\"}"
+    },
+    {
+     "answer": "Give a title and a description (what you did, the code, what you expected, what happened).",
+     "events": [
+      [
+       "tool",
+       "Reported a chemotion_api bug: t"
+      ]
+     ],
+     "executions": [],
+     "name": "report_api_bug",
+     "raw": "{\"title\": \"t\", \"description\": \"  \"}"
+    },
+    {
+     "answer": "Give a title and a description (what you did, the code, what you expected, what happened).",
+     "events": [
+      [
+       "tool",
+       "Reported a chemotion_api bug: None"
+      ]
+     ],
+     "executions": [],
+     "name": "report_api_bug",
+     "raw": "{\"description\": \"d\"}"
+    }
+   ]
+  },
+  {
+   "answers": [],
+   "flags": {},
+   "id": "bug-not-developer",
+   "lessons_after": [],
+   "names": [
+    "execute_python",
+    "read_file",
+    "grep",
+    "list_files",
+    "view_page",
+    "save_lesson"
+   ],
+   "results": [
+    {
+     "answer": "There is no tool report_api_bug. Use one of: execute_python, read_file, grep, list_files, view_page, save_lesson.",
+     "events": [],
+     "executions": [],
+     "name": "report_api_bug",
+     "raw": "{\"title\": \"t\", \"description\": \"d\"}"
+    }
+   ]
+  },
+  {
+   "answers": [],
+   "flags": {},
+   "id": "unknown",
+   "lessons_after": [],
+   "names": [
+    "execute_python",
+    "read_file",
+    "grep",
+    "list_files",
+    "view_page",
+    "save_lesson"
+   ],
+   "results": [
+    {
+     "answer": "There is no tool nonsense. Use one of: execute_python, read_file, grep, list_files, view_page, save_lesson.",
+     "events": [],
+     "executions": [],
+     "name": "nonsense",
+     "raw": "{}"
+    },
+    {
+     "answer": "There is no tool add_mcp_server. Use one of: execute_python, read_file, grep, list_files, view_page, save_lesson. MCP servers can only be added or removed in a turn whose message starts with /mcp; tell the user to write one.",
+     "events": [],
+     "executions": [],
+     "name": "add_mcp_server",
+     "raw": "{}"
+    }
+   ]
+  },
+  {
+   "answers": [],
+   "flags": {
+    "developer": true,
+    "jupyter": true
+   },
+   "id": "unknown-developer-jupyter",
+   "lessons_after": [],
+   "names": [
+    "execute_python",
+    "execute_jupyter",
+    "start_jupyter_job",
+    "jupyter_jobs",
+    "read_file",
+    "grep",
+    "list_files",
+    "view_page",
+    "save_lesson",
+    "report_api_bug"
+   ],
+   "results": [
+    {
+     "answer": "There is no tool nonsense. Use one of: execute_python, execute_jupyter, start_jupyter_job, jupyter_jobs, read_file, grep, list_files, view_page, save_lesson, report_api_bug.",
+     "events": [],
+     "executions": [],
+     "name": "nonsense",
+     "raw": "{}"
+    }
+   ]
+  }
+ ]
+}

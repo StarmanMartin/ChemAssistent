@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+
+	"github.com/StarmanMartin/ChemAssistent/go/internal/pyfmt"
 )
 
 // Clip is agent.clip(text) with the default limit MaxAnswerChars.
@@ -38,25 +40,25 @@ func ToolSummary(name string, arguments map[string]any) string {
 	arg := func(key string) any { return arguments[key] }
 	switch name {
 	case "read_file":
-		return "Read " + pyStr(arg("path"))
+		return "Read " + pyfmt.Str(arg("path"))
 	case "grep":
 		where := ""
 		if truthy(arg("path")) {
-			where = " in " + pyStr(arg("path"))
+			where = " in " + pyfmt.Str(arg("path"))
 		}
-		return "Searched “" + pyStr(arg("pattern")) + "”" + where
+		return "Searched “" + pyfmt.Str(arg("pattern")) + "”" + where
 	case "view_page":
 		part := ""
-		if region := arg("region"); truthy(region) && pyStr(region) != "full" {
-			part = " (" + pyStr(region) + ")"
+		if region := arg("region"); truthy(region) && pyfmt.Str(region) != "full" {
+			part = " (" + pyfmt.Str(region) + ")"
 		}
 		page := ""
 		if truthy(arg("page")) {
-			page = "page " + pyStr(arg("page")) + " of "
+			page = "page " + pyfmt.Str(arg("page")) + " of "
 		}
 		file := ""
 		if truthy(arg("path")) {
-			file = pyStr(arg("path"))
+			file = pyfmt.Str(arg("path"))
 		}
 		return "Looked at " + page + pathName(file) + part
 	case "jupyter_jobs":
@@ -66,9 +68,9 @@ func ToolSummary(name string, arguments map[string]any) string {
 		if truthy(arg("remove")) {
 			verb = "Removed"
 		}
-		return verb + " a lesson: " + pyStr(arg("key"))
+		return verb + " a lesson: " + pyfmt.Str(arg("key"))
 	case "report_api_bug":
-		return "Reported a chemotion_api bug: " + pyStr(arg("title"))
+		return "Reported a chemotion_api bug: " + pyfmt.Str(arg("title"))
 	case "list_mcp_servers":
 		return "Listed the MCP servers"
 	case "add_mcp_server", "remove_mcp_server":
@@ -76,7 +78,7 @@ func ToolSummary(name string, arguments map[string]any) string {
 		if name == "add_mcp_server" {
 			verb = "Add"
 		}
-		return verb + " the MCP server " + pyStr(arg("name"))
+		return verb + " the MCP server " + pyfmt.Str(arg("name"))
 	}
 	if strings.HasPrefix(name, MCPToolPrefix) {
 		server, tool, _ := strings.Cut(strings.TrimPrefix(name, MCPToolPrefix), "__")
@@ -84,7 +86,7 @@ func ToolSummary(name string, arguments map[string]any) string {
 	}
 	where := "the workspace"
 	if truthy(arg("path")) {
-		where = pyStr(arg("path"))
+		where = pyfmt.Str(arg("path"))
 	}
 	return "Listed " + where
 }
