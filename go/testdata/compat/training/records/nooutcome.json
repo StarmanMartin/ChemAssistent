@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "id": "nooutcome",
+  "created": 1796131497.7985451,
+  "updated": 1796131497.7985451,
+  "messages": [
+    {
+      "role": "system",
+      "content": "SYS {braces} \u00e4"
+    },
+    {
+      "role": "user",
+      "content": "q"
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "execute_python"
+      }
+    }
+  ],
+  "events": {},
+  "ratings": {},
+  "turns": [],
+  "meta": {
+    "agent": "api"
+  }
+}

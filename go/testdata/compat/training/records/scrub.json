@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "id": "scrub",
+  "created": 1796131497.798244,
+  "updated": 1796131497.798244,
+  "messages": [
+    {
+      "role": "system",
+      "content": "SYS {braces} \u00e4"
+    },
+    {
+      "role": "user",
+      "content": "use https://eln.kit.edu as martin (tok-123456) mail a.b@kit.edu ab martinez"
+    },
+    {
+      "role": "assistant",
+      "content": null,
+      "tool_calls": [
+        {
+          "id": "t1",
+          "type": "function",
+          "function": {
+            "name": "execute_python",
+            "arguments": "{\"purpose\": \"p\", \"code\": \"print('/fx/home/x /fx/app/workspace/w')\"}"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "t1",
+      "content": "/fx/state/y tok-123456 eln.kit.edu ELN.KIT.EDU /fx/app/skills/z"
+    },
+    {
+      "role": "assistant",
+      "content": "done"
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "execute_python"
+      }
+    }
+  ],
+  "events": {
+    "t1": {
+      "call_id": "t1",
+      "tool": "execute_python",
+      "target": "chemotion",
+      "purpose": "p",
+      "original_code": "print('x')",
+      "executed_code": "print('x')",
+      "decision": "run",
+      "auto_mode": "",
+      "reject_reason": "",
+      "ok": true,
+      "error": "",
+      "duration_s": 0.5,
+      "at": 1796131497.7982163
+    }
+  },
+  "ratings": {},
+  "turns": [
+    {
+      "outcome": "done",
+      "at": 1.0
+    }
+  ],
+  "meta": {
+    "agent": "api",
+    "who": "martin@kit.edu",
+    "n": 3,
+    "f": 1.5
+  }
+}

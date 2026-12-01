@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "id": "syntax",
+  "created": 1796131497.797402,
+  "updated": 1796131497.797402,
+  "messages": [
+    {
+      "role": "system",
+      "content": "SYS {braces} \u00e4"
+    },
+    {
+      "role": "user",
+      "content": "q"
+    },
+    {
+      "role": "assistant",
+      "content": null,
+      "tool_calls": [
+        {
+          "id": "t1",
+          "type": "function",
+          "function": {
+            "name": "execute_python",
+            "arguments": "{\"purpose\": \"p\", \"code\": \"def (:\"}"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "t1",
+      "content": "The code ran successfully."
+    },
+    {
+      "role": "assistant",
+      "content": "x"
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "execute_python"
+      }
+    }
+  ],
+  "events": {
+    "t1": {
+      "call_id": "t1",
+      "tool": "execute_python",
+      "target": "chemotion",
+      "purpose": "p",
+      "original_code": "def (:",
+      "executed_code": "def (:",
+      "decision": "run",
+      "auto_mode": "",
+      "reject_reason": "",
+      "ok": true,
+      "error": "",
+      "duration_s": 0.5,
+      "at": 1796131497.7973685
+    }
+  },
+  "ratings": {},
+  "turns": [
+    {
+      "outcome": "done",
+      "at": 1.0
+    }
+  ],
+  "meta": {
+    "agent": "api"
+  }
+}

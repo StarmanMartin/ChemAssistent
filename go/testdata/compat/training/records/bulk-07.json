@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "id": "bulk-07",
+  "created": 1796131497.7957468,
+  "updated": 1796131497.7957468,
+  "messages": [
+    {
+      "role": "system",
+      "content": "SYS {braces} \u00e4"
+    },
+    {
+      "role": "user",
+      "content": "hi bulk-07"
+    },
+    {
+      "role": "assistant",
+      "content": "ok",
+      "tool_calls": [
+        {
+          "id": "t1",
+          "type": "function",
+          "function": {
+            "name": "execute_python",
+            "arguments": "{\"purpose\": \"p\", \"code\": \"print(7)\"}"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "t1",
+      "content": "The code ran successfully."
+    },
+    {
+      "role": "assistant",
+      "content": "done"
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "execute_python"
+      }
+    }
+  ],
+  "events": {
+    "t1": {
+      "call_id": "t1",
+      "tool": "execute_python",
+      "target": "chemotion",
+      "purpose": "p",
+      "original_code": "print(7)",
+      "executed_code": "print(7)",
+      "decision": "run",
+      "auto_mode": "",
+      "reject_reason": "",
+      "ok": true,
+      "error": "",
+      "duration_s": 0.5,
+      "at": 1796131497.795721
+    }
+  },
+  "ratings": {},
+  "turns": [
+    {
+      "outcome": "done",
+      "at": 1.0
+    }
+  ],
+  "meta": {
+    "agent": "api"
+  }
+}

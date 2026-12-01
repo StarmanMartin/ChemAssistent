@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "id": "ratings",
+  "created": 1796131497.797977,
+  "updated": 1796131497.797977,
+  "messages": [
+    {
+      "role": "system",
+      "content": "SYS {braces} \u00e4"
+    },
+    {
+      "role": "user",
+      "content": "q"
+    },
+    {
+      "role": "assistant",
+      "content": "good one"
+    },
+    {
+      "role": "user",
+      "content": "q2"
+    },
+    {
+      "role": "assistant",
+      "content": "bad one"
+    },
+    {
+      "role": "user",
+      "content": "q3"
+    },
+    {
+      "role": "assistant",
+      "content": "cut"
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "execute_python"
+      }
+    }
+  ],
+  "events": {},
+  "ratings": {
+    "2": 1,
+    "4": -1,
+    "6": 1
+  },
+  "turns": [
+    {
+      "outcome": "done",
+      "at": 1.0
+    },
+    {
+      "outcome": "done",
+      "at": 1.0
+    },
+    {
+      "outcome": "error",
+      "at": 1.0
+    }
+  ],
+  "meta": {
+    "agent": "api"
+  }
+}

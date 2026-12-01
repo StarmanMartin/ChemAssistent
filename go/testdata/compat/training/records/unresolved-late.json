@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "id": "unresolved-late",
+  "created": 1796131497.7968721,
+  "updated": 1796131497.7968721,
+  "messages": [
+    {
+      "role": "system",
+      "content": "SYS {braces} \u00e4"
+    },
+    {
+      "role": "user",
+      "content": "one"
+    },
+    {
+      "role": "assistant",
+      "content": "a1"
+    },
+    {
+      "role": "user",
+      "content": "two"
+    },
+    {
+      "role": "assistant",
+      "content": null,
+      "tool_calls": [
+        {
+          "id": "t1",
+          "type": "function",
+          "function": {
+            "name": "execute_python",
+            "arguments": "{\"purpose\": \"p\", \"code\": \"x = 1\"}"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "t1",
+      "content": "The code failed:"
+    },
+    {
+      "role": "assistant",
+      "content": "giving up"
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "execute_python"
+      }
+    }
+  ],
+  "events": {
+    "t1": {
+      "call_id": "t1",
+      "tool": "execute_python",
+      "target": "chemotion",
+      "purpose": "p",
+      "original_code": "x = 1",
+      "executed_code": "x = 1",
+      "decision": "run",
+      "auto_mode": "",
+      "reject_reason": "",
+      "ok": false,
+      "error": "boom",
+      "duration_s": 0.5,
+      "at": 1796131497.7968462
+    }
+  },
+  "ratings": {},
+  "turns": [
+    {
+      "outcome": "done",
+      "at": 1.0
+    },
+    {
+      "outcome": "done",
+      "at": 1.0
+    }
+  ],
+  "meta": {
+    "agent": "api"
+  }
+}
