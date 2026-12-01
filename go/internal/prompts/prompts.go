@@ -1,0 +1,193 @@
+// Package prompts builds the agent's system prompt and holds the texts the
+// agent and the app use from workspace.py (port of workspace.py without
+// command(), which starts Python scripts and is not ported).
+//
+// The prompt is assembled exactly like Python's system_prompt(): the same
+// bytes for the same inputs (compat tests against fixtures Python wrote). The
+// workspace, the app's skills folder and the history folder are parameters,
+// never globals; the lessons come from the lessons file of the state dir.
+package prompts
+
+import (
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/StarmanMartin/ChemAssistent/go/internal/apiversions"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/lessons"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/paths"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/tools"
+)
+
+// Names inside the workspace.
+const (
+	Reference = "CHEMOTION_API.md"
+	SourceDir = "chemotionapi"
+)
+
+// Shared with the agent loop (defined in package tools).
+const (
+	AttachmentNote = tools.AttachmentNote
+	StoppedNote    = tools.StoppedNote
+	RanText        = tools.RanText
+	FailedText     = tools.FailedText
+	LessonReminder = tools.LessonReminder
+)
+
+// ReferenceReady reports whether the workspace has the API reference.
+func ReferenceReady(workspace string) bool {
+	info, err := os.Stat(filepath.Join(workspace, Reference))
+	return err == nil && info.Mode().IsRegular()
+}
+
+// SelectionNote is workspace.selection_note: the note for the selected
+// elements/collections (explorer mention texts), "" without any.
+func SelectionNote(texts []string) string {
+	if len(texts) == 0 {
+		return ""
+	}
+	lines := make([]string, len(texts))
+	for i, text := range texts {
+		lines[i] = "- " + text
+	}
+	return SelectionNoteHead + strings.Join(lines, "\n")
+}
+
+// SkillLines is workspace.skill_lines: chemotionapi's skills
+// (skills/<name>/SKILL.md with name and description in the front matter) as
+// prompt lines; the agent reads them on demand. skillsDir != "" adds the app's
+// own skills (by absolute path), as with JupyterLab.
+func SkillLines(workspace, skillsDir string) string {
+	workspace = filepath.Clean(workspace)
+	var skills []string
+	for _, base := range []string{filepath.Join(workspace, SourceDir, "skills"), skillsDir} {
+		if base == "" {
+			continue
+		}
+		entries, err := os.ReadDir(base)
+		if err != nil {
+			continue
+		}
+		names := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			if _, err := os.Lstat(filepath.Join(base, name, "SKILL.md")); err == nil {
+				skills = append(skills, filepath.Join(base, name, "SKILL.md"))
+			}
+		}
+	}
+	var lines strings.Builder
+	for _, skill := range skills {
+		text, err := tools.ReadText(skill)
+		if err != nil {
+			continue
+		}
+		meta := map[string]string{}
+		if strings.HasPrefix(text, "---") {
+			for _, line := range tools.PySplitlines(strings.SplitN(text, "---", 3)[1]) {
+				key, value, _ := strings.Cut(line, ":")
+				meta[tools.PyStrip(key)] = tools.PyStrip(value)
+			}
+		}
+		shown := skill
+		if rel, err := filepath.Rel(workspace, skill); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
+			shown = filepath.ToSlash(rel)
+		} else if real, err := filepath.EvalSymlinks(skill); err == nil {
+			shown, _ = filepath.Abs(real)
+		}
+		description := meta["description"]
+		if description == "" {
+			description = meta["name"]
+		}
+		if description == "" {
+			description = filepath.Base(filepath.Dir(skill))
+		}
+		lines.WriteString("  - `" + shown + "`: " + description + "\n")
+	}
+	if lines.Len() == 0 {
+		return ""
+	}
+	return "- Skills: guides with tested patterns. Read the matching one with `read_file`\n" +
+		"  before writing code (it may point to files in its references/ directory):\n" + lines.String()
+}
+
+// Options are the arguments of workspace.system_prompt.
+type Options struct {
+	// Workspace is whose tag and skills are named (required).
+	Workspace string
+	// Jupyter: JupyterLab is on; Exchange is the conversation's local exchange folder.
+	Jupyter  bool
+	Exchange string
+	// SkillsDir is the app's own skills folder, listed with JupyterLab.
+	SkillsDir string
+	// Developer: developer mode (report_api_bug).
+	Developer bool
+	// History: the setting history_access (HistoryDir is then a root of the file tools).
+	History    bool
+	HistoryDir string // default paths.HistoryDir()
+	// Headless: the headless package (no window, no save_lesson).
+	Headless bool
+}
+
+// SystemPrompt is workspace.system_prompt.
+func SystemPrompt(o Options) string {
+	tag, branch := apiversions.InstalledTag(o.Workspace), apiversions.InstalledBranch(o.Workspace)
+	version := ""
+	switch {
+	case branch != "":
+		version = " (branch " + branch + ")"
+	case tag != "":
+		version = " (tag " + tag + ")"
+	}
+	intro, running, answers := DesktopIntro, DesktopRunning, DesktopAnswers
+	if o.Headless {
+		intro, running, answers = HeadlessIntro, HeadlessRunning, HeadlessAnswers
+	}
+	skillsDir := ""
+	if o.Jupyter {
+		skillsDir = o.SkillsDir
+	}
+	prompt := strings.NewReplacer(
+		"{intro}", intro, "{api_version}", version, "{skills}", SkillLines(o.Workspace, skillsDir),
+		"{running}", running, "{answers}", answers,
+	).Replace(SystemPromptTemplate)
+	if o.Jupyter {
+		jobs := JupyterJobsText
+		if o.Headless {
+			jobs = HeadlessJupyterJobsText
+		}
+		prompt += strings.NewReplacer("{exchange}", filepath.Clean(o.Exchange), "{jobs}", jobs).Replace(JupyterPromptTemplate)
+	} else {
+		prompt += NoJupyterPrompt
+	}
+	if o.Developer {
+		label := apiversions.InstalledLabel(o.Workspace)
+		if label == "" {
+			label = "unknown"
+		}
+		prompt += strings.Replace(DeveloperPromptTemplate, "{api_version}", label, 1)
+	}
+	if o.History {
+		dir := o.HistoryDir
+		if dir == "" {
+			dir = paths.HistoryDir()
+		}
+		prompt += strings.Replace(HistoryPromptTemplate, "{history}", dir, 1)
+	}
+	prompt += PapersPrompt
+	if !o.Headless {
+		prompt += MCPPrompt
+	}
+	learned := lessons.PromptSection() // not formatted: lessons may contain braces
+	if !o.Headless {
+		prompt += LessonsPrompt
+	}
+	if learned != "" {
+		prompt += LessonsHeader + learned + "\n"
+	}
+	return prompt
+}
