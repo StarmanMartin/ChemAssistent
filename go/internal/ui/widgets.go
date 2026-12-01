@@ -2,8 +2,6 @@ package ui
 
 import (
 	"log"
-	"os/exec"
-	"runtime"
 
 	"github.com/gotk3/gotk3/glib"
 	"github.com/gotk3/gotk3/gtk"
@@ -12,13 +10,11 @@ import (
 	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/gtkx"
 )
 
-// OpenURL opens a URL or file URI in the system's program; replaceable (tests, round 2).
+// OpenURL opens a URL or file URI in the system's program (gtk_show_uri, i.e. GIO's handlers,
+// which xdg-open uses too); replaceable (tests, round 2).
 var OpenURL = func(uri string) {
 	if err := gtkx.ShowURI(uri); err != nil {
 		log.Printf("cannot open %s: %v", uri, err)
-		if runtime.GOOS == "linux" {
-			_ = exec.Command("xdg-open", uri).Start()
-		}
 	}
 }
 

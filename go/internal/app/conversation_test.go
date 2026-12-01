@@ -573,7 +573,13 @@ func TestSelectionAndAttachmentsGoWithTheMessage(t *testing.T) {
 		messages = append(messages, m)
 	}
 	items := ReplayItems(messages)
-	if len(items) != 2 || items[0].Text != "Compare" || len(items[0].Paths) != 1 || items[0].Paths[0] != file ||
+	// The attachment is saved by its resolved path (on Windows the long form, where t.TempDir()
+	// may give the 8.3 short one).
+	resolved, err := filepath.EvalSymlinks(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 2 || items[0].Text != "Compare" || len(items[0].Paths) != 1 || items[0].Paths[0] != resolved ||
 		len(items[0].Selected) != 1 || items[0].Selected[0] != selected[0] {
 		t.Fatalf("items = %+v", items)
 	}
