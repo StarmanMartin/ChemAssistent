@@ -1138,11 +1138,8 @@ func TestAFailedViewPageQueuesNothing(t *testing.T) {
 
 	answers := toolMessages(a)
 	eq(t, answers[0], "Error: paper.pdf has 8 pages; page 99 does not exist.")
-	shown, err := filepath.EvalSymlinks(outside) // the error names the resolved path
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(answers[1], "Error: "+shown+" is outside the workspace") {
+	// The error names the path as the model wrote it (Python: f"{path} is outside …").
+	if !strings.HasPrefix(answers[1], "Error: "+outside+" is outside the workspace") {
 		t.Fatal(answers[1])
 	}
 	eq(t, len(agentImageParts(a)), 0)
