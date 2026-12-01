@@ -1,0 +1,2248 @@
+{
+ "has_images": [
+  {
+   "messages": [
+    {
+     "content": "sys",
+     "role": "system"
+    },
+    {
+     "content": "hello",
+     "role": "user"
+    },
+    {
+     "content": [
+      {
+       "text": "(Images requested with view_page, not typed by the user.)",
+       "type": "text"
+      },
+      {
+       "text": "The image of page 3 of /a/x.pdf (top):",
+       "type": "text"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      },
+      {
+       "text": "",
+       "type": "text"
+      },
+      {
+       "type": "text"
+      },
+      "odd",
+      {
+       "_source": {
+        "page": null,
+        "path": "/a/s.png",
+        "region": null
+       },
+       "image_url": {
+        "url": "data:image/png;base64,BBBB"
+       },
+       "type": "image_url"
+      }
+     ],
+     "role": "user"
+    },
+    {
+     "content": null,
+     "role": "assistant",
+     "tool_calls": [
+      {
+       "function": {
+        "arguments": "{}",
+        "name": "x"
+       },
+       "id": "c1",
+       "type": "function"
+      }
+     ]
+    },
+    {
+     "content": [
+      {
+       "text": "only text",
+       "type": "text"
+      },
+      {
+       "text": "two",
+       "type": "text"
+      }
+     ],
+     "role": "user"
+    },
+    {
+     "content": [
+      {
+       "_source": {
+        "page": null,
+        "path": "/a/s.png",
+        "region": null
+       },
+       "image_url": {
+        "url": "data:image/png;base64,BBBB"
+       },
+       "type": "image_url"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      }
+     ],
+     "role": "user"
+    }
+   ],
+   "out": true
+  },
+  {
+   "messages": [
+    {
+     "content": "sys",
+     "role": "system"
+    },
+    {
+     "content": "hello",
+     "role": "user"
+    }
+   ],
+   "out": false
+  }
+ ],
+ "image_label": [
+  {
+   "out": "page 3 of /a/x.pdf (top)",
+   "placeholder": {
+    "text": "[The image of page 3 of /a/x.pdf (top) was shown here; call view_page again to see it.]",
+    "type": "text"
+   },
+   "placeholder_why": {
+    "text": "[The image of page 3 of /a/x.pdf (top) was shown here; this model cannot see images.]",
+    "type": "text"
+   },
+   "source": {
+    "page": 3,
+    "path": "/a/x.pdf",
+    "region": "top"
+   }
+  },
+  {
+   "out": "/a/s.png",
+   "placeholder": {
+    "text": "[The image of /a/s.png was shown here; call view_page again to see it.]",
+    "type": "text"
+   },
+   "placeholder_why": {
+    "text": "[The image of /a/s.png was shown here; this model cannot see images.]",
+    "type": "text"
+   },
+   "source": {
+    "path": "/a/s.png"
+   }
+  },
+  {
+   "out": "/a/s.png",
+   "placeholder": {
+    "text": "[The image of /a/s.png was shown here; call view_page again to see it.]",
+    "type": "text"
+   },
+   "placeholder_why": {
+    "text": "[The image of /a/s.png was shown here; this model cannot see images.]",
+    "type": "text"
+   },
+   "source": {
+    "page": 0,
+    "path": "/a/s.png",
+    "region": "full"
+   }
+  },
+  {
+   "out": "page 12 of /b.pdf (quadrants)",
+   "placeholder": {
+    "text": "[The image of page 12 of /b.pdf (quadrants) was shown here; call view_page again to see it.]",
+    "type": "text"
+   },
+   "placeholder_why": {
+    "text": "[The image of page 12 of /b.pdf (quadrants) was shown here; this model cannot see images.]",
+    "type": "text"
+   },
+   "source": {
+    "page": 12,
+    "path": "/b.pdf",
+    "region": "quadrants"
+   }
+  },
+  {
+   "out": "None",
+   "placeholder": {
+    "text": "[The image of None was shown here; call view_page again to see it.]",
+    "type": "text"
+   },
+   "placeholder_why": {
+    "text": "[The image of None was shown here; this model cannot see images.]",
+    "type": "text"
+   },
+   "source": {}
+  },
+  {
+   "out": "page 2 of p",
+   "placeholder": {
+    "text": "[The image of page 2 of p was shown here; call view_page again to see it.]",
+    "type": "text"
+   },
+   "placeholder_why": {
+    "text": "[The image of page 2 of p was shown here; this model cannot see images.]",
+    "type": "text"
+   },
+   "source": {
+    "page": "2",
+    "path": "p",
+    "region": ""
+   }
+  }
+ ],
+ "image_refusal": [
+  {
+   "out": true,
+   "text": "x: HTTP 400: model is not a multimodal model"
+  },
+  {
+   "out": false,
+   "text": "HTTP 500: boom"
+  },
+  {
+   "out": true,
+   "text": "Image Input not allowed"
+  },
+  {
+   "out": true,
+   "text": "vision is not supported"
+  }
+ ],
+ "merge_call": [
+  {
+   "deltas": [
+    {
+     "function": {
+      "arguments": "",
+      "name": "exe"
+     },
+     "id": "c1",
+     "index": 0,
+     "type": "function"
+    },
+    {
+     "function": {
+      "arguments": "",
+      "name": "cute"
+     },
+     "index": 0
+    },
+    {
+     "function": {
+      "arguments": "{\"a\"",
+      "name": ""
+     },
+     "index": 0
+    },
+    {
+     "function": {
+      "arguments": ": 1}"
+     },
+     "index": 0
+    },
+    {
+     "extra_content": {
+      "google": {
+       "thought_signature": "sig"
+      }
+     },
+     "function": {
+      "arguments": {
+       "k": [
+        1,
+        2
+       ]
+      },
+      "name": "y"
+     },
+     "id": "c2",
+     "index": 1
+    }
+   ],
+   "out": [
+    {
+     "function": {
+      "arguments": "{\"a\": 1}",
+      "name": "execute"
+     },
+     "id": "c1",
+     "type": "function"
+    },
+    {
+     "extra_content": {
+      "google": {
+       "thought_signature": "sig"
+      }
+     },
+     "function": {
+      "arguments": "{\"k\": [1, 2]}",
+      "name": "y"
+     },
+     "id": "c2",
+     "type": "function"
+    }
+   ]
+  },
+  {
+   "deltas": [
+    {
+     "function": {
+      "arguments": "{}",
+      "name": "a"
+     },
+     "id": "w1"
+    },
+    {
+     "function": {
+      "arguments": "{}",
+      "name": "b"
+     },
+     "id": "w2"
+    },
+    {
+     "function": {
+      "arguments": ""
+     },
+     "id": "w1"
+    },
+    {
+     "function": {
+      "arguments": "x"
+     }
+    }
+   ],
+   "out": [
+    {
+     "function": {
+      "arguments": "{}",
+      "name": "a"
+     },
+     "id": "w1",
+     "type": "function"
+    },
+    {
+     "function": {
+      "arguments": "{}x",
+      "name": "b"
+     },
+     "id": "w2",
+     "type": "function"
+    }
+   ]
+  },
+  {
+   "deltas": [
+    {
+     "function": {
+      "arguments": "1",
+      "name": "n"
+     }
+    },
+    {
+     "function": {
+      "arguments": "2"
+     }
+    }
+   ],
+   "out": [
+    {
+     "function": {
+      "arguments": "12",
+      "name": "n"
+     },
+     "id": "",
+     "type": "function"
+    }
+   ]
+  },
+  {
+   "deltas": [
+    {
+     "function": {
+      "name": "q"
+     },
+     "id": "z",
+     "index": 2
+    },
+    {
+     "function": {
+      "arguments": "tail"
+     }
+    }
+   ],
+   "out": [
+    {
+     "function": {
+      "arguments": "tail",
+      "name": "q"
+     },
+     "id": "z",
+     "type": "function"
+    }
+   ]
+  }
+ ],
+ "message_text": [
+  {
+   "content": "text",
+   "out": "text"
+  },
+  {
+   "content": null,
+   "out": ""
+  },
+  {
+   "content": 5,
+   "out": ""
+  },
+  {
+   "content": [
+    {
+     "text": "a",
+     "type": "text"
+    },
+    {
+     "type": "image_url"
+    },
+    {
+     "text": "b",
+     "type": "text"
+    }
+   ],
+   "out": "a\nb"
+  },
+  {
+   "content": [
+    {
+     "text": null,
+     "type": "text"
+    },
+    {
+     "text": 0,
+     "type": "text"
+    }
+   ],
+   "out": "\n"
+  },
+  {
+   "content": [],
+   "out": ""
+  },
+  {
+   "content": {},
+   "out": ""
+  },
+  {
+   "content": "",
+   "out": ""
+  },
+  {
+   "content": "ü\nx",
+   "out": "ü\nx"
+  }
+ ],
+ "model_infos": [
+  {
+   "out": {
+    "a": {
+     "vision": true
+    },
+    "b": {
+     "vision": null
+    },
+    "caps-list": {
+     "vision": null
+    },
+    "gemini": {
+     "vision": false
+    },
+    "meta-null": {
+     "vision": null
+    },
+    "novision": {
+     "vision": null
+    }
+   },
+   "payload": {
+    "data": [
+     {
+      "id": "b"
+     },
+     {
+      "id": "a",
+      "info": {
+       "meta": {
+        "capabilities": {
+         "vision": true
+        }
+       }
+      }
+     },
+     {
+      "id": "models/gemini",
+      "info": {
+       "meta": {
+        "capabilities": {
+         "vision": false
+        }
+       }
+      }
+     },
+     {
+      "id": "hidden",
+      "info": {
+       "meta": {
+        "hidden": true
+       }
+      }
+     },
+     {
+      "id": "novision",
+      "info": {
+       "meta": {
+        "capabilities": {
+         "vision": "yes"
+        }
+       }
+      }
+     },
+     {
+      "id": ""
+     },
+     {
+      "nope": 1
+     },
+     "str",
+     {
+      "id": "meta-null",
+      "info": {
+       "meta": null
+      }
+     },
+     {
+      "id": "caps-list",
+      "info": {
+       "meta": {
+        "capabilities": []
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "out": {},
+   "payload": {
+    "data": []
+   }
+  },
+  {
+   "out": {},
+   "payload": {
+    "data": "x"
+   }
+  },
+  {
+   "out": {},
+   "payload": []
+  },
+  {
+   "out": {},
+   "payload": {
+    "object": "list"
+   }
+  }
+ ],
+ "prune_images": [
+  {
+   "messages": [
+    {
+     "content": "sys",
+     "role": "system"
+    },
+    {
+     "content": "hello",
+     "role": "user"
+    },
+    {
+     "content": [
+      {
+       "text": "(Images requested with view_page, not typed by the user.)",
+       "type": "text"
+      },
+      {
+       "text": "The image of page 3 of /a/x.pdf (top):",
+       "type": "text"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      },
+      {
+       "text": "",
+       "type": "text"
+      },
+      {
+       "type": "text"
+      },
+      "odd",
+      {
+       "_source": {
+        "page": null,
+        "path": "/a/s.png",
+        "region": null
+       },
+       "image_url": {
+        "url": "data:image/png;base64,BBBB"
+       },
+       "type": "image_url"
+      }
+     ],
+     "role": "user"
+    },
+    {
+     "content": null,
+     "role": "assistant",
+     "tool_calls": [
+      {
+       "function": {
+        "arguments": "{}",
+        "name": "x"
+       },
+       "id": "c1",
+       "type": "function"
+      }
+     ]
+    },
+    {
+     "content": [
+      {
+       "text": "only text",
+       "type": "text"
+      },
+      {
+       "text": "two",
+       "type": "text"
+      }
+     ],
+     "role": "user"
+    },
+    {
+     "content": [
+      {
+       "_source": {
+        "page": null,
+        "path": "/a/s.png",
+        "region": null
+       },
+       "image_url": {
+        "url": "data:image/png;base64,BBBB"
+       },
+       "type": "image_url"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      }
+     ],
+     "role": "user"
+    },
+    {
+     "content": [
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      }
+     ],
+     "role": "user"
+    }
+   ],
+   "out": [
+    {
+     "content": "sys",
+     "role": "system"
+    },
+    {
+     "content": "hello",
+     "role": "user"
+    },
+    {
+     "content": [
+      {
+       "text": "(Images requested with view_page, not typed by the user.)",
+       "type": "text"
+      },
+      {
+       "text": "The image of page 3 of /a/x.pdf (top):",
+       "type": "text"
+      },
+      {
+       "text": "[The image of page 3 of /a/x.pdf (top) was shown here; call view_page again to see it.]",
+       "type": "text"
+      },
+      {
+       "text": "",
+       "type": "text"
+      },
+      {
+       "type": "text"
+      },
+      "odd",
+      {
+       "text": "[The image of /a/s.png was shown here; call view_page again to see it.]",
+       "type": "text"
+      }
+     ],
+     "role": "user"
+    },
+    {
+     "content": null,
+     "role": "assistant",
+     "tool_calls": [
+      {
+       "function": {
+        "arguments": "{}",
+        "name": "x"
+       },
+       "id": "c1",
+       "type": "function"
+      }
+     ]
+    },
+    {
+     "content": [
+      {
+       "text": "only text",
+       "type": "text"
+      },
+      {
+       "text": "two",
+       "type": "text"
+      }
+     ],
+     "role": "user"
+    },
+    {
+     "content": [
+      {
+       "text": "[The image of /a/s.png was shown here; call view_page again to see it.]",
+       "type": "text"
+      },
+      {
+       "text": "[The image of page 3 of /a/x.pdf (top) was shown here; call view_page again to see it.]",
+       "type": "text"
+      }
+     ],
+     "role": "user"
+    },
+    {
+     "content": [
+      {
+       "text": "[The image of page 3 of /a/x.pdf (top) was shown here; call view_page again to see it.]",
+       "type": "text"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      }
+     ],
+     "role": "user"
+    }
+   ],
+   "vision": null
+  },
+  {
+   "messages": [
+    {
+     "content": "sys",
+     "role": "system"
+    },
+    {
+     "content": "hello",
+     "role": "user"
+    },
+    {
+     "content": [
+      {
+       "text": "(Images requested with view_page, not typed by the user.)",
+       "type": "text"
+      },
+      {
+       "text": "The image of page 3 of /a/x.pdf (top):",
+       "type": "text"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      },
+      {
+       "text": "",
+       "type": "text"
+      },
+      {
+       "type": "text"
+      },
+      "odd",
+      {
+       "_source": {
+        "page": null,
+        "path": "/a/s.png",
+        "region": null
+       },
+       "image_url": {
+        "url": "data:image/png;base64,BBBB"
+       },
+       "type": "image_url"
+      }
+     ],
+     "role": "user"
+    },
+    {
+     "content": null,
+     "role": "assistant",
+     "tool_calls": [
+      {
+       "function": {
+        "arguments": "{}",
+        "name": "x"
+       },
+       "id": "c1",
+       "type": "function"
+      }
+     ]
+    },
+    {
+     "content": [
+      {
+       "text": "only text",
+       "type": "text"
+      },
+      {
+       "text": "two",
+       "type": "text"
+      }
+     ],
+     "role": "user"
+    },
+    {
+     "content": [
+      {
+       "_source": {
+        "page": null,
+        "path": "/a/s.png",
+        "region": null
+       },
+       "image_url": {
+        "url": "data:image/png;base64,BBBB"
+       },
+       "type": "image_url"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      }
+     ],
+     "role": "user"
+    },
+    {
+     "content": [
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      }
+     ],
+     "role": "user"
+    }
+   ],
+   "out": [
+    {
+     "content": "sys",
+     "role": "system"
+    },
+    {
+     "content": "hello",
+     "role": "user"
+    },
+    {
+     "content": [
+      {
+       "text": "(Images requested with view_page, not typed by the user.)",
+       "type": "text"
+      },
+      {
+       "text": "The image of page 3 of /a/x.pdf (top):",
+       "type": "text"
+      },
+      {
+       "text": "[The image of page 3 of /a/x.pdf (top) was shown here; call view_page again to see it.]",
+       "type": "text"
+      },
+      {
+       "text": "",
+       "type": "text"
+      },
+      {
+       "type": "text"
+      },
+      "odd",
+      {
+       "text": "[The image of /a/s.png was shown here; call view_page again to see it.]",
+       "type": "text"
+      }
+     ],
+     "role": "user"
+    },
+    {
+     "content": null,
+     "role": "assistant",
+     "tool_calls": [
+      {
+       "function": {
+        "arguments": "{}",
+        "name": "x"
+       },
+       "id": "c1",
+       "type": "function"
+      }
+     ]
+    },
+    {
+     "content": [
+      {
+       "text": "only text",
+       "type": "text"
+      },
+      {
+       "text": "two",
+       "type": "text"
+      }
+     ],
+     "role": "user"
+    },
+    {
+     "content": [
+      {
+       "text": "[The image of /a/s.png was shown here; call view_page again to see it.]",
+       "type": "text"
+      },
+      {
+       "text": "[The image of page 3 of /a/x.pdf (top) was shown here; call view_page again to see it.]",
+       "type": "text"
+      }
+     ],
+     "role": "user"
+    },
+    {
+     "content": [
+      {
+       "text": "[The image of page 3 of /a/x.pdf (top) was shown here; call view_page again to see it.]",
+       "type": "text"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      }
+     ],
+     "role": "user"
+    }
+   ],
+   "vision": true
+  },
+  {
+   "messages": [
+    {
+     "content": "sys",
+     "role": "system"
+    },
+    {
+     "content": "hello",
+     "role": "user"
+    },
+    {
+     "content": [
+      {
+       "text": "(Images requested with view_page, not typed by the user.)",
+       "type": "text"
+      },
+      {
+       "text": "The image of page 3 of /a/x.pdf (top):",
+       "type": "text"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      },
+      {
+       "text": "",
+       "type": "text"
+      },
+      {
+       "type": "text"
+      },
+      "odd",
+      {
+       "_source": {
+        "page": null,
+        "path": "/a/s.png",
+        "region": null
+       },
+       "image_url": {
+        "url": "data:image/png;base64,BBBB"
+       },
+       "type": "image_url"
+      }
+     ],
+     "role": "user"
+    },
+    {
+     "content": null,
+     "role": "assistant",
+     "tool_calls": [
+      {
+       "function": {
+        "arguments": "{}",
+        "name": "x"
+       },
+       "id": "c1",
+       "type": "function"
+      }
+     ]
+    },
+    {
+     "content": [
+      {
+       "text": "only text",
+       "type": "text"
+      },
+      {
+       "text": "two",
+       "type": "text"
+      }
+     ],
+     "role": "user"
+    },
+    {
+     "content": [
+      {
+       "_source": {
+        "page": null,
+        "path": "/a/s.png",
+        "region": null
+       },
+       "image_url": {
+        "url": "data:image/png;base64,BBBB"
+       },
+       "type": "image_url"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      }
+     ],
+     "role": "user"
+    },
+    {
+     "content": [
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      }
+     ],
+     "role": "user"
+    }
+   ],
+   "out": [
+    {
+     "content": "sys",
+     "role": "system"
+    },
+    {
+     "content": "hello",
+     "role": "user"
+    },
+    {
+     "content": [
+      {
+       "text": "(Images requested with view_page, not typed by the user.)",
+       "type": "text"
+      },
+      {
+       "text": "The image of page 3 of /a/x.pdf (top):",
+       "type": "text"
+      },
+      {
+       "text": "[The image of page 3 of /a/x.pdf (top) was shown here; call view_page again to see it.]",
+       "type": "text"
+      },
+      {
+       "text": "",
+       "type": "text"
+      },
+      {
+       "type": "text"
+      },
+      "odd",
+      {
+       "text": "[The image of /a/s.png was shown here; call view_page again to see it.]",
+       "type": "text"
+      }
+     ],
+     "role": "user"
+    },
+    {
+     "content": null,
+     "role": "assistant",
+     "tool_calls": [
+      {
+       "function": {
+        "arguments": "{}",
+        "name": "x"
+       },
+       "id": "c1",
+       "type": "function"
+      }
+     ]
+    },
+    {
+     "content": [
+      {
+       "text": "only text",
+       "type": "text"
+      },
+      {
+       "text": "two",
+       "type": "text"
+      }
+     ],
+     "role": "user"
+    },
+    {
+     "content": [
+      {
+       "text": "[The image of /a/s.png was shown here; call view_page again to see it.]",
+       "type": "text"
+      },
+      {
+       "text": "[The image of page 3 of /a/x.pdf (top) was shown here; call view_page again to see it.]",
+       "type": "text"
+      }
+     ],
+     "role": "user"
+    },
+    {
+     "content": [
+      {
+       "text": "[The image of page 3 of /a/x.pdf (top) was shown here; call view_page again to see it.]",
+       "type": "text"
+      },
+      {
+       "text": "[The image of page 3 of /a/x.pdf (top) was shown here; call view_page again to see it.]",
+       "type": "text"
+      },
+      {
+       "text": "[The image of page 3 of /a/x.pdf (top) was shown here; call view_page again to see it.]",
+       "type": "text"
+      },
+      {
+       "text": "[The image of page 3 of /a/x.pdf (top) was shown here; call view_page again to see it.]",
+       "type": "text"
+      },
+      {
+       "text": "[The image of page 3 of /a/x.pdf (top) was shown here; call view_page again to see it.]",
+       "type": "text"
+      }
+     ],
+     "role": "user"
+    }
+   ],
+   "vision": false
+  }
+ ],
+ "request_messages": {
+  "messages": [
+   {
+    "content": "sys",
+    "role": "system"
+   },
+   {
+    "content": "hello",
+    "role": "user"
+   },
+   {
+    "content": [
+     {
+      "text": "(Images requested with view_page, not typed by the user.)",
+      "type": "text"
+     },
+     {
+      "text": "The image of page 3 of /a/x.pdf (top):",
+      "type": "text"
+     },
+     {
+      "_source": {
+       "page": 3,
+       "path": "/a/x.pdf",
+       "region": "top"
+      },
+      "image_url": {
+       "url": "data:image/png;base64,AAAA"
+      },
+      "type": "image_url"
+     },
+     {
+      "text": "",
+      "type": "text"
+     },
+     {
+      "type": "text"
+     },
+     "odd",
+     {
+      "_source": {
+       "page": null,
+       "path": "/a/s.png",
+       "region": null
+      },
+      "image_url": {
+       "url": "data:image/png;base64,BBBB"
+      },
+      "type": "image_url"
+     }
+    ],
+    "role": "user"
+   },
+   {
+    "content": null,
+    "role": "assistant",
+    "tool_calls": [
+     {
+      "function": {
+       "arguments": "{}",
+       "name": "x"
+      },
+      "id": "c1",
+      "type": "function"
+     }
+    ]
+   },
+   {
+    "content": [
+     {
+      "text": "only text",
+      "type": "text"
+     },
+     {
+      "text": "two",
+      "type": "text"
+     }
+    ],
+    "role": "user"
+   },
+   {
+    "content": [
+     {
+      "_source": {
+       "page": null,
+       "path": "/a/s.png",
+       "region": null
+      },
+      "image_url": {
+       "url": "data:image/png;base64,BBBB"
+      },
+      "type": "image_url"
+     },
+     {
+      "_source": {
+       "page": 3,
+       "path": "/a/x.pdf",
+       "region": "top"
+      },
+      "image_url": {
+       "url": "data:image/png;base64,AAAA"
+      },
+      "type": "image_url"
+     }
+    ],
+    "role": "user"
+   }
+  ],
+  "out": [
+   {
+    "content": "sys",
+    "role": "system"
+   },
+   {
+    "content": "hello",
+    "role": "user"
+   },
+   {
+    "content": [
+     {
+      "text": "(Images requested with view_page, not typed by the user.)",
+      "type": "text"
+     },
+     {
+      "text": "The image of page 3 of /a/x.pdf (top):",
+      "type": "text"
+     },
+     {
+      "image_url": {
+       "url": "data:image/png;base64,AAAA"
+      },
+      "type": "image_url"
+     },
+     {
+      "text": "",
+      "type": "text"
+     },
+     {
+      "type": "text"
+     },
+     "odd",
+     {
+      "image_url": {
+       "url": "data:image/png;base64,BBBB"
+      },
+      "type": "image_url"
+     }
+    ],
+    "role": "user"
+   },
+   {
+    "content": null,
+    "role": "assistant",
+    "tool_calls": [
+     {
+      "function": {
+       "arguments": "{}",
+       "name": "x"
+      },
+      "id": "c1",
+      "type": "function"
+     }
+    ]
+   },
+   {
+    "content": "only text\ntwo",
+    "role": "user"
+   },
+   {
+    "content": [
+     {
+      "image_url": {
+       "url": "data:image/png;base64,BBBB"
+      },
+      "type": "image_url"
+     },
+     {
+      "image_url": {
+       "url": "data:image/png;base64,AAAA"
+      },
+      "type": "image_url"
+     }
+    ],
+    "role": "user"
+   }
+  ]
+ },
+ "usage_entry": [
+  {
+   "model": "m",
+   "out": {
+    "cached_tokens": null,
+    "cost": null,
+    "input_tokens": null,
+    "model": "m",
+    "output_tokens": null,
+    "reasoning_tokens": null,
+    "seconds": 0.123
+   },
+   "seconds": 0.12345,
+   "usage": null
+  },
+  {
+   "model": "m",
+   "out": {
+    "cached_tokens": null,
+    "cost": null,
+    "input_tokens": null,
+    "model": "m",
+    "output_tokens": null,
+    "reasoning_tokens": null,
+    "seconds": 2.001
+   },
+   "seconds": 2.0005,
+   "usage": {}
+  },
+  {
+   "model": "m",
+   "out": {
+    "cached_tokens": 4,
+    "cost": 0.0012345678,
+    "input_tokens": 10,
+    "model": "m",
+    "output_tokens": 5,
+    "reasoning_tokens": 2,
+    "seconds": 0
+   },
+   "seconds": 0,
+   "usage": {
+    "completion_tokens": 5,
+    "completion_tokens_details": {
+     "reasoning_tokens": 2
+    },
+    "cost": 0.0012345678,
+    "prompt_tokens": 10,
+    "prompt_tokens_details": {
+     "cached_tokens": 4
+    }
+   }
+  },
+  {
+   "model": "m",
+   "out": {
+    "cached_tokens": null,
+    "cost": 0.5,
+    "input_tokens": 7,
+    "model": "m",
+    "output_tokens": 1,
+    "reasoning_tokens": null,
+    "seconds": 1.2
+   },
+   "seconds": 1.2,
+   "usage": {
+    "completion_tokens": 1,
+    "cost": 0.5,
+    "prompt_tokens": 7,
+    "prompt_tokens_details": null
+   }
+  },
+  {
+   "model": "m",
+   "out": {
+    "cached_tokens": null,
+    "cost": 2,
+    "input_tokens": 3,
+    "model": "m",
+    "output_tokens": 3,
+    "reasoning_tokens": null,
+    "seconds": 3
+   },
+   "seconds": 3,
+   "usage": {
+    "completion_tokens": 3,
+    "cost": 2,
+    "prompt_tokens": 3
+   }
+  }
+ ],
+ "usage_total": [
+  {
+   "entries": [],
+   "out": {
+    "cached_tokens": null,
+    "cost": null,
+    "input_tokens": null,
+    "output_tokens": null,
+    "reasoning_tokens": null,
+    "requests": 0,
+    "seconds": 0
+   }
+  },
+  {
+   "entries": [
+    {
+     "cached_tokens": null,
+     "cost": null,
+     "input_tokens": null,
+     "model": "m",
+     "output_tokens": null,
+     "reasoning_tokens": null,
+     "seconds": 0.123
+    }
+   ],
+   "out": {
+    "cached_tokens": null,
+    "cost": null,
+    "input_tokens": null,
+    "output_tokens": null,
+    "reasoning_tokens": null,
+    "requests": 1,
+    "seconds": 0.123
+   }
+  },
+  {
+   "entries": [
+    {
+     "cached_tokens": null,
+     "cost": null,
+     "input_tokens": null,
+     "model": "m",
+     "output_tokens": null,
+     "reasoning_tokens": null,
+     "seconds": 0.123
+    },
+    {
+     "cached_tokens": null,
+     "cost": null,
+     "input_tokens": null,
+     "model": "m",
+     "output_tokens": null,
+     "reasoning_tokens": null,
+     "seconds": 2.001
+    }
+   ],
+   "out": {
+    "cached_tokens": null,
+    "cost": null,
+    "input_tokens": null,
+    "output_tokens": null,
+    "reasoning_tokens": null,
+    "requests": 2,
+    "seconds": 2.124
+   }
+  },
+  {
+   "entries": [
+    {
+     "cached_tokens": null,
+     "cost": null,
+     "input_tokens": null,
+     "model": "m",
+     "output_tokens": null,
+     "reasoning_tokens": null,
+     "seconds": 0.123
+    },
+    {
+     "cached_tokens": null,
+     "cost": null,
+     "input_tokens": null,
+     "model": "m",
+     "output_tokens": null,
+     "reasoning_tokens": null,
+     "seconds": 2.001
+    },
+    {
+     "cached_tokens": 4,
+     "cost": 0.0012345678,
+     "input_tokens": 10,
+     "model": "m",
+     "output_tokens": 5,
+     "reasoning_tokens": 2,
+     "seconds": 0
+    }
+   ],
+   "out": {
+    "cached_tokens": 4,
+    "cost": 0.001235,
+    "input_tokens": 10,
+    "output_tokens": 5,
+    "reasoning_tokens": 2,
+    "requests": 3,
+    "seconds": 2.124
+   }
+  },
+  {
+   "entries": [
+    {
+     "cached_tokens": null,
+     "cost": null,
+     "input_tokens": null,
+     "model": "m",
+     "output_tokens": null,
+     "reasoning_tokens": null,
+     "seconds": 0.123
+    },
+    {
+     "cached_tokens": null,
+     "cost": null,
+     "input_tokens": null,
+     "model": "m",
+     "output_tokens": null,
+     "reasoning_tokens": null,
+     "seconds": 2.001
+    },
+    {
+     "cached_tokens": 4,
+     "cost": 0.0012345678,
+     "input_tokens": 10,
+     "model": "m",
+     "output_tokens": 5,
+     "reasoning_tokens": 2,
+     "seconds": 0
+    },
+    {
+     "cached_tokens": null,
+     "cost": 0.5,
+     "input_tokens": 7,
+     "model": "m",
+     "output_tokens": 1,
+     "reasoning_tokens": null,
+     "seconds": 1.2
+    }
+   ],
+   "out": {
+    "cached_tokens": 4,
+    "cost": 0.501235,
+    "input_tokens": 17,
+    "output_tokens": 6,
+    "reasoning_tokens": 2,
+    "requests": 4,
+    "seconds": 3.324
+   }
+  },
+  {
+   "entries": [
+    {
+     "cached_tokens": null,
+     "cost": null,
+     "input_tokens": null,
+     "model": "m",
+     "output_tokens": null,
+     "reasoning_tokens": null,
+     "seconds": 0.123
+    },
+    {
+     "cached_tokens": null,
+     "cost": null,
+     "input_tokens": null,
+     "model": "m",
+     "output_tokens": null,
+     "reasoning_tokens": null,
+     "seconds": 2.001
+    },
+    {
+     "cached_tokens": 4,
+     "cost": 0.0012345678,
+     "input_tokens": 10,
+     "model": "m",
+     "output_tokens": 5,
+     "reasoning_tokens": 2,
+     "seconds": 0
+    },
+    {
+     "cached_tokens": null,
+     "cost": 0.5,
+     "input_tokens": 7,
+     "model": "m",
+     "output_tokens": 1,
+     "reasoning_tokens": null,
+     "seconds": 1.2
+    },
+    {
+     "cached_tokens": null,
+     "cost": 2,
+     "input_tokens": 3,
+     "model": "m",
+     "output_tokens": 3,
+     "reasoning_tokens": null,
+     "seconds": 3
+    }
+   ],
+   "out": {
+    "cached_tokens": 4,
+    "cost": 2.501235,
+    "input_tokens": 20,
+    "output_tokens": 9,
+    "reasoning_tokens": 2,
+    "requests": 5,
+    "seconds": 6.324
+   }
+  }
+ ],
+ "without_images": [
+  {
+   "messages": [
+    {
+     "content": "sys",
+     "role": "system"
+    },
+    {
+     "content": "hello",
+     "role": "user"
+    },
+    {
+     "content": [
+      {
+       "text": "(Images requested with view_page, not typed by the user.)",
+       "type": "text"
+      },
+      {
+       "text": "The image of page 3 of /a/x.pdf (top):",
+       "type": "text"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      },
+      {
+       "text": "",
+       "type": "text"
+      },
+      {
+       "type": "text"
+      },
+      "odd",
+      {
+       "_source": {
+        "page": null,
+        "path": "/a/s.png",
+        "region": null
+       },
+       "image_url": {
+        "url": "data:image/png;base64,BBBB"
+       },
+       "type": "image_url"
+      }
+     ],
+     "role": "user"
+    },
+    {
+     "content": null,
+     "role": "assistant",
+     "tool_calls": [
+      {
+       "function": {
+        "arguments": "{}",
+        "name": "x"
+       },
+       "id": "c1",
+       "type": "function"
+      }
+     ]
+    },
+    {
+     "content": [
+      {
+       "text": "only text",
+       "type": "text"
+      },
+      {
+       "text": "two",
+       "type": "text"
+      }
+     ],
+     "role": "user"
+    },
+    {
+     "content": [
+      {
+       "_source": {
+        "page": null,
+        "path": "/a/s.png",
+        "region": null
+       },
+       "image_url": {
+        "url": "data:image/png;base64,BBBB"
+       },
+       "type": "image_url"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      }
+     ],
+     "role": "user"
+    }
+   ],
+   "out": [
+    {
+     "content": "sys",
+     "role": "system"
+    },
+    {
+     "content": "hello",
+     "role": "user"
+    },
+    {
+     "content": "(Images requested with view_page, not typed by the user.)\nThe image of page 3 of /a/x.pdf (top):\n[The image of page 3 of /a/x.pdf (top) was shown here; call view_page again to see it.]\n\n\n[The image of /a/s.png was shown here; call view_page again to see it.]",
+     "role": "user"
+    },
+    {
+     "content": null,
+     "role": "assistant",
+     "tool_calls": [
+      {
+       "function": {
+        "arguments": "{}",
+        "name": "x"
+       },
+       "id": "c1",
+       "type": "function"
+      }
+     ]
+    },
+    {
+     "content": "only text\ntwo",
+     "role": "user"
+    },
+    {
+     "content": "[The image of /a/s.png was shown here; call view_page again to see it.]\n[The image of page 3 of /a/x.pdf (top) was shown here; call view_page again to see it.]",
+     "role": "user"
+    }
+   ],
+   "why": ""
+  },
+  {
+   "messages": [
+    {
+     "content": "sys",
+     "role": "system"
+    },
+    {
+     "content": "hello",
+     "role": "user"
+    },
+    {
+     "content": [
+      {
+       "text": "(Images requested with view_page, not typed by the user.)",
+       "type": "text"
+      },
+      {
+       "text": "The image of page 3 of /a/x.pdf (top):",
+       "type": "text"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      },
+      {
+       "text": "",
+       "type": "text"
+      },
+      {
+       "type": "text"
+      },
+      "odd",
+      {
+       "_source": {
+        "page": null,
+        "path": "/a/s.png",
+        "region": null
+       },
+       "image_url": {
+        "url": "data:image/png;base64,BBBB"
+       },
+       "type": "image_url"
+      }
+     ],
+     "role": "user"
+    },
+    {
+     "content": null,
+     "role": "assistant",
+     "tool_calls": [
+      {
+       "function": {
+        "arguments": "{}",
+        "name": "x"
+       },
+       "id": "c1",
+       "type": "function"
+      }
+     ]
+    },
+    {
+     "content": [
+      {
+       "text": "only text",
+       "type": "text"
+      },
+      {
+       "text": "two",
+       "type": "text"
+      }
+     ],
+     "role": "user"
+    },
+    {
+     "content": [
+      {
+       "_source": {
+        "page": null,
+        "path": "/a/s.png",
+        "region": null
+       },
+       "image_url": {
+        "url": "data:image/png;base64,BBBB"
+       },
+       "type": "image_url"
+      },
+      {
+       "_source": {
+        "page": 3,
+        "path": "/a/x.pdf",
+        "region": "top"
+       },
+       "image_url": {
+        "url": "data:image/png;base64,AAAA"
+       },
+       "type": "image_url"
+      }
+     ],
+     "role": "user"
+    }
+   ],
+   "out": [
+    {
+     "content": "sys",
+     "role": "system"
+    },
+    {
+     "content": "hello",
+     "role": "user"
+    },
+    {
+     "content": "(Images requested with view_page, not typed by the user.)\nThe image of page 3 of /a/x.pdf (top):\n[The image of page 3 of /a/x.pdf (top) was shown here; this model cannot see images.]\n\n\n[The image of /a/s.png was shown here; this model cannot see images.]",
+     "role": "user"
+    },
+    {
+     "content": null,
+     "role": "assistant",
+     "tool_calls": [
+      {
+       "function": {
+        "arguments": "{}",
+        "name": "x"
+       },
+       "id": "c1",
+       "type": "function"
+      }
+     ]
+    },
+    {
+     "content": "only text\ntwo",
+     "role": "user"
+    },
+    {
+     "content": "[The image of /a/s.png was shown here; this model cannot see images.]\n[The image of page 3 of /a/x.pdf (top) was shown here; this model cannot see images.]",
+     "role": "user"
+    }
+   ],
+   "why": "this model cannot see images"
+  }
+ ]
+}
