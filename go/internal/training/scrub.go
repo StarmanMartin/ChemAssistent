@@ -78,7 +78,7 @@ func NewScrubber(private map[string]string, redact []string, dirs Dirs) *Scrubbe
 	})
 	for _, item := range list {
 		if utf8.RuneCountInString(item.path) > 1 {
-			s.rules = append(s.rules, rule{re: regexp.MustCompile(regexp.QuoteMeta(item.path)), repl: item.repl})
+			s.rules = append(s.rules, rule{re: pathPattern(item.path), repl: item.repl})
 		}
 	}
 	if user := pyStrip(private["user"]); utf8.RuneCountInString(user) >= MinUserChars {
@@ -86,6 +86,21 @@ func NewScrubber(private map[string]string, redact []string, dirs Dirs) *Scrubbe
 	}
 	s.rules = append(s.rules, rule{re: emailPattern, repl: "<email>"})
 	return s
+}
+
+// pathPattern matches a folder as text. A Windows path (with "\") is also
+// matched with "/" as separator and without regard to case, as Windows reads
+// it: models and users often write C:/Users/… (Python's export only matches
+// the exact form; a deviation on purpose, it leaks less).
+func pathPattern(path string) *regexp.Regexp {
+	if !strings.Contains(path, `\`) {
+		return regexp.MustCompile(regexp.QuoteMeta(path))
+	}
+	parts := strings.Split(path, `\`)
+	for i, part := range parts {
+		parts[i] = regexp.QuoteMeta(part)
+	}
+	return regexp.MustCompile(`(?i)` + strings.Join(parts, `[\\/]`))
 }
 
 func isWordRune(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsNumber(r) }
