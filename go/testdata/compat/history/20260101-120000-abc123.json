@@ -1,0 +1,42 @@
+{
+  "title": "Proben anzeigen \u2013 \ud83e\uddea",
+  "model": "alias.complex-local",
+  "created": 1796130395.1020606,
+  "updated": 1796130395.1021094,
+  "messages": [
+    {
+      "role": "user",
+      "content": "Zeig mir die Proben \u00e4\u00f6\u00fc \u2013 \ud83e\uddea\nzweite Zeile"
+    },
+    {
+      "role": "assistant",
+      "content": null,
+      "reasoning_content": "denke",
+      "tool_calls": [
+        {
+          "id": "call_1",
+          "type": "function",
+          "function": {
+            "name": "execute_python",
+            "arguments": "{\"code\": \"print(1)\"}"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "call_1",
+      "content": "ran\n1"
+    },
+    {
+      "role": "assistant",
+      "content": "Fertig: <b>&</b> \"quoted\" \\ backslash"
+    }
+  ],
+  "roots": [
+    "/tmp/attached.csv",
+    "/home/x/Paper \u00fc.pdf"
+  ],
+  "agent": "claude",
+  "session": "sess-1"
+}

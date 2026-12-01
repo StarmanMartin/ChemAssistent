@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "id": "weird-content",
+  "created": 1796131497.7986457,
+  "updated": 1796131497.7986457,
+  "messages": [
+    {
+      "role": "system",
+      "content": "SYS {braces} \u00e4"
+    },
+    {
+      "role": "user",
+      "content": "q"
+    },
+    {
+      "role": "assistant",
+      "content": null
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "t"
+        },
+        {
+          "type": "image"
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": "a"
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "execute_python"
+      }
+    }
+  ],
+  "events": {},
+  "ratings": {},
+  "turns": [
+    {
+      "outcome": "done",
+      "at": 1.0
+    },
+    {
+      "outcome": "done",
+      "at": 1.0
+    }
+  ],
+  "meta": {
+    "agent": "api"
+  }
+}

@@ -1,0 +1,60 @@
+{
+  "url": "http://chemotion.test",
+  "user": "u",
+  "password": "",
+  "ai_url": "http://ai.test/v1",
+  "ai_model": "m",
+  "ai_token": "",
+  "jupyter_url": "http://j.test",
+  "jupyter_token": "",
+  "jupyter_password": "",
+  "github_token": "",
+  "dock_layout": {
+    "zones": {
+      "left": [
+        "explorer"
+      ],
+      "center": [
+        "details"
+      ],
+      "right": [
+        "results"
+      ],
+      "bottom": [
+        "conversation"
+      ]
+    },
+    "current": {
+      "left": "explorer"
+    },
+    "hidden": [],
+    "sizes": {
+      "left": 0.25,
+      "right": 0.3,
+      "bottom": 1e-05
+    }
+  },
+  "explorer_types": [
+    "sample",
+    " wrk ",
+    "sample",
+    "reaction"
+  ],
+  "zzz_unknown": {
+    "nested": [
+      1,
+      2.5,
+      null,
+      true,
+      {
+        "k": "\u00fc \ud83d\ude00"
+      }
+    ],
+    "empty_list": [],
+    "empty_dict": {}
+  },
+  "aaa_unknown": "kept in place",
+  "big": 12345678901234567890,
+  "gemini_token": "",
+  "secret_store": "keyring"
+}

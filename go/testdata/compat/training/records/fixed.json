@@ -1,0 +1,108 @@
+{
+  "version": 1,
+  "id": "fixed",
+  "created": 1796131497.796606,
+  "updated": 1796131497.796606,
+  "messages": [
+    {
+      "role": "system",
+      "content": "SYS {braces} \u00e4"
+    },
+    {
+      "role": "user",
+      "content": "q"
+    },
+    {
+      "role": "assistant",
+      "content": null,
+      "tool_calls": [
+        {
+          "id": "t1",
+          "type": "function",
+          "function": {
+            "name": "execute_python",
+            "arguments": "{\"purpose\": \"p\", \"code\": \"bad = 1\"}"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "t1",
+      "content": "The code failed:\nNameError"
+    },
+    {
+      "role": "assistant",
+      "content": null,
+      "tool_calls": [
+        {
+          "id": "t2",
+          "type": "function",
+          "function": {
+            "name": "execute_python",
+            "arguments": "{\"purpose\": \"p\", \"code\": \"good = 1\"}"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "t2",
+      "content": "The code ran successfully.\n\nAn earlier snippet in this turn failed and this one worked. If the failure came from a non-obvious behaviour of chemotion_api, a package, JupyterLab or this app (not a typo or a wrong guess), record what works with save_lesson."
+    },
+    {
+      "role": "assistant",
+      "content": "ok"
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "execute_python"
+      }
+    }
+  ],
+  "events": {
+    "t1": {
+      "call_id": "t1",
+      "tool": "execute_python",
+      "target": "chemotion",
+      "purpose": "p",
+      "original_code": "bad = 1",
+      "executed_code": "bad = 1",
+      "decision": "run",
+      "auto_mode": "",
+      "reject_reason": "",
+      "ok": false,
+      "error": "boom",
+      "duration_s": 0.5,
+      "at": 1796131497.7965739
+    },
+    "t2": {
+      "call_id": "t2",
+      "tool": "execute_python",
+      "target": "chemotion",
+      "purpose": "p",
+      "original_code": "good = 1",
+      "executed_code": "good = 1",
+      "decision": "run",
+      "auto_mode": "",
+      "reject_reason": "",
+      "ok": true,
+      "error": "",
+      "duration_s": 0.5,
+      "at": 1796131497.79658
+    }
+  },
+  "ratings": {},
+  "turns": [
+    {
+      "outcome": "done",
+      "at": 1.0
+    }
+  ],
+  "meta": {
+    "agent": "api"
+  }
+}

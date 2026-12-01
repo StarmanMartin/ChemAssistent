@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "id": "running",
+  "created": 1796131497.7984478,
+  "updated": 1796131497.7984478,
+  "messages": [
+    {
+      "role": "system",
+      "content": "SYS {braces} \u00e4"
+    },
+    {
+      "role": "user",
+      "content": "q"
+    },
+    {
+      "role": "assistant",
+      "content": "a"
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "execute_python"
+      }
+    }
+  ],
+  "events": {},
+  "ratings": {},
+  "turns": [
+    {
+      "outcome": "error",
+      "at": 1.0
+    }
+  ],
+  "meta": {
+    "agent": "api"
+  }
+}
