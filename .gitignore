@@ -12,3 +12,4 @@ dist/
 evals/results/
 # Milestone design docs and worker reports (milestone-development skill)
 dev/
+/plyground.py
