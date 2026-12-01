@@ -100,7 +100,9 @@ func pathPattern(path string) *regexp.Regexp {
 	for i, part := range parts {
 		parts[i] = regexp.QuoteMeta(part)
 	}
-	return regexp.MustCompile(`(?i)` + strings.Join(parts, `[\\/]`))
+	// [\\/]+: a separator may be doubled, as in JSON text (tool-call arguments
+	// and results): C:\\Users\\x.
+	return regexp.MustCompile(`(?i)` + strings.Join(parts, `[\\/]+`))
 }
 
 func isWordRune(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsNumber(r) }
