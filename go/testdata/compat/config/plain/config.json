@@ -1,0 +1,12 @@
+{
+  "url": "http://chemotion.test",
+  "user": "u",
+  "password": "p",
+  "ai_url": "http://ai.test/v1",
+  "ai_model": "m",
+  "ai_token": "t",
+  "jupyter_url": "http://j.test",
+  "jupyter_token": "",
+  "jupyter_password": "jp",
+  "github_token": "gh"
+}

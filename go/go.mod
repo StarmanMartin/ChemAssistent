@@ -1,5 +1,11 @@
 module github.com/StarmanMartin/ChemAssistent/go
 
-go 1.26
+go 1.26.0
 
 toolchain go1.26.3
+
+require (
+	github.com/danieljoos/wincred v1.2.3
+	github.com/godbus/dbus/v5 v5.2.4
+	golang.org/x/sys v0.50.0
+)

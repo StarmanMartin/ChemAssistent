@@ -1,0 +1,60 @@
+{
+  "url": "http://chemotion.test",
+  "user": "u",
+  "password": "",
+  "ai_url": "http://ai.test/v1",
+  "ai_model": "m",
+  "ai_token": "",
+  "jupyter_url": "http://j.test",
+  "jupyter_token": "",
+  "jupyter_password": "",
+  "github_token": "",
+  "mcp_servers": [
+    {
+      "name": "files",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@x/server",
+        3,
+        true
+      ],
+      "env": {
+        "B": "2",
+        "A": 1
+      }
+    },
+    {
+      "name": "web",
+      "url": "https://h.test/mcp",
+      "headers": {
+        "Authorization": "Bearer \u00e4"
+      },
+      "enabled": false
+    },
+    {
+      "name": "files",
+      "command": "duplicate name"
+    },
+    {
+      "name": "bad__name",
+      "command": "x"
+    },
+    {
+      "name": "nothing"
+    },
+    {
+      "name": "both",
+      "command": "x",
+      "url": "http://h"
+    },
+    {
+      "name": "off0",
+      "command": "c",
+      "enabled": 0
+    },
+    "not an object"
+  ],
+  "gemini_token": "",
+  "secret_store": "keyring"
+}

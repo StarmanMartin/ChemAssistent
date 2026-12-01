@@ -1,0 +1,11 @@
+{
+  "url": "http://chemotion.test",
+  "user": "u",
+  "password": "",
+  "ai_token": "",
+  "gemini_token": "",
+  "jupyter_token": "",
+  "jupyter_password": "",
+  "github_token": "",
+  "secret_store": "keyring"
+}
