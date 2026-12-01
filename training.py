@@ -209,6 +209,15 @@ def clear() -> int:
 
 # --- scrubbing -------------------------------------------------------------
 
+def path_pattern(text: str) -> re.Pattern:
+    """A folder as a pattern. A Windows path (with "\\") also matches with "/"
+    as separator and in any case, as Windows reads it: models and users often
+    write C:/Users/… (the Go export does the same)."""
+    if "\\" not in text:
+        return re.compile(re.escape(text))
+    return re.compile(r"[\\/]".join(re.escape(part) for part in text.split("\\")), re.I)
+
+
 class Scrubber:
     """The replacement rules of one export (longest first) and their counts."""
 
@@ -230,7 +239,7 @@ class Scrubber:
         for path, replacement in sorted(paths, key=lambda item: len(str(item[0])), reverse=True):
             text = str(path)
             if len(text) > 1:
-                self.rules.append((re.compile(re.escape(text)), replacement, False))
+                self.rules.append((path_pattern(text), replacement, False))
         user = (private.get("user") or "").strip()
         if len(user) >= MIN_USER_CHARS:
             self.rules.append((re.compile(r"(?<!\w)" + re.escape(user) + r"(?!\w)"), "<user>", False))

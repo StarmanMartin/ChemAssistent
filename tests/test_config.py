@@ -680,3 +680,37 @@ def test_training_data_default_and_parsing(tmp_path, monkeypatch):
     assert load_config().training_data is False
     save_raw_config({**base, "training_data": True})
     assert load_config().training_data is True
+
+
+def test_an_api_token_needs_no_user_and_password(tmp_path, monkeypatch, keyring):
+    # Owner decision D2 of the Go migration: the ELN API token comes first.
+    monkeypatch.setattr(app_config, "CONFIG_FILE", config_file(tmp_path))
+    monkeypatch.setattr(app_config, "CONFIG_DIR", tmp_path)
+    monkeypatch.delenv("CHEMOTION_PASSWORD", raising=False)
+    monkeypatch.delenv("KI_TOOLBOX_API_KEY", raising=False)
+    base = {"url": "https://chemotion.real.example", "user": "", "password": "", "chemotion_token": "chemtoken_x"}
+    assert config_problem(base) is None
+    assert "user" in config_problem({**base, "chemotion_token": " "})
+    save_raw_config({**base, "ai_token": "t"})
+    assert keyring.secrets["chemotion_token"] == "chemtoken_x"  # a secret like the password
+    on_disk = json.loads((tmp_path / "config.json").read_text())
+    assert on_disk["chemotion_token"] == ""
+    loaded = load_config()
+    assert (loaded.chemotion_token, loaded.user, loaded.password) == ("chemtoken_x", "", "")
+
+
+@pytest.mark.parametrize("value, expected", [(None, 15), (30, 30), (0, 1), ("x", 15), ("7", 7)])
+def test_restart_wait(tmp_path, monkeypatch, value, expected):
+    # Owner decision T3 (used by the Go kernel runtime only): default 15 s, at least 1.
+    monkeypatch.setattr(app_config, "CONFIG_FILE", config_file(tmp_path))
+    monkeypatch.setattr(app_config, "CONFIG_DIR", tmp_path)
+    data = {"url": "http://chemotion.test", "user": "u", "password": "p", "ai_token": "t", "use_keyring": False}
+    if value is not None:
+        data["restart_wait"] = value
+    save_raw_config(data)
+    assert load_config().restart_wait == expected
+
+
+def test_the_example_has_the_new_keys():
+    assert app_config.EXAMPLE["chemotion_token"] == "" and app_config.EXAMPLE["restart_wait"] == 15
+    assert "chemotion_token" in app_config.SECRET_KEYS

@@ -37,10 +37,11 @@ def login_of(data: dict) -> SimpleNamespace:
     types = data.get("explorer_types")
     config = SimpleNamespace(url=str(data.get("url") or ""), user=str(data.get("user") or ""),
                              password=str(data.get("password") or ""),
+                             chemotion_token=str(data.get("chemotion_token") or ""),
                              verify_tls=bool(data.get("verify_tls", True)),
                              explorer_types=None if types is None else tuple(types))
-    if not (config.url and config.user and config.password):
-        raise ValueError("URL, user or password missing")
+    if not (config.url and (config.chemotion_token or (config.user and config.password))):
+        raise ValueError("URL, API token or user and password missing")
     return config
 
 

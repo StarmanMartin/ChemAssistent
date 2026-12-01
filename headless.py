@@ -130,7 +130,7 @@ def saved_config() -> Config:
     raw = read_raw_config()
     if raw.keyring_problem:
         missing = []
-        if not (os.environ.get("CHEMOTION_PASSWORD") or raw.get("password")):
+        if not (os.environ.get("CHEMOTION_PASSWORD") or raw.get("password") or raw.get("chemotion_token")):
             missing.append("the Chemotion password (or set CHEMOTION_PASSWORD)")
         if agent_of(raw) == "api" and not ai_token(raw):
             missing.append(f"the AI token (or set {AI_TOKEN_ENV})")
@@ -267,7 +267,7 @@ class Conversation:
             return f"{FAILED_TEXT}\nThe headless interface cannot run {target!r} code."
         config = self._assistant.config
         request = {"url": config.url, "user": config.user, "password": config.password,
-                   "verify_tls": config.verify_tls, "code": code,
+                   "token": config.chemotion_token, "verify_tls": config.verify_tls, "code": code,
                    "exchange": str(self.exchange) if self.exchange is not None else None}
         try:
             process = subprocess.Popen([sys.executable, str(RUNNER)], stdin=subprocess.PIPE,

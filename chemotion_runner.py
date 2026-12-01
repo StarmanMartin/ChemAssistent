@@ -3,7 +3,8 @@
 app.py starts this file with the venv's Python for every snippet the user
 confirmed, so a hanging or crashing snippet can be killed without taking
 the app down. Input on stdin, one JSON object:
-    {"url", "user", "password", "verify_tls", "code", "exchange"}
+    {"url", "user", "password", "token", "verify_tls", "code", "exchange"}
+`token` (optional): the ELN API token, tried before user/password (login()).
 `exchange` (optional, with JupyterLab on): the conversation's exchange
 folder, predefined in the snippet as a pathlib.Path (jupyter.py).
 Output on stdout, one JSON object:
@@ -73,6 +74,26 @@ def to_jsonable(value, depth: int = 0):
     return described if described is not None else str(value)
 
 
+# Answers 200 for a logged-in client on ELN 3.1 and 4.x; the token check.
+CURRENT_USER_PATH = "/api/v1/users/current.json"
+
+
+def login(instance, user: str, password: str, token: str = ""):
+    """Log `instance` in: the API token first (login_token() checks nothing,
+    so one request does), user/password when there is no token or the ELN
+    refused it. Raises PermissionError when no way works. Shared with
+    explorer.py (the Explorer's helper process)."""
+    token = (token or "").strip()
+    if token:
+        instance.login_token(token)
+        if instance._con.get(CURRENT_USER_PATH).status_code == 200:
+            return instance
+        if not (user and password):
+            raise PermissionError("the Chemotion API token was refused")
+    # login() replaces the refused token with the one it gets for user/password.
+    return instance.login(user, password)
+
+
 def run(request: dict) -> dict:
     from chemotion_api import Instance
 
@@ -80,10 +101,11 @@ def run(request: dict) -> dict:
     namespace = {"__name__": "__chemotion__"}
     try:
         instance = Instance(request["url"], verify_ssl=bool(request.get("verify_tls", True)))
-        instance.test_connection().login(request["user"], request["password"])
+        login(instance.test_connection(), request.get("user") or "", request.get("password") or "",
+              request.get("token") or "")
     except PermissionError:
         return {"ok": False, "stdout": "", "result": None,
-                "error": "Login to Chemotion failed: check user and password in the settings."}
+                "error": "Login to Chemotion failed: check the API token or user and password in the settings."}
     except Exception as exc:
         return {"ok": False, "stdout": "", "result": None,
                 "error": f"Cannot connect to Chemotion at {request.get('url')}: {exc}"}
