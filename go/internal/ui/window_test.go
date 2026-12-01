@@ -408,9 +408,9 @@ func (r *recordingResults) AddCard(e app.CardAdded) {
 	r.handles = append(r.handles, e.Handle)
 	r.PlaceholderResults.AddCard(e)
 }
-func (r *recordingResults) UpdateCard(e app.CardChanged) {
-	r.states = append(r.states, e.Card.State)
-	r.PlaceholderResults.UpdateCard(e)
+func (r *recordingResults) UpdateCard(v app.CardView) {
+	r.states = append(r.states, v.State)
+	r.PlaceholderResults.UpdateCard(v)
 }
 func (r *recordingResults) AddLink(e app.LinkAdded) { r.links = append(r.links, e.Link.URL) }
 
@@ -419,7 +419,7 @@ func TestCardsAndLinksReachTheResultsView(t *testing.T) {
 		fakeai.Turn{ToolCalls: []fakeai.Call{{Name: "execute_python", Arguments: map[string]any{"purpose": "List samples", "code": "result = 1"}}}},
 		fakeai.Turn{Content: "Done."})
 	rec := &recordingResults{PlaceholderResults: NewPlaceholderResults()}
-	tw.Window.opts.NewResults = func() ResultsView { return rec }
+	tw.Window.opts.NewResults = func() ResultsSink { return rec }
 	tw.open()
 	tw.SetPromptText("list")
 	tw.Submit()

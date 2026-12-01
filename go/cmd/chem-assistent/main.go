@@ -48,7 +48,7 @@ func main() {
 		// TODO: JobNotice -> notification, JobItems -> tray menu.
 	})
 	a.StartJobs()
-	s := &shell{app: a}
+	s := &shell{app: a, results: func() ui.ResultsSink { return ui.NewResultsView() }}
 	s.showPrompt()
 	gtk.Main()
 	a.Close(5 * time.Second)
@@ -60,7 +60,7 @@ type shell struct {
 	app *app.App
 	win *ui.Window
 	// results makes the Results panel (nil = the window's placeholder).
-	results func() ui.ResultsView
+	results func() ui.ResultsSink
 }
 
 func (s *shell) options() ui.Options {

@@ -11,13 +11,16 @@ import (
 // ResultsView is what the window needs of the Results panel (round 2: a plain Paned slot next to the
 // chat; round 3: a tab of the dock). The real panel is the work of results*.go; PlaceholderResults
 // stands in until it is wired into cmd/chem-assistent.
-type ResultsView interface {
+type ResultsSink interface {
 	AddCard(app.CardAdded)
-	UpdateCard(app.CardChanged)
-	RemoveCard(app.CardRemoved)
+	UpdateCard(app.CardView)
+	RemoveCard(number int)
 	AddLink(app.LinkAdded)
 	Widget() gtk.IWidget
 }
+
+// The real Results panel (results.go) is one.
+var _ ResultsSink = (*ResultsView)(nil)
 
 // PlaceholderResults lists the cards and links as lines of text (no editor, no Run button).
 type PlaceholderResults struct {
@@ -46,22 +49,22 @@ func (p *PlaceholderResults) AddCard(e app.CardAdded) {
 	p.cards[e.Card.Number] = l
 	p.titles[e.Card.Number] = fmt.Sprintf("#%d %s", e.Card.Number, e.Card.Purpose)
 	p.box.PackStart(l, false, false, 0)
-	p.UpdateCard(app.CardChanged{Card: e.Card})
+	p.UpdateCard(e.Card)
 	l.Show()
 }
 
 // UpdateCard refreshes its state.
-func (p *PlaceholderResults) UpdateCard(e app.CardChanged) {
-	if l := p.cards[e.Card.Number]; l != nil {
-		l.SetText(fmt.Sprintf("%s · %s · %s", p.titles[e.Card.Number], e.Card.State, e.Card.Status))
+func (p *PlaceholderResults) UpdateCard(v app.CardView) {
+	if l := p.cards[v.Number]; l != nil {
+		l.SetText(fmt.Sprintf("%s · %s · %s", p.titles[v.Number], v.State, v.Status))
 	}
 }
 
 // RemoveCard drops the line.
-func (p *PlaceholderResults) RemoveCard(e app.CardRemoved) {
-	if l := p.cards[e.Number]; l != nil {
+func (p *PlaceholderResults) RemoveCard(number int) {
+	if l := p.cards[number]; l != nil {
 		l.Destroy()
-		delete(p.cards, e.Number)
+		delete(p.cards, number)
 	}
 }
 

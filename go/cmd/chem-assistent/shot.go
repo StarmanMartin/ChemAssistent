@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/ui"
 	"os"
 	"path/filepath"
 	"time"
@@ -37,7 +38,7 @@ func runShot(dir string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	s := &shell{app: env.App}
+	s := &shell{app: env.App, results: func() ui.ResultsSink { return ui.NewResultsView() }}
 	s.showPrompt()
 	win := s.win
 	shoot := func(name string) {

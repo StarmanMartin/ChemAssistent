@@ -24,8 +24,8 @@ const GrowWaitMS = 1000
 type Options struct {
 	// OpenSettings opens the settings window (TODO round 3: the Go settings; until then a log line).
 	OpenSettings func()
-	// NewResults makes the Results panel (default: PlaceholderResults). TODO round 3: the dock holds it.
-	NewResults func() ResultsView
+	// NewResults makes the Results panel (the binary: NewResultsView; default: PlaceholderResults). TODO round 3: the dock holds it.
+	NewResults func() ResultsSink
 	// OnNewConversation runs after the header's "New conversation" closed this window: the binary shows
 	// a new prompt.
 	OnNewConversation func()
@@ -59,7 +59,7 @@ type Window struct {
 	// conversation page
 	conv     *app.Conversation
 	chat     *ChatPanel
-	results  ResultsView
+	results  ResultsSink
 	hdr      *header
 	paned    *gtk.Paned
 	panedFor int // the paned's width its position was last set for
@@ -183,9 +183,9 @@ func (w *Window) handle(e app.Event) {
 	case app.CardAdded:
 		w.results.AddCard(e) // TODO round 3: e.Present brings the Results panel's dock tab forward
 	case app.CardChanged:
-		w.results.UpdateCard(e)
+		w.results.UpdateCard(e.Card)
 	case app.CardRemoved:
-		w.results.RemoveCard(e)
+		w.results.RemoveCard(e.Number)
 	case app.LinkAdded:
 		w.results.AddLink(e)
 	case app.RatingOffer:
