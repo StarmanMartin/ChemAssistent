@@ -160,13 +160,6 @@ def _ca_setup(release_dir):
     return _ca_info
 
 
-def _ca_hash(payload):
-    import hashlib
-    fields = [payload.get("url") or "", payload.get("user") or "", payload.get("password") or "",
-              payload.get("token") or "", "true" if payload.get("verify_tls", True) else "false"]
-    return hashlib.sha256("\0".join(fields).encode("utf-8")).hexdigest()
-
-
 def _ca_alive():
     """Does the ELN still accept the login (a session or JWT may have expired since)?"""
     if _ca_instance is None:
@@ -194,14 +187,16 @@ def _ca_scrub(secret):
 
 def _ca_login(payload_b64):
     """Before every snippet: the credentials arrive as base64 JSON in a silent, history-less request. The
-    kernel logs in only when their hash differs from that of the current login or the ELN no longer accepts
+    kernel logs in only when their fingerprint differs from that of the current login or the ELN no longer accepts
     the session; the payload is dropped at once (nothing keeps it: no global, no closure). The answer is
     {ok, error}; every message is built here (the text of a failure never holds a credential)."""
     global _ca_instance, _ca_key
     payload = {}
     try:
         payload = json.loads(_ca_b64.b64decode(payload_b64))
-        key = _ca_hash(payload)
+        # The app's fingerprint of the credentials (an HMAC under a key only the app knows): what the
+        # kernel keeps to notice a change. A snippet that reads it cannot test passwords against it.
+        key = str(payload.get("fingerprint") or "")
         if key == _ca_key and _ca_alive():
             return {"ok": True}
         _ca_instance = _ca_key = None

@@ -2,6 +2,10 @@ package kernel
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -413,18 +417,40 @@ func (r *Runtime) prepare(ctx context.Context) error {
 	return nil
 }
 
-// loginPayload is what _ca_login gets (base64 JSON, in a silent request).
+// loginPayload is what _ca_login gets (base64 JSON, in a silent request). The kernel keeps only the
+// fingerprint, never the credentials (it logs in again when the fingerprint changes).
 func loginPayload(req Request) string {
 	b, _ := json.Marshal(map[string]any{"url": req.URL, "user": req.User, "password": req.Password,
-		"token": req.Token, "verify_tls": req.VerifyTLS})
+		"token": req.Token, "verify_tls": req.VerifyTLS, "fingerprint": fingerprint(req)})
 	return base64Std(b)
+}
+
+// fingerprintKey is a random key of this process: the fingerprint the kernel keeps is an HMAC with it,
+// so a snippet that reads it cannot test passwords against it (a plain hash could be brute-forced).
+var fingerprintKey = func() []byte {
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		panic("no random source: " + err.Error()) // crypto/rand does not fail on supported systems
+	}
+	return key
+}()
+
+// fingerprint identifies a set of credentials: HMAC-SHA256 under fingerprintKey.
+func fingerprint(req Request) string {
+	mac := hmac.New(sha256.New, fingerprintKey)
+	tls := "false"
+	if req.VerifyTLS {
+		tls = "true"
+	}
+	mac.Write([]byte(strings.Join([]string{req.URL, req.User, req.Password, req.Token, tls}, "\x00")))
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 // --- running snippets --------------------------------------------------------
 
 // Run executes one snippet in a fresh namespace (`instance`, and `exchange`
 // when the request names one), like chemotion_runner.py: the credentials are
-// sent with every Run (the kernel keeps a hash only and logs in when it
+// sent with every Run (the kernel keeps only the app's HMAC fingerprint and logs in when it
 // changed or the session expired). After
 // Request.Timeout (or when ctx is cancelled) the kernel is interrupted and,
 // when it ignores that for RestartWait, restarted; the next Run logs in again.

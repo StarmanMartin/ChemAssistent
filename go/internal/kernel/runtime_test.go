@@ -138,9 +138,20 @@ func TestCredentialsGoWithEveryRun(t *testing.T) {
 			t.Fatalf("run without login: %v", got)
 		}
 	}
-	// the kernel side hashes the same fields the same way regardless of Go (see _ca_hash)
-	if !strings.Contains(PySource("preamble.py"), "def _ca_hash(") || strings.Contains(PySource("preamble.py"), "_ca_creds") {
-		t.Fatal("preamble.py must hash the credentials and not keep them")
+	// The kernel keeps the app's HMAC fingerprint, never the credentials nor a plain hash of them;
+	// every login payload carries it, and changed credentials change it.
+	pre := PySource("preamble.py")
+	if !strings.Contains(pre, `payload.get("fingerprint")`) || strings.Contains(pre, "_ca_creds") ||
+		strings.Contains(pre, "hashlib") {
+		t.Fatal("preamble.py must keep only the app's fingerprint")
+	}
+	for i, p := range sent {
+		if fp, _ := p["fingerprint"].(string); len(fp) != 64 || strings.Contains(fp, "s3cret") {
+			t.Fatalf("payload %d: fingerprint %q", i, fp)
+		}
+	}
+	if sent[0]["fingerprint"] != sent[1]["fingerprint"] || sent[1]["fingerprint"] == sent[2]["fingerprint"] {
+		t.Fatalf("fingerprints: %v %v %v", sent[0]["fingerprint"], sent[1]["fingerprint"], sent[2]["fingerprint"])
 	}
 }
 
