@@ -399,3 +399,41 @@ def test_version_check_judges_the_api_path(config, monkeypatch, tmp_path):
     with pytest.warns(headless.ChemotionVersionWarning, match="ELN 3.1.2"):
         assert "v401.1.1" in ChemAssistent(config, api_path=new).version_warning
     assert {key[1] for key in headless._version_checks} == {str(old.resolve()), str(new.resolve())}
+
+
+def version_workspace(root: Path, tag: str) -> Path:
+    """A version workspace as the manager installs it: reference, tag, a skill."""
+    skill = root / "chemotionapi" / "skills" / f"skill-{tag}"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text(f"---\nname: s\ndescription: guide for {tag}\n---\n", encoding="utf-8")
+    (root / "CHEMOTION_API.md").write_text(f"# API of {tag}\n", encoding="utf-8")
+    (root / "chemotionapi.tag").write_text(tag + "\n", encoding="utf-8")
+    return root
+
+
+def test_each_assistant_has_its_own_workspace(fake_ai, config, tmp_path):
+    """Two assistants in one process: their own tag and skills in the prompt,
+    their own reference for the file tools, the other's is out of reach."""
+    old = version_workspace(tmp_path / "312", "v312.1.1")
+    new = version_workspace(tmp_path / "401", "v401.1.1")
+    for mine, other, tag in ((old, new, "v312.1.1"), (new, old, "v401.1.1")):
+        conv = ChemAssistent(config, workspace=mine).conversations.new_conversation()
+        assert conv._agent.roots == [mine.resolve()]
+        start = len(fake_ai.requests)
+        fake_ai.script_next({"tool_calls": [{"name": "read_file", "arguments": {"path": "CHEMOTION_API.md"}},
+                                            {"name": "list_files", "arguments": {}},
+                                            {"name": "read_file",
+                                             "arguments": {"path": str(other / "CHEMOTION_API.md")}}]},
+                            {"content": "ok"})
+        conv.prompt("hi")
+        system = fake_ai.requests[start]["messages"][0]["content"]
+        assert f"(tag {tag})" in system and f"guide for {tag}" in system
+        assert f"chemotionapi/skills/skill-{tag}/SKILL.md" in system
+        read, listed, outside = tool_answers(conv)
+        assert f"# API of {tag}" in read and "CHEMOTION_API.md" in listed and "chemotionapi.tag" in listed
+        assert "outside the workspace" in outside
+
+
+def test_a_workspace_needs_the_reference(config, tmp_path):
+    with pytest.raises(ValueError, match="CHEMOTION_API.md is missing"):
+        ChemAssistent(config, workspace=tmp_path)

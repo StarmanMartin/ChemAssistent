@@ -721,6 +721,11 @@ releases: install each into its own directory (`pip install --target
 api_path="<dir>/site")`. The snippets then run with that directory first on
 `PYTHONPATH` (only in the runner's environment; `os.environ` is not changed),
 and the version check judges the release installed there.
+Give such an assistant the workspace of that release as well,
+`ChemAssistent(..., workspace="<dir>")` (a folder with `CHEMOTION_API.md`,
+the `chemotionapi/` checkout and `chemotionapi.tag`, as below): its system
+prompt, skills and file tools then use that folder instead of the package's
+workspace.
 
 The package includes a short API reference. To use a full generated workspace,
 set `CHEMASSISTENT_WORKSPACE` to its path before importing the package.

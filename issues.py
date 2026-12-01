@@ -21,6 +21,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime
 from importlib import metadata
+from pathlib import Path
 
 if __package__:
     from . import api_versions, lessons
@@ -79,10 +80,11 @@ def eln_version(config: Config) -> str:
     return f"v{version}" + (f", revision {revision.group(1)[:9]}" if revision else "")
 
 
-def api_version() -> str:
-    """The installed chemotion_api: branch or tag, commit and package version."""
-    label = api_versions.installed_label() or "unknown"
-    commit = lessons.api_commit()
+def api_version(workspace: Path | None = None) -> str:
+    """The installed chemotion_api: branch or tag, commit and package version.
+    `workspace`: the conversation's workspace (None = WORKSPACE_DIR)."""
+    label = api_versions.installed_label(*(() if workspace is None else (workspace,))) or "unknown"
+    commit = lessons.api_commit(workspace)
     try:
         package = metadata.version("chemotion_api")
     except metadata.PackageNotFoundError:
@@ -100,12 +102,12 @@ def model_label(config: Config) -> str:
     return f"{model_name(config.ai_model)} ({where})"
 
 
-def environment(config: Config, model: str) -> list[tuple[str, str]]:
+def environment(config: Config, model: str, workspace: Path | None = None) -> list[tuple[str, str]]:
     return [
         ("Date", datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %z")),
         ("AI model", model),
         ("Chemotion instance", f"{config.url} (version {eln_version(config)})"),
-        ("chemotion_api", api_version()),
+        ("chemotion_api", api_version(workspace)),
     ]
 
 
@@ -163,13 +165,15 @@ def new_issue_link(title: str, body: str) -> tuple[str, bool]:
     return f"{NEW_ISSUE_URL}?{urllib.parse.urlencode({'title': title, 'body': body})}", clipped
 
 
-def report(config: Config, model: str, title: str, description: str, origin: str = DEVELOPER_ORIGIN) -> str:
+def report(config: Config, model: str, title: str, description: str, origin: str = DEVELOPER_ORIGIN,
+           workspace: Path | None = None) -> str:
     """Save (and with a token create) the issue; the text tells the agent what happened.
-    `origin`: who found it, e.g. "in an eval run (task x)"."""
+    `origin`: who found it, e.g. "in an eval run (task x)"; `workspace`: the
+    conversation's (None = WORKSPACE_DIR), for the chemotion_api version."""
     title = " ".join(title.split())[:MAX_TITLE_CHARS]
     if not title or not description.strip():
         return "Give a title and a description (what you did, the code, what you expected, what happened)."
-    body = compose(description[:MAX_BODY_CHARS], environment(config, model), origin)
+    body = compose(description[:MAX_BODY_CHARS], environment(config, model, workspace), origin)
     draft = save_draft(title, body)
     problem = ""
     if config.github_token:

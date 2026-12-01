@@ -77,8 +77,8 @@ def server(tmp_path, monkeypatch):
     server = Server()
     monkeypatch.setattr(issues, "API_URL", f"{server.url}/issues")
     monkeypatch.setattr(issues, "ISSUES_DIR", tmp_path / "issues")
-    monkeypatch.setattr(issues.api_versions, "installed_label", lambda: "branch version-3")
-    monkeypatch.setattr(issues.lessons, "api_commit", lambda: "abc1234")
+    monkeypatch.setattr(issues.api_versions, "installed_label", lambda workspace=None: "branch version-3")
+    monkeypatch.setattr(issues.lessons, "api_commit", lambda workspace=None: "abc1234")
     yield server
     server.close()
 

@@ -262,7 +262,7 @@ def test_task_attachments(tmp_path):
 def test_run_task_reports_chemotion_api_bugs(fake_ai, config, runner, monkeypatch):
     reported = []
 
-    def report(config, model, title, description, origin):
+    def report(config, model, title, description, origin, workspace=None):
         reported.append({"title": title, "origin": origin, "token": config.github_token})
         return "Issue #7 created: https://github.com/x/y/issues/7."
 

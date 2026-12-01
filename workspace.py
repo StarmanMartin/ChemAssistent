@@ -120,16 +120,19 @@ give each element's URL when the answer is about elements.""",
 }
 
 
-def reference_ready() -> bool:
-    return (WORKSPACE_DIR / REFERENCE).is_file()
+def reference_ready(workspace: Path | None = None) -> bool:
+    """Whether the workspace (None = WORKSPACE_DIR) has the API reference."""
+    return ((WORKSPACE_DIR if workspace is None else workspace) / REFERENCE).is_file()
 
 
-def skill_lines(jupyter: bool = False) -> str:
+def skill_lines(jupyter: bool = False, workspace: Path | None = None) -> str:
     """chemotionapi's skills (skills/<name>/SKILL.md with name and description
     in the front matter) as prompt lines; the agent reads them on demand.
-    `jupyter`: also the app's own skills (SKILLS_DIR, by absolute path)."""
+    `jupyter`: also the app's own skills (SKILLS_DIR, by absolute path).
+    `workspace`: None = WORKSPACE_DIR."""
     lines = []
-    skills = sorted((WORKSPACE_DIR / SOURCE_DIR / "skills").glob("*/SKILL.md"))
+    workspace = WORKSPACE_DIR if workspace is None else workspace
+    skills = sorted((workspace / SOURCE_DIR / "skills").glob("*/SKILL.md"))
     if jupyter:
         skills += sorted(SKILLS_DIR.glob("*/SKILL.md"))
     for skill in skills:
@@ -139,7 +142,7 @@ def skill_lines(jupyter: bool = False) -> str:
             for line in text.split("---", 2)[1].splitlines():
                 key, _, value = line.partition(":")
                 meta[key.strip()] = value.strip()
-        path = (skill.relative_to(WORKSPACE_DIR).as_posix() if skill.is_relative_to(WORKSPACE_DIR)
+        path = (skill.relative_to(workspace).as_posix() if skill.is_relative_to(workspace)
                 else str(skill.resolve()))
         lines.append(f"  - `{path}`: {meta.get('description') or meta.get('name') or skill.parent.name}\n")
     if not lines:
@@ -316,19 +319,22 @@ or outdated, e.g. after a chemotion_api update: verify before relying on them):
 
 
 def system_prompt(exchange: Path | None = None, developer: bool = False, history: bool = False,
-                  headless: bool = False) -> str:
+                  headless: bool = False, workspace: Path | None = None) -> str:
     """`exchange`: the conversation's exchange folder when JupyterLab is on;
     `developer`: developer mode (config.developer_mode); `headless`:
-    headless.py (HEADLESS_TEXT, nothing about saving lessons: no save_lesson tool)."""
-    tag, branch = api_versions.installed_tag(), api_versions.installed_branch()
+    headless.py (HEADLESS_TEXT, nothing about saving lessons: no save_lesson tool);
+    `workspace`: whose tag and skills (None = WORKSPACE_DIR)."""
+    where = () if workspace is None else (workspace,)
+    tag, branch = api_versions.installed_tag(*where), api_versions.installed_branch(*where)
     version = f" (branch {branch})" if branch else f" (tag {tag})" if tag else ""
-    prompt = SYSTEM_PROMPT.format(skills=skill_lines(jupyter=exchange is not None), api_version=version,
+    prompt = SYSTEM_PROMPT.format(skills=skill_lines(jupyter=exchange is not None, workspace=workspace),
+                                  api_version=version,
                                   **(HEADLESS_TEXT if headless else DESKTOP_TEXT))
     prompt += (JUPYTER_PROMPT.format(exchange=exchange,
                                     jobs=HEADLESS_JUPYTER_JOBS_TEXT if headless else JUPYTER_JOBS_TEXT)
                if exchange is not None else NO_JUPYTER_PROMPT)
     if developer:
-        prompt += DEVELOPER_PROMPT.format(api_version=api_versions.installed_label() or "unknown")
+        prompt += DEVELOPER_PROMPT.format(api_version=api_versions.installed_label(*where) or "unknown")
     if history:
         prompt += HISTORY_PROMPT.format(history=history_module.HISTORY_DIR)
     prompt += PAPERS_PROMPT

@@ -18,7 +18,7 @@ from pathlib import Path
 from .agent import Agent, AgentError, FAILED_TEXT, RAN_TEXT, clip
 from .config import (AI_TOKEN_ENV, WINDOWS, Config, agent_of, ai_token, jupyter_problem, load_config,
                      read_raw_config)
-from . import api_versions, workspace
+from . import api_versions, workspace as workspace_module
 
 
 # Started by path, not with -m: -m puts the caller's cwd first on sys.path,
@@ -166,12 +166,17 @@ class ChemAssistent:
     PYTHONPATH of the runner that executes the snippets (only in the
     runner's environment, os.environ is not changed), and the version check
     judges the chemotion_api installed there. None: this environment's.
+    ``workspace``: the workspace (CHEMOTION_API.md, chemotionapi/ with its
+    skills, chemotionapi.tag) this assistant's conversations use for the
+    system prompt and the read-only file tools, instead of
+    config.WORKSPACE_DIR; it must contain CHEMOTION_API.md. None: WORKSPACE_DIR.
     """
 
     def __init__(self, config: Config | str = "", *,
                  approve: Callable[[str, str], bool] | None = None, report_bugs: bool = False,
                  jupyter: bool = False, exchange_dir: str | os.PathLike | None = None,
-                 check_version: bool = True, api_path: str | os.PathLike | None = None) -> None:
+                 check_version: bool = True, api_path: str | os.PathLike | None = None,
+                 workspace: str | os.PathLike | None = None) -> None:
         if config == "":
             config = saved_config()
         if not isinstance(config, Config):
@@ -189,6 +194,9 @@ class ChemAssistent:
             exchange_dir = Path(exchange_dir) if exchange_dir else Path(tempfile.mkdtemp(prefix="chemassistent-"))
         self.jupyter = jupyter
         self.exchange_dir = Path(exchange_dir).expanduser().resolve() if jupyter else None
+        self.workspace = Path(workspace).expanduser().resolve() if workspace is not None else None
+        if self.workspace is not None and not workspace_module.reference_ready(self.workspace):
+            raise ValueError(f"{workspace_module.REFERENCE} is missing in the workspace {self.workspace}")
         self.api_path = Path(api_path).expanduser().resolve() if api_path is not None else None
         self.version_warning = version_warning(config, self.api_path) if check_version else ""
         if self.version_warning:
@@ -227,9 +235,10 @@ class Conversation:
             self.exchange = assistant.exchange_dir / self.id
             self._bridge = JupyterBridge(assistant.config, self.id, self.exchange)
         self._agent = Agent(assistant.config,
-                            workspace.system_prompt(self.exchange, developer=assistant.config.developer_mode,
-                                                    headless=True),
-                            self._execute, self._event, exchange=self.exchange, headless=True)
+                            workspace_module.system_prompt(self.exchange, developer=assistant.config.developer_mode,
+                                                           headless=True, workspace=assistant.workspace),
+                            self._execute, self._event, exchange=self.exchange, headless=True,
+                            workspace=assistant.workspace)
 
     @property
     def notebook_url(self) -> str:

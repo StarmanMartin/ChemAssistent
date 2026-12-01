@@ -41,9 +41,10 @@ KEY_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{1,59}$")
 LOCK = threading.Lock()
 
 
-def api_commit() -> str:
-    """The chemotionapi commit of the workspace (short), or ""; no git needed."""
-    git = WORKSPACE_DIR / "chemotionapi" / ".git"
+def api_commit(workspace: Path | None = None) -> str:
+    """The chemotionapi commit of the workspace (short), or ""; no git needed.
+    `workspace`: None = WORKSPACE_DIR."""
+    git = (WORKSPACE_DIR if workspace is None else workspace) / "chemotionapi" / ".git"
     try:
         head = (git / "HEAD").read_text(encoding="utf-8").strip()
         if head.startswith("ref: "):

@@ -536,11 +536,17 @@ def list_models(config: Config) -> list[str]:
 
 # --- tools without the user ----------------------------------------------------
 # They read only below `roots`: the workspace and what the user attached.
-def base_roots(history_access: bool) -> list[Path]:
+# `workspace`: the workspace of the conversation (headless.py may give each
+# assistant its own); None = WORKSPACE_DIR.
+def _workspace(workspace: Path | None) -> Path:
+    return (WORKSPACE_DIR if workspace is None else Path(workspace)).resolve()
+
+
+def base_roots(history_access: bool, workspace: Path | None = None) -> list[Path]:
     """What every conversation may read before any attachment: the workspace
     and, with the setting on, the saved conversations (workspace.HISTORY_PROMPT
     says when). Agent, CliAgent and so mcp_bridge.py start from it."""
-    roots = [WORKSPACE_DIR.resolve()]
+    roots = [_workspace(workspace)]
     if history_access:
         roots.append(history.HISTORY_DIR.resolve())
     return roots
@@ -550,31 +556,32 @@ def _allowed(target: Path, roots: list[Path]) -> bool:
     return any(target == root or root in target.parents for root in roots)
 
 
-def _skill_dirs(roots: list[Path]) -> list[Path]:
+def _skill_dirs(roots: list[Path], workspace: Path | None = None) -> list[Path]:
     """The folders of the skills workspace.skill_lines() lists (chemotionapi's in
     the workspace, the app's in SKILLS_DIR) that `roots` allow."""
-    found = (sorted((WORKSPACE_DIR / CHEMOTIONAPI_SKILLS).glob("*/SKILL.md"))
+    found = (sorted((_workspace(workspace) / CHEMOTIONAPI_SKILLS).glob("*/SKILL.md"))
              + sorted(SKILLS_DIR.glob("*/SKILL.md")))
     return [skill.parent.resolve() for skill in found if _allowed(skill.parent.resolve(), roots)]
 
 
-def _resolve(path: str | None, roots: list[Path]) -> Path:
+def _resolve(path: str | None, roots: list[Path], workspace: Path | None = None) -> Path:
     """An absolute path inside one of `roots`, or a path relative to the workspace.
     A relative path that is not in the workspace may be relative to a skill's
     folder: a SKILL.md points to `references/api.md` that way."""
-    workspace = WORKSPACE_DIR.resolve()
     text = (path or ".").strip()
     absolute = Path(text).expanduser().is_absolute()
     if absolute and _allowed(Path(text).expanduser().resolve(), roots):
         target = Path(text).expanduser().resolve()
     else:
         # Relative paths, and "/CHEMOTION_API.md"-style ones, are workspace paths.
-        target = (workspace / text.lstrip("/\\")).resolve()
+        target = (_workspace(workspace) / text.lstrip("/\\")).resolve()
         if not absolute and not target.exists():
-            in_skills = [found for found in ((skill / text).resolve() for skill in _skill_dirs(roots))
+            in_skills = [found for found in ((skill / text).resolve()
+                                             for skill in _skill_dirs(roots, workspace))
                          if found.exists() and _allowed(found, roots)]
             if len(in_skills) > 1:
-                raise AgentError(f"{path} is ambiguous: " + ", ".join(_shown(found) for found in in_skills))
+                raise AgentError(f"{path} is ambiguous: "
+                                 + ", ".join(_shown(found, workspace) for found in in_skills))
             if in_skills:
                 return in_skills[0]
         if not _allowed(target, roots) or (absolute and not target.exists()):
@@ -584,9 +591,9 @@ def _resolve(path: str | None, roots: list[Path]) -> Path:
     return target
 
 
-def _shown(path: Path) -> str:
+def _shown(path: Path, workspace: Path | None = None) -> str:
     """Workspace files relative, attachments with their absolute path."""
-    workspace = WORKSPACE_DIR.resolve()
+    workspace = _workspace(workspace)
     if path == workspace or workspace in path.parents:
         return path.relative_to(workspace).as_posix() or "."
     return str(path)
@@ -604,15 +611,16 @@ def _pdf_lines(path: Path) -> list[str]:
         raise AgentError(str(exc)) from None
 
 
-def read_file(path: str, roots: list[Path], offset: int = 1, limit: int = MAX_READ_LINES) -> str:
-    target = _resolve(path, roots)
+def read_file(path: str, roots: list[Path], offset: int = 1, limit: int = MAX_READ_LINES,
+              workspace: Path | None = None) -> str:
+    target = _resolve(path, roots, workspace)
     if target.is_dir():
         raise AgentError(f"{path} is a directory; use list_files.")
     if documents.is_pdf(target):
         lines = _pdf_lines(target)
     elif _is_binary(target):
-        return (f"{_shown(target)} is a binary file ({target.stat().st_size} bytes). It cannot be shown "
-                f"as text; execute_python code can open it by its absolute path {target}.")
+        return (f"{_shown(target, workspace)} is a binary file ({target.stat().st_size} bytes). It cannot be "
+                f"shown as text; execute_python code can open it by its absolute path {target}.")
     else:
         lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
     start = max(1, int(offset or 1))
@@ -621,7 +629,7 @@ def read_file(path: str, roots: list[Path], offset: int = 1, limit: int = MAX_RE
     text = "\n".join(chunk)[:MAX_TOOL_CHARS]
     end = start + len(chunk) - 1
     more = f"\n... lines {end + 1}-{len(lines)} not shown (read_file with offset {end + 1})" if end < len(lines) else ""
-    return f"{_shown(target)}, lines {start}-{end} of {len(lines)}:\n{text}{more}"
+    return f"{_shown(target, workspace)}, lines {start}-{end} of {len(lines)}:\n{text}{more}"
 
 
 def _files(root: Path, glob: str | None):
@@ -639,14 +647,15 @@ def _files(root: Path, glob: str | None):
 PAGE_MARKER = re.compile(r"^--- page (\d+) of \d+ ---$")
 
 
-def grep(pattern: str, roots: list[Path], path: str | None = None, glob: str | None = None) -> str:
+def grep(pattern: str, roots: list[Path], path: str | None = None, glob: str | None = None,
+         workspace: Path | None = None) -> str:
     try:
         regex = re.compile(pattern, re.IGNORECASE)
     except re.error as exc:
         raise AgentError(f"Invalid regular expression: {exc}") from None
     matches = []
     pdfs = 0
-    for file in _files(_resolve(path, roots), glob):
+    for file in _files(_resolve(path, roots, workspace), glob):
         page = 0
         pdf = documents.is_pdf(file)
         if pdf:
@@ -669,7 +678,7 @@ def grep(pattern: str, roots: list[Path], path: str | None = None, glob: str | N
                 continue
             if regex.search(line):
                 where = f" (page {page})" if page else ""
-                matches.append(f"{_shown(file)}:{number}{where}: {line.strip()[:300]}")
+                matches.append(f"{_shown(file, workspace)}:{number}{where}: {line.strip()[:300]}")
                 if len(matches) >= MAX_GREP_MATCHES:
                     return "\n".join(matches) + f"\n... more than {MAX_GREP_MATCHES} matches; narrow the search."
     more = (f"\n({pdfs - MAX_GREP_PDFS} more PDFs not searched; give a narrower path or glob.)"
@@ -677,10 +686,10 @@ def grep(pattern: str, roots: list[Path], path: str | None = None, glob: str | N
     return ("\n".join(matches) or "No matches.") + more
 
 
-def list_files(roots: list[Path], path: str | None = None) -> str:
-    target = _resolve(path, roots)
+def list_files(roots: list[Path], path: str | None = None, workspace: Path | None = None) -> str:
+    target = _resolve(path, roots, workspace)
     if not target.is_dir():
-        return f"{_shown(target)} ({target.stat().st_size} bytes)"
+        return f"{_shown(target, workspace)} ({target.stat().st_size} bytes)"
     entries = [f"{entry.name}/" if entry.is_dir() else entry.name
                for entry in sorted(target.iterdir()) if entry.name not in SKIP_DIRS]
     more = f"\n... {len(entries) - MAX_LIST_ENTRIES} more" if len(entries) > MAX_LIST_ENTRIES else ""
@@ -804,25 +813,26 @@ def looks_read_only(code: str) -> tuple[bool, str]:
     return True, ""
 
 
-def view_page(path: str, roots: list[Path], page=None, region=None) -> tuple[str, "documents.Image", Path]:
+def view_page(path: str, roots: list[Path], page=None, region=None,
+              workspace: Path | None = None) -> tuple[str, "documents.Image", Path]:
     """The text answer, the image and the file of view_page: a PDF page (or
     a region of it) or an attached picture, within `roots` like read_file."""
-    target = _resolve(path, roots)
+    target = _resolve(path, roots, workspace)
     region = str(region or "full")
     part = f", {region}" if region != "full" else ""
     try:
         if documents.is_pdf(target):
             if page is None:
-                raise AgentError(f"{_shown(target)} is a PDF: give the page.")
+                raise AgentError(f"{_shown(target, workspace)} is a PDF: give the page.")
             number = int(page)
             image = documents.render_page(target, number, region)
             total = documents.page_count(target)
-            where = f"Page {number} of {total} of {_shown(target)}"
+            where = f"Page {number} of {total} of {_shown(target, workspace)}"
         elif documents.image_type(target):
             image = documents.load_image(target, region)
-            where = _shown(target)
+            where = _shown(target, workspace)
         else:
-            raise AgentError(f"{_shown(target)} is neither a PDF nor a picture; read it with read_file.")
+            raise AgentError(f"{_shown(target, workspace)} is neither a PDF nor a picture; read it with read_file.")
     except documents.DocumentError as exc:
         raise AgentError(str(exc)) from None
     return f"{where} ({image.width}×{image.height} px{part}); the image follows in the next message.", image, target
@@ -927,12 +937,16 @@ class Agent:
     `mcp`: the conversation's mcp_client.McpHub; its tool calls go to
     `execute(purpose, arguments_json, cancelled, "mcp", tool)`, and in a
     "/mcp" turn add/remove_mcp_server to targets "mcp-add"/"mcp-remove".
+    `workspace`: what the read-only tools read as the workspace (headless.py
+    may give each assistant its own); None = WORKSPACE_DIR.
     """
 
     def __init__(self, config: Config, system_prompt: str, execute, on_event,
                  auto_run: str = "off", exchange: Path | None = None, jobs=None,
-                 headless: bool = False, mcp=None, vision: bool | None = None) -> None:
+                 headless: bool = False, mcp=None, vision: bool | None = None,
+                 workspace: Path | None = None) -> None:
         self.config = config
+        self.workspace = Path(workspace) if workspace is not None else WORKSPACE_DIR
         # Whether the model takes images (model_infos()); None = unknown,
         # treated as yes until the server refuses one.
         self.vision = vision
@@ -949,7 +963,7 @@ class Agent:
         self.tools = self._build_tools()
         self.messages: list[dict] = [{"role": "system", "content": system_prompt}]
         # What the read-only tools may read: base_roots() and every attachment.
-        self.roots: list[Path] = base_roots(config.history_access)
+        self.roots: list[Path] = base_roots(config.history_access, self.workspace)
         # The files and folders the user attached (a part of roots); the app
         # saves them with the conversation and restore() brings them back.
         self.attachments: list[Path] = []
@@ -1361,13 +1375,15 @@ class Agent:
             if name == "report_api_bug" and self.config.developer_mode:
                 self.on_event("tool", tool_summary(name, arguments))
                 return issues.report(self.config, issues.model_label(self.config), str(arguments.get("title") or ""),
-                                     str(arguments.get("description") or ""), self.report_origin)
+                                     str(arguments.get("description") or ""), self.report_origin,
+                                     workspace=self.workspace)
             if name == "view_page" and self.vision is not False:
                 if len(self._pending_images) >= MAX_INLINE_IMAGES:
                     return (f"Not shown: at most {MAX_INLINE_IMAGES} images per step. Look at the others in "
                             f"the next step.")
                 text, image, target = view_page(str(arguments.get("path") or ""), self.roots,
-                                                arguments.get("page"), arguments.get("region"))
+                                                arguments.get("page"), arguments.get("region"),
+                                                workspace=self.workspace)
                 self._pending_images.append({"image": image, "path": str(target), "page": arguments.get("page"),
                                              "region": arguments.get("region") or "full"})
                 self.on_event("image", {"summary": tool_summary(name, arguments), "data": image.data,
@@ -1375,16 +1391,16 @@ class Agent:
                 return text
             if name == "read_file":
                 text = read_file(str(arguments.get("path") or ""), self.roots, arguments.get("offset") or 1,
-                                 arguments.get("limit") or MAX_READ_LINES)
+                                 arguments.get("limit") or MAX_READ_LINES, workspace=self.workspace)
                 self.on_event("tool", tool_summary(name, arguments))
                 return text
             if name == "grep":
                 text = grep(str(arguments.get("pattern") or ""), self.roots, arguments.get("path"),
-                            arguments.get("glob"))
+                            arguments.get("glob"), workspace=self.workspace)
                 self.on_event("tool", tool_summary(name, arguments))
                 return text
             if name == "list_files":
-                text = list_files(self.roots, arguments.get("path"))
+                text = list_files(self.roots, arguments.get("path"), workspace=self.workspace)
                 self.on_event("tool", tool_summary(name, arguments))
                 return text
         except AgentError as exc:
