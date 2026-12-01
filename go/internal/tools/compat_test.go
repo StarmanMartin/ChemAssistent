@@ -240,6 +240,11 @@ func TestCompatFileTools(t *testing.T) {
 	loadJSON(t, "filetools.json", &fx)
 	errors := 0
 	for i, c := range fx.Cases {
+		if runtime.GOOS == "windows" && strings.Contains(dumps(t, c.Args), `"/etc`) {
+			// Recorded on Linux: /etc/... is absolute there, workspace-relative on
+			// Windows (no drive; Python's is_absolute() says the same).
+			continue
+		}
 		args := expandDeep(c.Args).(map[string]any)
 		got := sandboxFor(c.Roots).Call(c.Tool, args)
 		if !got.Handled {

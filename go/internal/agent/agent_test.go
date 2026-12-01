@@ -450,7 +450,13 @@ func TestAttachmentsBecomeReadable(t *testing.T) {
 
 	first := contentOf(sentMessages(e.ai.Requests()[0])[1])
 	contains(t, first, strings.TrimSpace(tools.AttachmentNote))
-	contains(t, first, attachment)
+	// The note names the resolved path (Python: Path.resolve(); on Windows the
+	// long form, where t.TempDir() may give the 8.3 short one).
+	resolved, err := filepath.EvalSymlinks(attachment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contains(t, first, resolved)
 	contains(t, toolMessages(a)[0], "t,value")
 }
 
@@ -1121,7 +1127,10 @@ func TestAStoppedRoundSendsNoImages(t *testing.T) {
 
 func TestAFailedViewPageQueuesNothing(t *testing.T) {
 	paper := eightPages(t)
-	e := newEnv(t, fakeai.Turn{ToolCalls: []fakeai.Call{view(paper, 99, "", ""), call("view_page", args("path", "/etc/hostname"))}},
+	// An absolute path outside every root, on Linux and Windows alike.
+	outside := filepath.Join(t.TempDir(), "hostname")
+	mustWrite(t, outside, "x\n")
+	e := newEnv(t, fakeai.Turn{ToolCalls: []fakeai.Call{view(paper, 99, "", ""), call("view_page", args("path", outside))}},
 		fakeai.Turn{Content: "That page does not exist."})
 	a := e.agent()
 
@@ -1129,7 +1138,11 @@ func TestAFailedViewPageQueuesNothing(t *testing.T) {
 
 	answers := toolMessages(a)
 	eq(t, answers[0], "Error: paper.pdf has 8 pages; page 99 does not exist.")
-	if !strings.HasPrefix(answers[1], "Error: /etc/hostname is outside the workspace") {
+	shown, err := filepath.EvalSymlinks(outside) // the error names the resolved path
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(answers[1], "Error: "+shown+" is outside the workspace") {
 		t.Fatal(answers[1])
 	}
 	eq(t, len(agentImageParts(a)), 0)

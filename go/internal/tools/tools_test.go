@@ -152,7 +152,7 @@ func TestViewPage(t *testing.T) {
 		t.Fatal(text, err)
 	}
 	for path, want := range map[string]string{paper: "give the page", filepath.Join(dir, "notes.txt"): "neither a PDF nor a picture",
-		"/etc/hostname": "outside the workspace"} {
+		outsideFile(t): "outside the workspace"} {
 		if _, _, _, err := s.ViewPage(path, nil, nil); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", path, err, want)
 		}

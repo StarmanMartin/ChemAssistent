@@ -49,7 +49,7 @@ func TestSkillLinesNeedSkills(t *testing.T) {
 	}
 	got := SkillLines(filepath.Join(agentDir, "workspace"), filepath.Join(agentDir, "skills"))
 	if !strings.Contains(got, "`chemotionapi/skills/alpha-skill/SKILL.md`: Alpha: how to do alpha things (äöü)") ||
-		!strings.Contains(got, "calc-skill/SKILL.md`: Calculations in JupyterLab") {
+		!strings.Contains(got, filepath.Join("calc-skill", "SKILL.md")+"`: Calculations in JupyterLab") {
 		t.Errorf("%q", got)
 	}
 }

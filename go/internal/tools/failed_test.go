@@ -23,3 +23,14 @@ func TestAnswerFailedIsTheErrorNotTheText(t *testing.T) {
 		t.Fatalf("a missing file is a failure: %+v", missing)
 	}
 }
+
+// outsideFile is an existing absolute path outside every root, on Linux and
+// Windows alike (/etc/... has no drive on Windows, so it is not absolute there).
+func outsideFile(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "hostname")
+	if err := os.WriteFile(path, []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
