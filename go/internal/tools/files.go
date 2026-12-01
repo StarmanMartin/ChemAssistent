@@ -595,7 +595,7 @@ func (s *Sandbox) ViewPage(path string, page, region any) (string, documents.Ima
 	docErr := func(err error) error {
 		var doc *documents.DocumentError
 		if errors.As(err, &doc) {
-			return &Error{Msg: pythonRegionQuote(doc.Msg)}
+			return &Error{Msg: doc.Msg}
 		}
 		return err
 	}
@@ -625,22 +625,6 @@ func (s *Sandbox) ViewPage(path string, page, region any) (string, documents.Ima
 		return "", image, "", errorf("%s is neither a PDF nor a picture; read it with read_file.", s.shown(target))
 	}
 	return fmt.Sprintf("%s (%d×%d px%s); the image follows in the next message.", where, image.Width, image.Height, part), image, target, nil
-}
-
-var unknownRegion = regexp.MustCompile(`^Unknown region "(.*)"; use one of `)
-
-// pythonRegionQuote words documents' "Unknown region" error like Python's
-// {region!r} (single quotes), which the model has been shown so far.
-func pythonRegionQuote(msg string) string {
-	m := unknownRegion.FindStringSubmatch(msg)
-	if m == nil {
-		return msg
-	}
-	name, err := strconv.Unquote(`"` + m[1] + `"`)
-	if err != nil {
-		return msg
-	}
-	return "Unknown region " + pyQuote(name) + msg[len(m[0])-len("; use one of "):]
 }
 
 // DescribeAttachment is agent.describe_attachment: one line of the note

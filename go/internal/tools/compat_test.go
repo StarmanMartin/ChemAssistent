@@ -239,10 +239,6 @@ func TestCompatFileTools(t *testing.T) {
 	}
 	loadJSON(t, "filetools.json", &fx)
 	errors := 0
-	// documents.RenderPage rounds the width of a crop that does not start at the
-	// left edge one pixel higher than pypdfium2 (it ceils the cropped size; pypdfium2
-	// ceils the page and the crop separately): a G1 finding, listed in the report.
-	known := map[string]bool{"view_page attach {\"page\":3,\"path\":\"@AGENT@/attachments/paper.pdf\",\"region\":\"bottom-right\"}": true}
 	for i, c := range fx.Cases {
 		args := expandDeep(c.Args).(map[string]any)
 		got := sandboxFor(c.Roots).Call(c.Tool, args)
@@ -258,10 +254,6 @@ func TestCompatFileTools(t *testing.T) {
 			if !strings.HasPrefix(text, c.PrefixOnly) {
 				t.Errorf("%s:\n got: %q\nwant prefix: %q", label, text, c.PrefixOnly)
 			}
-			continue
-		}
-		if known[label] {
-			t.Logf("known documents deviation (1 px): %s: %q", label, text)
 			continue
 		}
 		if text != c.Text {

@@ -3,6 +3,7 @@ package documents
 import (
 	"errors"
 	"fmt"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/pyfmt"
 	"image"
 	"image/draw"
 	"math"
@@ -222,7 +223,8 @@ func PDFLines(path string) ([]string, error) {
 }
 
 func regionError(region string) error {
-	return errorf("Unknown region %q; use one of %s.", region, strings.Join(RegionNames, ", "))
+	// Python's repr() quoting, as documents.py says it.
+	return errorf("Unknown region %s; use one of %s.", pyfmt.Quote(region), strings.Join(RegionNames, ", "))
 }
 
 // RenderPage renders page (1-based) or a part of it (Regions) as a PNG whose
@@ -257,18 +259,33 @@ func RenderPage(path string, page int, region string) (Image, error) {
 		scale = min(MaxScale, ImageMaxSide/shown)
 	}
 	for range 6 {
+		// Like pypdfium2's page.render(): the whole page at ceil(w*s) x ceil(h*s),
+		// the region cut out at whole-pixel offsets (each crop edge rounded up on
+		// its own). go-pdfium's own crop fits the region into the box instead,
+		// which can lose a pixel.
+		pageW, pageH := ceilPx(size.Width*scale), ceilPx(size.Height*scale)
+		x0, y0 := ceilPx(left*size.Width*scale), ceilPx(top*size.Height*scale)
+		width := pageW - x0 - ceilPx((1-right)*size.Width*scale)
+		height := pageH - y0 - ceilPx((1-bottom)*size.Height*scale)
 		req := &requests.RenderPageInPixels{
 			Page:  pageOf(doc, page-1),
-			Width: pixels(cropW * scale), Height: pixels(cropH * scale),
-		}
-		if region != "full" {
-			req.Crop = &requests.RenderPageCrop{X: left * size.Width, Y: top * size.Height, Width: cropW, Height: cropH}
+			Width: max(1, pageW), Height: max(1, pageH),
 		}
 		res, err := engine.RenderPageInPixels(req)
 		if err != nil {
 			return Image{}, errorf("%s cannot be read as a PDF (page %d: %v).", name, page, err)
 		}
-		data, w, h, err := encodeImage(res.Result.RenderedImage)
+		rendered := image.Image(res.Result.RenderedImage)
+		if region != "full" {
+			bounds := rendered.Bounds()
+			cut := image.Rect(x0, y0, x0+max(1, width), y0+max(1, height)).Add(bounds.Min).Intersect(bounds)
+			if sub, ok := rendered.(interface {
+				SubImage(image.Rectangle) image.Image
+			}); ok {
+				rendered = sub.SubImage(cut)
+			}
+		}
+		data, w, h, err := encodeImage(rendered)
 		res.Cleanup() // wasm: the pixel buffer is only valid until here
 		if err != nil {
 			return Image{}, err
@@ -306,6 +323,11 @@ func encodeImage(img image.Image) ([]byte, int, int, error) {
 	return data, w, h, err
 }
 
-// pixels rounds a size up like pypdfium2 does, with a little slack so that
-// 1600.0000000000002 stays 1600.
-func pixels(v float64) int { return max(1, int(math.Ceil(v-1e-6))) }
+// pixels rounds a size up like pypdfium2 does (at least 1).
+func pixels(v float64) int { return max(1, ceilPx(v)) }
+
+// ceilPx is pypdfium2's plain math.ceil (no slack: 1600.0000000000002 is
+// 1601 there too; 0 stays 0 for an uncropped edge). With the full-page render
+// and the cut-out, every region has pypdfium2's size; the pixels match except
+// a few-pixel strip at a cut edge (pdfium clips while drawing, Go cuts after).
+func ceilPx(v float64) int { return int(math.Ceil(v)) }
