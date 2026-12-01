@@ -242,7 +242,7 @@ func TestWindowDockWiringSavesTheLayoutAndPresentsResults(t *testing.T) {
 	if !ok {
 		t.Fatal("nothing saved")
 	}
-	norm := docklayout.Normalize(plainJSON(v), Panels)
+	norm := docklayout.Normalize(v, Panels)
 	if got := norm.Zones["left"]; len(got) != 2 || got[1] != "results" {
 		t.Fatalf("saved zones %v", norm.Zones)
 	}

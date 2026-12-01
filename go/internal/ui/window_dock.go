@@ -2,7 +2,6 @@ package ui
 
 import (
 	"context"
-	"encoding/json"
 	"time"
 
 	"github.com/gotk3/gotk3/glib"
@@ -53,24 +52,10 @@ var LayoutSaver = uilogic.NewSettingSaver("dock_layout", config.SaveSetting)
 // else the config's, read without the keyring.
 func loadSavedLayout(saver *uilogic.SettingSaver) any {
 	if v, ok := saver.Latest(); ok {
-		return plainJSON(v)
+		return v // docklayout.Normalize takes Go-built ([]string) and JSON ([]any) lists alike
 	}
 	raw := config.ReadRawConfig(config.Options{NoSecrets: true})
 	return raw.Value("dock_layout")
-}
-
-// plainJSON turns the saver's value (a *config.Map with []string lists) into what encoding/json would
-// read back from the file ([]any lists), which docklayout.Normalize takes.
-func plainJSON(v any) any {
-	raw, err := json.Marshal(config.Plain(v))
-	if err != nil {
-		return nil
-	}
-	var out any
-	if json.Unmarshal(raw, &out) != nil {
-		return nil
-	}
-	return out
 }
 
 // notConfigured is the Source of a window without one: every request says Chemotion is not set up.

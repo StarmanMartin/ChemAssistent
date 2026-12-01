@@ -28,12 +28,13 @@ var CloseWait = 30 * time.Second
 // Conversation is the controller of one conversation behind the window (AssistantWindow's logic). It
 // implements agent.Executor: the agent's execute_* calls become Cards.
 type Conversation struct {
-	app    *App
-	sink   Sink
-	cfg    config.Config
-	id     string
-	agent  *agent.Agent
-	runner Runner
+	modelsMu sync.Mutex // serializes modelsChanged (see there)
+	app      *App
+	sink     Sink
+	cfg      config.Config
+	id       string
+	agent    *agent.Agent
+	runner   Runner
 	// runnerErr is why there is no runner (JupyterLab off or unusable).
 	runnerErr string
 	exchange  string
@@ -373,9 +374,15 @@ func (c *Conversation) showVersionNote(text string) {
 // --- models -----------------------------------------------------------------------------------
 
 func (c *Conversation) modelsChanged() {
+	// Begin and the App's model loader call this from different goroutines: reading the list, setting
+	// the agent's vision and emitting the view happen as one step, so a call that read the list before
+	// it was loaded cannot overwrite the loader's vision afterwards.
+	c.modelsMu.Lock()
+	defer c.modelsMu.Unlock()
 	model := c.agent.Model()
-	c.agent.SetVision(c.app.Vision(c.cfg, model))
-	c.emit(c.app.ModelsState(model))
+	view, vision := c.app.ModelsFor(c.cfg, model)
+	c.agent.SetVision(vision)
+	c.emit(view)
 }
 
 // ReloadModels is "Load again" after the model list failed.

@@ -396,6 +396,18 @@ func (a *App) newRunner(cfg config.Config, info executor.ConversationInfo) (Runn
 func (a *App) ModelsState(current string) ModelsView {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.modelsStateLocked(current)
+}
+
+// ModelsFor is the menu's view and the model's vision from one snapshot of the list: read apart, the
+// loader could finish in between (a view with the models but the vision of the empty list).
+func (a *App) ModelsFor(cfg config.Config, current string) (ModelsView, *bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.modelsStateLocked(current), a.visionLocked(cfg, current)
+}
+
+func (a *App) modelsStateLocked(current string) ModelsView {
 	view := ModelsView{Models: append([]string(nil), a.models...), Current: current}
 	if a.modelsErr != "" {
 		text := a.modelsErr
@@ -460,6 +472,10 @@ func (a *App) modelsWorker(cfg config.Config, key [2]string) {
 func (a *App) Vision(cfg config.Config, model string) *bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.visionLocked(cfg, model)
+}
+
+func (a *App) visionLocked(cfg config.Config, model string) *bool {
 	if a.models == nil || !a.modelsKeyOK || a.modelsKey != [2]string{cfg.AIURL, cfg.AIToken} {
 		return nil
 	}
