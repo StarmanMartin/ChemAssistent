@@ -1,0 +1,457 @@
+[
+ {
+  "name": "empty",
+  "text": "",
+  "markup": "",
+  "checkable": "",
+  "valid": true
+ },
+ {
+  "name": "plain",
+  "text": "Hello world",
+  "markup": "Hello world",
+  "checkable": "Hello world",
+  "valid": true
+ },
+ {
+  "name": "only-newlines",
+  "text": "\n\n\n",
+  "markup": "",
+  "checkable": "",
+  "valid": true
+ },
+ {
+  "name": "surrounding-space",
+  "text": "  \n  text with spaces  \n  ",
+  "markup": "text with spaces",
+  "checkable": "text with spaces",
+  "valid": true
+ },
+ {
+  "name": "escapes",
+  "text": "a < b && c > d, 'single' and \"double\" quotes",
+  "markup": "a &lt; b &amp;&amp; c &gt; d, &apos;single&apos; and &quot;double&quot; quotes",
+  "checkable": "a &lt; b &amp;&amp; c &gt; d, &apos;single&apos; and &quot;double&quot; quotes",
+  "valid": true
+ },
+ {
+  "name": "control-chars",
+  "text": "bell\u0007 form\f del nel tab\there cr\rx",
+  "markup": "bell&#x7; form&#xc; del&#x7f; nel tab\there cr\rx",
+  "checkable": "bell&#x7; form&#xc; del&#x7f; nel tab\there cr\rx",
+  "valid": true
+ },
+ {
+  "name": "unicode",
+  "text": "Größe ü ä ö – ß, 日本語, 😀 emoji, Ångström 5 Å",
+  "markup": "Größe ü ä ö – ß, 日本語, 😀 emoji, Ångström 5 Å",
+  "checkable": "Größe ü ä ö – ß, 日本語, 😀 emoji, Ångström 5 Å",
+  "valid": true
+ },
+ {
+  "name": "bold",
+  "text": "This is **bold** and **more bold** text",
+  "markup": "This is <b>bold</b> and <b>more bold</b> text",
+  "checkable": "This is <b>bold</b> and <b>more bold</b> text",
+  "valid": true
+ },
+ {
+  "name": "bold-unclosed",
+  "text": "This is **not closed",
+  "markup": "This is **not closed",
+  "checkable": "This is **not closed",
+  "valid": true
+ },
+ {
+  "name": "bold-empty",
+  "text": "a **** b",
+  "markup": "a **** b",
+  "checkable": "a **** b",
+  "valid": true
+ },
+ {
+  "name": "inline-code",
+  "text": "Use `instance.get_sample(1)` here and `x < y`",
+  "markup": "Use <tt>instance.get_sample(1)</tt> here and <tt>x &lt; y</tt>",
+  "checkable": "Use <tt>instance.get_sample(1)</tt> here and <tt>x &lt; y</tt>",
+  "valid": true
+ },
+ {
+  "name": "inline-code-unclosed",
+  "text": "an `unclosed code span",
+  "markup": "an `unclosed code span",
+  "checkable": "an `unclosed code span",
+  "valid": true
+ },
+ {
+  "name": "inline-code-bold-inside",
+  "text": "`**not bold**` and **`code in bold`**",
+  "markup": "<tt>**not bold**</tt> and **<tt>code in bold</tt>**",
+  "checkable": "<tt>**not bold**</tt> and **<tt>code in bold</tt>**",
+  "valid": true
+ },
+ {
+  "name": "link",
+  "text": "See [the docs](https://example.com/a?b=1&c=2) for more",
+  "markup": "See <a href=\"https://example.com/a?b=1&amp;c=2\">the docs</a> for more",
+  "checkable": "See <span>the docs</span> for more",
+  "valid": true
+ },
+ {
+  "name": "link-bold-label",
+  "text": "[**bold** link](http://example.com)",
+  "markup": "<a href=\"http://example.com\"><b>bold</b> link</a>",
+  "checkable": "<span><b>bold</b> link</span>",
+  "valid": true
+ },
+ {
+  "name": "link-not-http",
+  "text": "[x](ftp://example.com) and [y](javascript:alert(1))",
+  "markup": "[x](ftp://example.com) and [y](javascript:alert(1))",
+  "checkable": "[x](ftp://example.com) and [y](javascript:alert(1))",
+  "valid": true
+ },
+ {
+  "name": "link-space-in-url",
+  "text": "[x](https://example.com/a b)",
+  "markup": "[x](https://example.com/a b)",
+  "checkable": "[x](https://example.com/a b)",
+  "valid": true
+ },
+ {
+  "name": "link-in-code",
+  "text": "`[x](https://example.com)`",
+  "markup": "<tt>[x](https://example.com)</tt>",
+  "checkable": "<tt>[x](https://example.com)</tt>",
+  "valid": true
+ },
+ {
+  "name": "heading1",
+  "text": "# Title",
+  "markup": "<b>Title</b>",
+  "checkable": "<b>Title</b>",
+  "valid": true
+ },
+ {
+  "name": "heading6",
+  "text": "###### Small",
+  "markup": "<b>Small</b>",
+  "checkable": "<b>Small</b>",
+  "valid": true
+ },
+ {
+  "name": "heading7",
+  "text": "####### too many",
+  "markup": "####### too many",
+  "checkable": "####### too many",
+  "valid": true
+ },
+ {
+  "name": "heading-no-space",
+  "text": "#nospace",
+  "markup": "#nospace",
+  "checkable": "#nospace",
+  "valid": true
+ },
+ {
+  "name": "heading-bold",
+  "text": "## A **bold** heading with `code`",
+  "markup": "<b>A <b>bold</b> heading with <tt>code</tt></b>",
+  "checkable": "<b>A <b>bold</b> heading with <tt>code</tt></b>",
+  "valid": true
+ },
+ {
+  "name": "heading-trailing-hashes",
+  "text": "## Heading ##",
+  "markup": "<b>Heading ##</b>",
+  "checkable": "<b>Heading ##</b>",
+  "valid": true
+ },
+ {
+  "name": "list-dash",
+  "text": "- one\n- two\n- three",
+  "markup": "• one\n• two\n• three",
+  "checkable": "• one\n• two\n• three",
+  "valid": true
+ },
+ {
+  "name": "list-star-plus",
+  "text": "* one\n+ two",
+  "markup": "• one\n• two",
+  "checkable": "• one\n• two",
+  "valid": true
+ },
+ {
+  "name": "list-nested",
+  "text": "- one\n  - nested\n    - deeper\n- two",
+  "markup": "• one\n  • nested\n    • deeper\n• two",
+  "checkable": "• one\n  • nested\n    • deeper\n• two",
+  "valid": true
+ },
+ {
+  "name": "list-tab-indent",
+  "text": "\t- tabbed",
+  "markup": "• tabbed",
+  "checkable": "• tabbed",
+  "valid": true
+ },
+ {
+  "name": "list-empty-item",
+  "text": "- \n-  \n-x",
+  "markup": "• \n• \n-x",
+  "checkable": "• \n• \n-x",
+  "valid": true
+ },
+ {
+  "name": "list-inline",
+  "text": "- **bold** item with `code` and [link](https://x.org)",
+  "markup": "• <b>bold</b> item with <tt>code</tt> and <a href=\"https://x.org\">link</a>",
+  "checkable": "• <b>bold</b> item with <tt>code</tt> and <span>link</span>",
+  "valid": true
+ },
+ {
+  "name": "list-numbered",
+  "text": "1. one\n2. two",
+  "markup": "1. one\n2. two",
+  "checkable": "1. one\n2. two",
+  "valid": true
+ },
+ {
+  "name": "bold-line-start",
+  "text": "**Bold** at line start\n* *italic* item",
+  "markup": "<b>Bold</b> at line start\n• *italic* item",
+  "checkable": "<b>Bold</b> at line start\n• *italic* item",
+  "valid": true
+ },
+ {
+  "name": "code-block",
+  "text": "Before\n```python\nprint('hi')\nx = 1 < 2 and 3 > 2\n```\nAfter",
+  "markup": "Before\n<tt>print(&apos;hi&apos;)\nx = 1 &lt; 2 and 3 &gt; 2</tt>\nAfter",
+  "checkable": "Before\n<tt>print(&apos;hi&apos;)\nx = 1 &lt; 2 and 3 &gt; 2</tt>\nAfter",
+  "valid": true
+ },
+ {
+  "name": "code-block-unclosed",
+  "text": "Text\n```python\nprint('streaming'",
+  "markup": "Text\n<tt>print(&apos;streaming&apos;</tt>",
+  "checkable": "Text\n<tt>print(&apos;streaming&apos;</tt>",
+  "valid": true
+ },
+ {
+  "name": "code-block-empty",
+  "text": "```\n```",
+  "markup": "<tt></tt>",
+  "checkable": "<tt></tt>",
+  "valid": true
+ },
+ {
+  "name": "code-block-indented-fence",
+  "text": "  ```\n  indented\n  ```",
+  "markup": "<tt>  indented</tt>",
+  "checkable": "<tt>  indented</tt>",
+  "valid": true
+ },
+ {
+  "name": "code-block-markdown-inside",
+  "text": "```\n# not a heading\n- not a list\n**not bold**\n| a | b |\n```",
+  "markup": "<tt># not a heading\n- not a list\n**not bold**\n| a | b |</tt>",
+  "checkable": "<tt># not a heading\n- not a list\n**not bold**\n| a | b |</tt>",
+  "valid": true
+ },
+ {
+  "name": "code-block-twice",
+  "text": "```\na\n```\n```\nb\n```",
+  "markup": "<tt>a</tt>\n<tt>b</tt>",
+  "checkable": "<tt>a</tt>\n<tt>b</tt>",
+  "valid": true
+ },
+ {
+  "name": "code-block-blank-lines",
+  "text": "```\n\nline\n\n```",
+  "markup": "<tt>\nline\n</tt>",
+  "checkable": "<tt>\nline\n</tt>",
+  "valid": true
+ },
+ {
+  "name": "table",
+  "text": "| Name | Count |\n|------|------:|\n| a | 1 |\n| bb | 22 |",
+  "markup": "<tt><b>Name  Count</b>\na     1\nbb    22</tt>",
+  "checkable": "<tt><b>Name  Count</b>\na     1\nbb    22</tt>",
+  "valid": true
+ },
+ {
+  "name": "table-bold-code",
+  "text": "| **Name** | `Count` |\n| :--- | ---: |\n| **a** | `1` |",
+  "markup": "<tt><b>Name  Count</b>\na     1</tt>",
+  "checkable": "<tt><b>Name  Count</b>\na     1</tt>",
+  "valid": true
+ },
+ {
+  "name": "table-no-trailing-pipe",
+  "text": "| A | B\n|---|---\n| 1 | 2",
+  "markup": "<tt><b>A  B</b>\n1  2</tt>",
+  "checkable": "<tt><b>A  B</b>\n1  2</tt>",
+  "valid": true
+ },
+ {
+  "name": "table-ragged",
+  "text": "| A | B | C |\n|---|---|---|\n| 1 |\n| 1 | 2 | 3 | 4 |",
+  "markup": "<tt><b>A  B  C</b>\n1\n1  2  3  4</tt>",
+  "checkable": "<tt><b>A  B  C</b>\n1\n1  2  3  4</tt>",
+  "valid": true
+ },
+ {
+  "name": "table-only-rule",
+  "text": "|---|---|",
+  "markup": "",
+  "checkable": "",
+  "valid": true
+ },
+ {
+  "name": "table-header-only",
+  "text": "| A | B |",
+  "markup": "<tt><b>A  B</b>\n</tt>",
+  "checkable": "<tt><b>A  B</b>\n</tt>",
+  "valid": true
+ },
+ {
+  "name": "table-unicode-widths",
+  "text": "| Größe | Wert |\n|---|---|\n| ü | 日本語 |\n| 😀 | x |",
+  "markup": "<tt><b>Größe  Wert</b>\nü      日本語\n😀      x</tt>",
+  "checkable": "<tt><b>Größe  Wert</b>\nü      日本語\n😀      x</tt>",
+  "valid": true
+ },
+ {
+  "name": "table-escapes",
+  "text": "| a<b | c&d |\n|---|---|\n| 'x' | \"y\" |",
+  "markup": "<tt><b>a&lt;b  c&amp;d</b>\n&apos;x&apos;  &quot;y&quot;</tt>",
+  "checkable": "<tt><b>a&lt;b  c&amp;d</b>\n&apos;x&apos;  &quot;y&quot;</tt>",
+  "valid": true
+ },
+ {
+  "name": "table-double-pipes",
+  "text": "|| A | B ||\n|---|---|\n|| 1 | 2 ||",
+  "markup": "<tt><b>A  B</b>\n1  2</tt>",
+  "checkable": "<tt><b>A  B</b>\n1  2</tt>",
+  "valid": true
+ },
+ {
+  "name": "table-empty-cells",
+  "text": "| A | | C |\n|---|---|---|\n| | 2 | |",
+  "markup": "<tt><b>A     C</b>\n   2</tt>",
+  "checkable": "<tt><b>A     C</b>\n   2</tt>",
+  "valid": true
+ },
+ {
+  "name": "table-then-text",
+  "text": "| A |\n|---|\n| 1 |\nafter the table",
+  "markup": "<tt><b>A</b>\n1</tt>\nafter the table",
+  "checkable": "<tt><b>A</b>\n1</tt>\nafter the table",
+  "valid": true
+ },
+ {
+  "name": "table-indented",
+  "text": "  | A | B |\n  |---|---|\n  | 1 | 2 |",
+  "markup": "<tt><b>A  B</b>\n1  2</tt>",
+  "checkable": "<tt><b>A  B</b>\n1  2</tt>",
+  "valid": true
+ },
+ {
+  "name": "table-before-code",
+  "text": "| A |\n|---|\n| 1 |\n```\ncode\n```",
+  "markup": "<tt><b>A</b>\n1</tt>\n<tt>code</tt>",
+  "checkable": "<tt><b>A</b>\n1</tt>\n<tt>code</tt>",
+  "valid": true
+ },
+ {
+  "name": "table-in-code",
+  "text": "```\n| A |\n```\n| B |",
+  "markup": "<tt>| A |</tt>\n<tt><b>B</b>\n</tt>",
+  "checkable": "<tt>| A |</tt>\n<tt><b>B</b>\n</tt>",
+  "valid": true
+ },
+ {
+  "name": "table-pipe-text",
+  "text": "| not a table, a line starting with a pipe",
+  "markup": "<tt><b>not a table, a line starting with a pipe</b>\n</tt>",
+  "checkable": "<tt><b>not a table, a line starting with a pipe</b>\n</tt>",
+  "valid": true
+ },
+ {
+  "name": "mixed-answer",
+  "text": "## Result\n\nI found **3 samples**:\n\n| Sample | Amount |\n|---|---|\n| API-1 | 5 mg |\n| API-2 | 7 mg |\n\nNext steps:\n- check [the sample](https://eln.example.org/mydb/collections/1/samples/2)\n- run `instance.get_sample(2)`\n\n```python\nfor s in samples:\n    print(s.name)\n```\n\nDone.",
+  "markup": "<b>Result</b>\n\nI found <b>3 samples</b>:\n\n<tt><b>Sample  Amount</b>\nAPI-1   5 mg\nAPI-2   7 mg</tt>\n\nNext steps:\n• check <a href=\"https://eln.example.org/mydb/collections/1/samples/2\">the sample</a>\n• run <tt>instance.get_sample(2)</tt>\n\n<tt>for s in samples:\n    print(s.name)</tt>\n\nDone.",
+  "checkable": "<b>Result</b>\n\nI found <b>3 samples</b>:\n\n<tt><b>Sample  Amount</b>\nAPI-1   5 mg\nAPI-2   7 mg</tt>\n\nNext steps:\n• check <span>the sample</span>\n• run <tt>instance.get_sample(2)</tt>\n\n<tt>for s in samples:\n    print(s.name)</tt>\n\nDone.",
+  "valid": true
+ },
+ {
+  "name": "broken-tags",
+  "text": "<b>not bold</b> <a href=\"x\">y</a> </span> <tt>",
+  "markup": "&lt;b&gt;not bold&lt;/b&gt; &lt;a href=&quot;x&quot;&gt;y&lt;/a&gt; &lt;/span&gt; &lt;tt&gt;",
+  "checkable": "&lt;b&gt;not bold&lt;/b&gt; &lt;a href=&quot;x&quot;&gt;y&lt;/a&gt; &lt;/span&gt; &lt;tt&gt;",
+  "valid": true
+ },
+ {
+  "name": "markup-entities",
+  "text": "&amp; &lt; &#x41; &unknown;",
+  "markup": "&amp;amp; &amp;lt; &amp;#x41; &amp;unknown;",
+  "checkable": "&amp;amp; &amp;lt; &amp;#x41; &amp;unknown;",
+  "valid": true
+ },
+ {
+  "name": "ampersand-in-link",
+  "text": "[a&b](https://x.org/?a=1&b=2)",
+  "markup": "<a href=\"https://x.org/?a=1&amp;b=2\">a&amp;b</a>",
+  "checkable": "<span>a&amp;b</span>",
+  "valid": true
+ },
+ {
+  "name": "unicode-whitespace",
+  "text": " - nbsp item\n# heading nbsp\n　- ideographic",
+  "markup": "• nbsp item\n<b>heading nbsp</b>\n　• ideographic",
+  "checkable": "• nbsp item\n<b>heading nbsp</b>\n　• ideographic",
+  "valid": true
+ },
+ {
+  "name": "crlf",
+  "text": "line one\r\n- item\r\n**bold**\r\n",
+  "markup": "line one\r\n• item\r\n<b>bold</b>",
+  "checkable": "line one\r\n• item\r\n<b>bold</b>",
+  "valid": true
+ },
+ {
+  "name": "long-line",
+  "text": "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word ",
+  "markup": "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word",
+  "checkable": "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word",
+  "valid": true
+ },
+ {
+  "name": "bold-across-link",
+  "text": "**[a](https://x.org)**",
+  "markup": "<b><a href=\"https://x.org\">a</a></b>",
+  "checkable": "<b><span>a</span></b>",
+  "valid": true
+ },
+ {
+  "name": "streaming-prefix-1",
+  "text": "Sure! Here is **the",
+  "markup": "Sure! Here is **the",
+  "checkable": "Sure! Here is **the",
+  "valid": true
+ },
+ {
+  "name": "streaming-prefix-2",
+  "text": "| A | B |\n|---|",
+  "markup": "<tt><b>A  B</b>\n</tt>",
+  "checkable": "<tt><b>A  B</b>\n</tt>",
+  "valid": true
+ },
+ {
+  "name": "streaming-prefix-3",
+  "text": "- item\n- ite",
+  "markup": "• item\n• ite",
+  "checkable": "• item\n• ite",
+  "valid": true
+ }
+]
