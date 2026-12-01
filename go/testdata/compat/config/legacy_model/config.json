@@ -1,0 +1,6 @@
+{
+  "url": "http://chemotion.test",
+  "user": "u",
+  "password": "p",
+  "ai_model": "ki-toolbox/claude-opus-5"
+}

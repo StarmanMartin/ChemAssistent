@@ -1,0 +1,146 @@
+{
+  "raw": {
+    "url": "http://chemotion.test",
+    "user": "u",
+    "password": "p",
+    "verify_tls": true,
+    "ai_url": "http://ai.test/v1",
+    "ai_token": "t",
+    "ai_model": "m",
+    "execution_timeout": 300,
+    "prompt_width": 640,
+    "hotkey": "<Control>space",
+    "auto_run": "off",
+    "jupyter_url": "http://j.test",
+    "jupyter_token": "",
+    "jupyter_password": "jp",
+    "jupyter_folder": "ChemAssistent",
+    "jupyter_verify_tls": true,
+    "agent": "api",
+    "gemini_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+    "gemini_token": "",
+    "gemini_model": "",
+    "ollama_url": "http://localhost:11434/v1",
+    "ollama_model": "",
+    "claude_command": "claude",
+    "claude_model": "",
+    "codex_command": "codex",
+    "codex_model": "",
+    "developer_mode": false,
+    "github_token": "gh",
+    "history_access": false,
+    "training_data": false,
+    "mcp_servers": [
+      {
+        "name": "files",
+        "command": "npx",
+        "args": [
+          "-y",
+          "@x/server",
+          3,
+          true
+        ],
+        "env": {
+          "B": "2",
+          "A": 1
+        }
+      },
+      {
+        "name": "web",
+        "url": "https://h.test/mcp",
+        "headers": {
+          "Authorization": "Bearer ä"
+        },
+        "enabled": false
+      },
+      {
+        "name": "files",
+        "command": "duplicate name"
+      },
+      {
+        "name": "bad__name",
+        "command": "x"
+      },
+      {
+        "name": "nothing"
+      },
+      {
+        "name": "both",
+        "command": "x",
+        "url": "http://h"
+      },
+      {
+        "name": "off0",
+        "command": "c",
+        "enabled": 0
+      },
+      "not an object"
+    ],
+    "use_keyring": true,
+    "secret_store": "keyring"
+  },
+  "load": {
+    "url": "http://chemotion.test",
+    "user": "u",
+    "password": "p",
+    "verify_tls": true,
+    "ai_url": "http://ai.test/v1",
+    "ai_token": "t",
+    "ai_model": "m",
+    "execution_timeout": 300,
+    "prompt_width": 640,
+    "hotkey": "<Control>space",
+    "auto_run": "off",
+    "jupyter_url": "http://j.test",
+    "jupyter_token": "",
+    "jupyter_password": "jp",
+    "jupyter_folder": "ChemAssistent",
+    "jupyter_verify_tls": true,
+    "agent": "api",
+    "agent_command": "",
+    "developer_mode": false,
+    "github_token": "gh",
+    "history_access": false,
+    "training_data": false,
+    "mcp_servers": [
+      {
+        "name": "files",
+        "command": "npx",
+        "args": [
+          "-y",
+          "@x/server",
+          "3",
+          "True"
+        ],
+        "env": {
+          "B": "2",
+          "A": "1"
+        },
+        "url": "",
+        "headers": {},
+        "enabled": true
+      },
+      {
+        "name": "web",
+        "command": "",
+        "args": [],
+        "env": {},
+        "url": "https://h.test/mcp",
+        "headers": {
+          "Authorization": "Bearer ä"
+        },
+        "enabled": false
+      },
+      {
+        "name": "off0",
+        "command": "c",
+        "args": [],
+        "env": {},
+        "url": "",
+        "headers": {},
+        "enabled": true
+      }
+    ],
+    "explorer_types": null
+  }
+}
