@@ -9,7 +9,6 @@ on:
     branches: ["go/**"]
     paths:
       - "spike/**"
-      - "go/**"
       - ".github/workflows/go-spike.yml"
   workflow_dispatch:
 

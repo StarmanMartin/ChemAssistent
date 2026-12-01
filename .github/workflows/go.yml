@@ -1,0 +1,69 @@
+# The Go port (dev/go-migration.md, CLAUDE.md "Go port"): format, vet and tests
+# of go/ on Linux and Windows. GTK-free packages only (CGO_ENABLED=0); builds
+# nothing for users and publishes nothing.
+name: Go
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "go/**"
+      - ".github/workflows/go.yml"
+  pull_request:
+    paths:
+      - "go/**"
+      - ".github/workflows/go.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: go-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CGO_ENABLED: "0"
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: go
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - name: gofmt
+        run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - name: vet
+        run: go vet ./... && GOOS=windows go vet ./...
+      - name: Go never starts a program from the app packages
+        run: "! grep -rln --include='*.go' 'os/exec' ."
+      - name: test
+        run: go test -count=1 ./...
+      # The real Secret Service, in a private session bus with its own gnome-keyring-daemon.
+      - name: Secret Service (private bus)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q gnome-keyring dbus
+          sh internal/keystore/run-private.sh test
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      # The compat fixtures are compared byte by byte: no CRLF conversion.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - name: test (incl. the real Credential Manager of the throwaway runner)
+        working-directory: go
+        env:
+          CHEMASSISTENT_REAL_KEYRING_TEST: "1"
+        run: go test -count=1 ./...
