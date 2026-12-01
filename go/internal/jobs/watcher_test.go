@@ -329,7 +329,12 @@ func TestStartGuardStopAndWake(t *testing.T) {
 	if n != 2 {
 		t.Errorf("%d polls: a second watcher?", n)
 	}
-	if calls.Load() < 2 { // the cancel and the end
+	// The cancel and the end. The watcher saves "cancelled" before it calls
+	// OnChange, so the second call may come a moment after the state.
+	for end := time.Now().Add(2 * time.Second); calls.Load() < 2 && time.Now().Before(end); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if calls.Load() < 2 {
 		t.Errorf("%d changes", calls.Load())
 	}
 	jobs.Stop()
