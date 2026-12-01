@@ -370,7 +370,7 @@ func TestLiveAttachmentPreviewAndDownload(t *testing.T) {
 	for _, a := range list {
 		m, _ := a.(map[string]any)
 		name, _ := m["filename"].(string)
-		aid, _ := asInt64(m["id"])
+		aid, _ := anyInt64(m["id"])
 		attachments[name] = aid
 	}
 	if attachments["data.csv"] == 0 || attachments["pic.png"] == 0 {

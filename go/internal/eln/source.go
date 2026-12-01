@@ -451,37 +451,42 @@ func (s *Source) Image(ctx context.Context, path string) (Image, error) {
 // is left out with a note (the details are shown without it); the keys are
 // loaded in alphabetical order. A 401 logs in again.
 func (s *Source) LoadImages(ctx context.Context, typeName string, refs map[string]string) (map[string]Image, []string, error) {
-	type loaded struct {
-		images map[string]Image
-		notes  []string
-	}
-	result, err := call(s, ctx, s.opt.RequestTimeout, func(ctx context.Context, sess *session, _ config.Config) (loaded, error) {
-		out := loaded{images: map[string]Image{}}
-		for _, key := range sortedKeys(refs) {
-			name := key
-			if key == "image" || key == "scheme" {
-				name = ImageRefNames[typeName]
-			}
-			if name == "" {
-				name = "element"
-			}
-			image, err := sess.cli.image(ctx, refs[key])
-			if err != nil {
-				var big *ImageTooLargeError
-				switch {
-				case errors.As(err, &big):
-					out.notes = append(out.notes, ImageTooLargeText(name))
-				case IsUnauthorized(err) || ctx.Err() != nil:
-					return loaded{}, err
-				default:
-					log.Printf("eln: image %s not loaded: %v", refs[key], err)
-					out.notes = append(out.notes, fmt.Sprintf("The %s image could not be loaded.", name))
-				}
-				continue
-			}
-			out.images[key] = image
-		}
-		return out, nil
+	result, err := call(s, ctx, s.opt.RequestTimeout, func(ctx context.Context, sess *session, _ config.Config) (loadedImages, error) {
+		return loadImages(ctx, sess, typeName, refs)
 	})
 	return result.images, result.notes, err
+}
+
+type loadedImages struct {
+	images map[string]Image
+	notes  []string
+}
+
+func loadImages(ctx context.Context, sess *session, typeName string, refs map[string]string) (loadedImages, error) {
+	out := loadedImages{images: map[string]Image{}}
+	for _, key := range sortedKeys(refs) {
+		name := key
+		if key == "image" || key == "scheme" {
+			name = ImageRefNames[typeName]
+		}
+		if name == "" {
+			name = "element"
+		}
+		image, err := sess.cli.image(ctx, refs[key])
+		if err != nil {
+			var big *ImageTooLargeError
+			switch {
+			case errors.As(err, &big):
+				out.notes = append(out.notes, ImageTooLargeText(name))
+			case IsUnauthorized(err) || ctx.Err() != nil:
+				return loadedImages{}, err
+			default:
+				log.Printf("eln: image %s not loaded: %v", refs[key], err)
+				out.notes = append(out.notes, fmt.Sprintf("The %s image could not be loaded.", name))
+			}
+			continue
+		}
+		out.images[key] = image
+	}
+	return out, nil
 }
