@@ -1,87 +1,117 @@
-// Command chem-assistent is the Go port's desktop app. G5 round 1: only a window with the
-// ChatPanel fed by a scripted fake stream (the real app comes with round 2).
+// Command chem-assistent is the Go port's desktop app (G5 round 2: the assistant window).
 //
-//	chem-assistent                      # the demo conversation in a window
-//	chem-assistent -demo replay         # a saved conversation with "Show earlier messages"
-//	chem-assistent -shot DIR            # write DIR/<demo>.png of the window and exit
+//	chem-assistent --show        # open the prompt at start (without a tray icon it always does)
+//	chem-assistent -shot DIR     # fake app (scripted AI, fake runner, throwaway state): write PNGs of
+//	                             # the prompt, the grown window and the model menu into DIR, then exit
 //
-// Under no desktop: GDK_BACKEND=broadway with a broadwayd, or xvfb-run.
+// TODO (later milestones): settings window (G5 round 3), the second start that sends "show" to the
+// running instance (IPC), the tray icon (T8, G6), the global hotkey, libnotify notices for AppEvent
+// JobNotice, the real Results panel and the dock (round 3).
+//
+// GTK runs on the main thread only. Under no desktop run it with `xvfb-run -a -s "-screen 0 1600x1000x24"`.
 package main
 
 import (
 	"flag"
-	"fmt"
 	"log"
 	"os"
-	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/gotk3/gotk3/glib"
 	"github.com/gotk3/gotk3/gtk"
 
+	"github.com/StarmanMartin/ChemAssistent/go/internal/app"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/config"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/ui"
-	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/gtkx"
 )
 
 func main() {
-	shot := flag.String("shot", "", "write a PNG of the window into this directory and exit")
-	demo := flag.String("demo", "stream", "stream | replay")
-	width := flag.Int("width", 760, "window width")
-	height := flag.Int("height", 760, "window height")
+	show := flag.Bool("show", false, "open the prompt at start")
+	shot := flag.String("shot", "", "fake app: write PNGs of the prompt and the grown window into this directory and exit")
 	flag.Parse()
+	_ = show // without a tray icon the prompt always opens (TODO: tray, IPC "show")
 
+	forceX11()
 	gtk.Init(nil)
 	if err := ui.ApplyTheme(); err != nil {
 		log.Printf("theme: %v", err)
 	}
-	win, err := gtk.WindowNew(gtk.WINDOW_TOPLEVEL)
-	if err != nil {
-		log.Fatal(err)
-	}
-	win.SetTitle("ChemAssistent")
-	win.SetDefaultSize(*width, *height)
-	win.Connect("destroy", gtk.MainQuit)
-
-	var chat *ui.ChatPanel
-	chat, err = ui.NewChatPanel(func(text string, attachments []string) {
-		chat.AddUser(text, attachments, chat.SelectedTexts())
-		go fakeAnswer(chat, "You wrote: "+text)
-	}, func() { chat.SetBusy(false, "") })
-	if err != nil {
-		log.Fatal(err)
-	}
-	win.Add(chat)
-	win.ShowAll()
-
-	done := make(chan struct{})
-	switch *demo {
-	case "replay":
-		replayDemo(chat)
-		close(done)
-	default:
-		go func() {
-			streamDemo(chat)
-			close(done)
-		}()
-	}
 	if *shot != "" {
-		go func() {
-			<-done
-			time.Sleep(1200 * time.Millisecond) // let GTK lay out and the 60 ms render run
-			ui.Run(func() {
-				if err := os.MkdirAll(*shot, 0o755); err != nil {
-					log.Fatal(err)
-				}
-				path := filepath.Join(*shot, *demo+".png")
-				if gw, err := win.GetWindow(); err == nil {
-					err = gtkx.WindowPNG(gw, path)
-					fmt.Println("screenshot:", path, err)
-				}
-				gtk.MainQuit()
-			})
-		}()
-		glib.TimeoutAdd(30000, func() bool { gtk.MainQuit(); return false })
+		if err := runShot(*shot); err != nil {
+			log.Fatal(err)
+		}
+		return
 	}
-	chat.FocusInput()
+
+	a := app.NewApp(app.Deps{LoadOptions: config.Options{MainThread: true}}, func(e app.AppEvent) {
+		// TODO: JobNotice -> notification, JobItems -> tray menu.
+	})
+	a.StartJobs()
+	s := &shell{app: a}
+	s.showPrompt()
 	gtk.Main()
+	a.Close(5 * time.Second)
+	os.Exit(0)
+}
+
+// shell owns the (at most one) window.
+type shell struct {
+	app *app.App
+	win *ui.Window
+	// results makes the Results panel (nil = the window's placeholder).
+	results func() ui.ResultsView
+}
+
+func (s *shell) options() ui.Options {
+	return ui.Options{
+		NewResults:        s.results,
+		OnNewConversation: s.showPrompt,
+		OnResume: func(id string) {
+			s.showPrompt()
+			s.win.Resume(id)
+		},
+		OnClosed: func(w *ui.Window) {
+			if s.win == w {
+				s.win = nil
+			}
+			// No tray icon yet: the program ends with its window (unless a new one opens right away).
+			glib.IdleAdd(func() bool {
+				if s.win == nil {
+					gtk.MainQuit()
+				}
+				return false
+			})
+		},
+	}
+}
+
+// showPrompt opens the prompt (or brings the open window forward).
+func (s *shell) showPrompt() {
+	if s.win == nil || s.win.Closed() {
+		w, err := ui.NewWindow(s.app, s.options())
+		if err != nil {
+			log.Fatal(err)
+		}
+		s.win = w
+	}
+	if s.win.Expanded() {
+		s.win.GtkWindow().Present()
+		return
+	}
+	s.win.OpenPrompt()
+}
+
+// forceX11 makes GTK use X11 whenever DISPLAY is set (app.py: Mutter ignores client positioning on
+// Wayland), except under WSLg, where an X11 client's blank "hide while typing" cursor hides the pointer
+// of every X11 window until `wsl --shutdown`: there the Wayland backend is used. GDK_BACKEND from the
+// environment is respected. This also keeps `xvfb-run` runs off a real Wayland desktop.
+func forceX11() {
+	if runtime.GOOS != "linux" || os.Getenv("GDK_BACKEND") != "" || os.Getenv("DISPLAY") == "" {
+		return
+	}
+	if os.Getenv("WSL_DISTRO_NAME") != "" && os.Getenv("WAYLAND_DISPLAY") != "" {
+		return
+	}
+	os.Setenv("GDK_BACKEND", "x11")
 }
