@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/StarmanMartin/ChemAssistent/go/internal/pyfmt"
 )
 
 // Ports of the file-tool tests of tests/test_agent.py that are not covered by the compat fixtures.
@@ -189,7 +191,7 @@ func TestPythonHelpers(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 	for f, want := range map[float64]string{1: "1.0", 1e3: "1000.0", 1e16: "1e+16", 1e-7: "1e-07", 0.1: "0.1", 123456789012345680: "1.2345678901234568e+17", 2.5: "2.5", -0.0001: "-0.0001"} {
-		if got := pyFloatRepr(f); got != want {
+		if got := pyfmt.FloatRepr(f); got != want {
 			t.Errorf("repr(%v) = %s, want %s", f, got, want)
 		}
 	}

@@ -32,6 +32,7 @@ import (
 	"github.com/StarmanMartin/ChemAssistent/go/internal/config"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/lessons"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/paths"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/pyfmt"
 )
 
 // RecordVersion is the "version" of a record file.
@@ -125,7 +126,7 @@ func Decide(e *Event, d Decision) (*Event, error) {
 		known = known || name == d.Decision
 	}
 	if !known {
-		return e, fmt.Errorf("unknown decision %s", pyRepr(d.Decision))
+		return e, fmt.Errorf("unknown decision %s", pyfmt.Quote(d.Decision))
 	}
 	errText := d.Error
 	if utf8.RuneCountInString(errText) > MaxErrorChars {
@@ -134,20 +135,6 @@ func Decide(e *Event, d Decision) (*Event, error) {
 	e.Decision, e.ExecutedCode, e.OK, e.Error = d.Decision, d.ExecutedCode, d.OK, errText
 	e.DurationS, e.RejectReason, e.AutoMode, e.At = d.DurationS, d.RejectReason, d.AutoMode, now()
 	return e, nil
-}
-
-// pyRepr is repr() of a string, as far as these messages need it.
-func pyRepr(s string) string {
-	quote := "'"
-	if strings.Contains(s, "'") && !strings.Contains(s, `"`) {
-		quote = `"`
-	}
-	s = strings.ReplaceAll(s, `\`, `\\`)
-	s = strings.ReplaceAll(s, "\n", `\n`)
-	if quote == "'" {
-		s = strings.ReplaceAll(s, "'", `\'`)
-	}
-	return quote + s + quote
 }
 
 // --- the app's commit ---------------------------------------------------------
@@ -309,7 +296,7 @@ var ErrBadID = errors.New("bad conversation id")
 
 func recordPath(id string) (string, error) {
 	if id == "" || filepath.Base(id) != id || strings.HasPrefix(id, ".") {
-		return "", fmt.Errorf("%w %s", ErrBadID, pyRepr(id))
+		return "", fmt.Errorf("%w %s", ErrBadID, pyfmt.Quote(id))
 	}
 	return filepath.Join(paths.TrainingDir(), id+".json"), nil
 }

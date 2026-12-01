@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/StarmanMartin/ChemAssistent/go/internal/pyfmt"
 )
 
 // orderedObject is a JSON object that keeps the order of its keys, like a
@@ -132,7 +134,7 @@ func pyDump(v any, level int) string {
 	case string:
 		return pyJSONString(x)
 	case json.Number, float64, int, int64:
-		return pyStr(x)
+		return pyfmt.Str(x)
 	case []string:
 		list := make([]any, len(x))
 		for i, item := range x {

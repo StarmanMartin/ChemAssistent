@@ -10,6 +10,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/StarmanMartin/ChemAssistent/go/internal/pyfmt"
 )
 
 // Python behaviours the answers depend on (str(), int(), splitlines(), strip(),
@@ -171,166 +173,6 @@ func truthy(v any) bool {
 	return true
 }
 
-// pyFloatRepr is repr(float): the shortest digits, fixed notation for
-// exponents -4..15, else d.ddde+XX.
-func pyFloatRepr(f float64) string {
-	switch {
-	case math.IsNaN(f):
-		return "nan"
-	case math.IsInf(f, 1):
-		return "inf"
-	case math.IsInf(f, -1):
-		return "-inf"
-	case f == 0:
-		if math.Signbit(f) {
-			return "-0.0"
-		}
-		return "0.0"
-	}
-	e := strconv.FormatFloat(f, 'e', -1, 64) // -d.ddde+XX
-	sign := ""
-	if e[0] == '-' {
-		sign, e = "-", e[1:]
-	}
-	mant, expText, _ := strings.Cut(e, "e")
-	exp, _ := strconv.Atoi(expText)
-	digits := strings.Replace(mant, ".", "", 1)
-	if exp >= -4 && exp < 16 {
-		switch {
-		case exp < 0:
-			return sign + "0." + strings.Repeat("0", -exp-1) + digits
-		case len(digits) <= exp+1:
-			return sign + digits + strings.Repeat("0", exp+1-len(digits)) + ".0"
-		default:
-			return sign + digits[:exp+1] + "." + digits[exp+1:]
-		}
-	}
-	m := digits[:1]
-	if len(digits) > 1 {
-		m += "." + digits[1:]
-	}
-	expSign := "+"
-	if exp < 0 {
-		expSign, exp = "-", -exp
-	}
-	return fmt.Sprintf("%s%se%s%02d", sign, m, expSign, exp)
-}
-
-// pyStr is str(value) of a decoded JSON value, as an f-string shows it.
-func pyStr(v any) string {
-	switch x := v.(type) {
-	case nil:
-		return "None"
-	case bool:
-		if x {
-			return "True"
-		}
-		return "False"
-	case string:
-		return x
-	case int:
-		return strconv.Itoa(x)
-	case int64:
-		return strconv.FormatInt(x, 10)
-	case float64:
-		return pyFloatRepr(x)
-	case json.Number:
-		return pyNumber(string(x))
-	case []any, []string, map[string]any:
-		return pyRepr(v)
-	}
-	return fmt.Sprint(v)
-}
-
-// pyNumber is how Python prints the number a JSON text decodes to.
-func pyNumber(text string) string {
-	if !strings.ContainsAny(text, ".eE") {
-		return normInt(text)
-	}
-	f, err := strconv.ParseFloat(text, 64)
-	if err != nil {
-		return text
-	}
-	return pyFloatRepr(f)
-}
-
-// normInt prints an integer text as Python does (no leading zeros, no "-0").
-func normInt(s string) string {
-	neg := strings.HasPrefix(s, "-")
-	s = strings.TrimLeft(strings.TrimPrefix(s, "-"), "0")
-	switch {
-	case s == "":
-		return "0"
-	case neg:
-		return "-" + s
-	}
-	return s
-}
-
-// pyQuote is repr(str).
-func pyQuote(s string) string {
-	quote := "'"
-	if strings.Contains(s, "'") && !strings.Contains(s, `"`) {
-		quote = `"`
-	}
-	var b strings.Builder
-	b.WriteString(quote)
-	for _, r := range s {
-		switch {
-		case string(r) == quote || r == '\\':
-			b.WriteString(`\` + string(r))
-		case r == '\n':
-			b.WriteString(`\n`)
-		case r == '\r':
-			b.WriteString(`\r`)
-		case r == '\t':
-			b.WriteString(`\t`)
-		case r < 0x20 || r == 0x7f:
-			fmt.Fprintf(&b, `\x%02x`, r)
-		case !unicode.IsPrint(r) && r != ' ':
-			if r < 0x100 {
-				fmt.Fprintf(&b, `\x%02x`, r)
-			} else if r < 0x10000 {
-				fmt.Fprintf(&b, `\u%04x`, r)
-			} else {
-				fmt.Fprintf(&b, `\U%08x`, r)
-			}
-		default:
-			b.WriteRune(r)
-		}
-	}
-	b.WriteString(quote)
-	return b.String()
-}
-
-// pyRepr is repr(value) of a decoded JSON value (lists and dicts too).
-func pyRepr(v any) string {
-	switch x := v.(type) {
-	case string:
-		return pyQuote(x)
-	case []any:
-		parts := make([]string, len(x))
-		for i, item := range x {
-			parts[i] = pyRepr(item)
-		}
-		return "[" + strings.Join(parts, ", ") + "]"
-	case []string:
-		parts := make([]string, len(x))
-		for i, item := range x {
-			parts[i] = pyQuote(item)
-		}
-		return "[" + strings.Join(parts, ", ") + "]"
-	case map[string]any:
-		keys := sortedKeys(x)
-		parts := make([]string, len(keys))
-		for i, key := range keys {
-			parts[i] = pyQuote(key) + ": " + pyRepr(x[key])
-		}
-		return "{" + strings.Join(parts, ", ") + "}"
-	}
-	return pyStr(v)
-}
-
 // pyTypeName is type(v).__name__ of a decoded JSON value.
 func pyTypeName(v any) string {
 	switch x := v.(type) {
@@ -372,7 +214,7 @@ func pyInt(v any) (int, error) {
 		return int(x), nil
 	case float64:
 		if math.IsNaN(x) || math.IsInf(x, 0) {
-			return 0, fmt.Errorf("cannot convert float %s to integer", pyFloatRepr(x))
+			return 0, fmt.Errorf("cannot convert float %s to integer", pyfmt.FloatRepr(x))
 		}
 		return clampInt(math.Trunc(x)), nil
 	case json.Number:
@@ -381,7 +223,7 @@ func pyInt(v any) (int, error) {
 		}
 		f, err := x.Float64()
 		if err != nil {
-			return 0, fmt.Errorf("invalid literal for int() with base 10: %s", pyQuote(string(x)))
+			return 0, fmt.Errorf("invalid literal for int() with base 10: %s", pyfmt.Quote(string(x)))
 		}
 		return clampInt(math.Trunc(f)), nil
 	case string:
@@ -389,7 +231,7 @@ func pyInt(v any) (int, error) {
 		if n, err := strconv.ParseInt(text, 10, 64); err == nil && text != "" && !strings.HasPrefix(text, "+_") {
 			return int(n), nil
 		}
-		return 0, fmt.Errorf("invalid literal for int() with base 10: %s", pyQuote(x))
+		return 0, fmt.Errorf("invalid literal for int() with base 10: %s", pyfmt.Quote(x))
 	}
 	return 0, fmt.Errorf("int() argument must be a string, a bytes-like object or a real number, not '%s'", pyTypeName(v))
 }

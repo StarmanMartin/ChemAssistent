@@ -14,6 +14,7 @@ Everything lands in go/testdata/compat/agent/:
     tools.json                                      build_tools() for every combination (+ the unique tool specs by sha256)
     filetools.json                                  read_file / grep / list_files / view_page answers (errors included)
     misc.json                                       tool_summary, clip, describe_attachment, mcp_command, mcp_server_entry
+    handlers.json                                   Agent._dispatch for save_lesson, execute_*, MCP, jupyter_jobs, report_api_bug, unknown tools
 
 Machine-dependent paths: every absolute path below go/testdata/compat/agent (resolved) is written as `@AGENT@`
 (inputs too); the Go tests replace `@AGENT@` by the real directory in the inputs and the real directory by
@@ -550,6 +551,138 @@ def make_misc() -> None:
           len(attachments), "attachments")
 
 
+# --- tool handlers (Agent._dispatch for the tools that are no file tools) ------------------------
+class StubHub:
+    def has(self, name):
+        return name.startswith("mcp__fake__")
+
+    def describe(self):
+        return "No MCP servers are configured."
+
+    def openai_tools(self):
+        return [{"type": "function", "function": {"name": "mcp__fake__echo", "description": "x", "parameters": {}}}]
+
+
+RAN = "The code ran successfully."
+FAILED = "The code failed:"
+HANDLER_CASES = [
+    dict(id="lessons", flags={}, answers=[], calls=[
+        ("save_lesson", {"key": "collection-path", "topic": "chemotion_api", "text": "Paths start with a slash."}),
+        ("save_lesson", {"key": "BAD KEY", "topic": "other", "text": "x"}),
+        ("save_lesson", {"key": "ok-key", "topic": "nonsense", "text": "x"}),
+        ("save_lesson", {"key": "ok-key", "topic": "app", "text": "   "}),
+        ("save_lesson", {"key": "ok-key", "topic": "app", "text": "x" * 601}),
+        ("save_lesson", {"key": "ok-key", "topic": "app", "text": "a\n## heading"}),
+        ("save_lesson", {"key": "  Collection-Path ", "topic": "jupyter", "text": "  Replaced. "}),
+        ("save_lesson", {"key": "numbers", "topic": "other", "text": 12}),
+        ("save_lesson", {"topic": "other", "text": "no key"}),
+        ("save_lesson", {"key": "numbers", "remove": "yes"}),
+        ("save_lesson", {"key": "numbers", "remove": True}),
+        ("save_lesson", {"key": "collection-path", "remove": 0, "topic": "app", "text": "back again"}),
+        ("save_lesson", {"key": "collection-path", "remove": 1}),
+    ]),
+    dict(id="lessons-headless", flags={"headless": True}, answers=[], calls=[
+        ("save_lesson", {"key": "collection-path", "topic": "app", "text": "x"})]),
+    dict(id="execute", flags={}, answers=[
+        FAILED + "\nAttributeError", RAN + "\nout", RAN + "\nagain", "Something else", FAILED + "\nboom", "weird",
+        RAN, RAN, RAN], calls=[
+        ("execute_python", {"purpose": "p", "code": "x = 1"}),
+        ("execute_python", {"purpose": "p", "code": "x = 2"}),
+        ("execute_python", {"code": "x = 3"}),
+        ("execute_python", {"purpose": "p"}),
+        ("execute_python", {"purpose": "p", "code": " \n\t"}),
+        ("execute_python", {"purpose": 5, "code": ["a"]}),
+        ("execute_python", {"purpose": "p", "code": "y"}),
+        ("execute_python", {"purpose": "p", "code": "y"}),
+        ("execute_python", {"purpose": "p", "code": "y"}),
+        ("execute_python", {"purpose": "p", "code": "y"}),
+        ("execute_jupyter", {"purpose": "p", "code": "y"}),
+        ("start_jupyter_job", {"purpose": "p", "code": "y"}),
+    ]),
+    dict(id="execute-jupyter", flags={"jupyter": True}, answers=[FAILED + "\nx", RAN, RAN, RAN, RAN], calls=[
+        ("execute_python", {"purpose": "p", "code": "a"}),
+        ("execute_jupyter", {"purpose": "analysis", "code": "import rdkit"}),
+        ("start_jupyter_job", {"purpose": "long", "code": "run()"}),
+        ("execute_jupyter", {"purpose": "again"}),
+        ("start_jupyter_job", {"purpose": "p", "code": "z"}),
+    ]),
+    dict(id="execute-headless", flags={"headless": True}, answers=[FAILED + "\nx", RAN], calls=[
+        ("execute_python", {"purpose": "p", "code": "a"}), ("execute_python", {"purpose": "p", "code": "b"})]),
+    dict(id="mcp-admin", flags={"mcp": True, "mcp_admin": True}, answers=["ok"] * 12, calls=[
+        ("list_mcp_servers", "{}"),
+        ("add_mcp_server", '{"name": "time", "command": "uvx", "args": ["mcp-server-time"], "env": {"TZ": "UTC", "A": "1"}}'),
+        ("add_mcp_server", '{"name": "web", "url": "https://x.example/mcp", "headers": {"Z": "1", "A": "2"}, "extra": 1, "command": ""}'),
+        ("add_mcp_server", '{"name": "\\u00e4\\u2028", "command": "x", "args": [], "env": {}}'),
+        ("add_mcp_server", '{}'),
+        ("remove_mcp_server", '{"name": "time"}'),
+        ("remove_mcp_server", '{"name": "caf\\u00e9 \\"q\\" \\\\ \\ud83d\\ude00 \\u007f\\u0001 \\n"}'),
+        ("remove_mcp_server", '{"name": ""}'),
+        ("remove_mcp_server", '{"name": 7}'),
+        ("remove_mcp_server", '{}'),
+        ("mcp__fake__echo", '{"text": "hi", "n": 1.50, "list": [1, {"b": 2, "a": 3}], "u": "\\u00e4"}'),
+        ("mcp__other__x", '{}'),
+    ]),
+    dict(id="mcp-without-admin", flags={"mcp": True}, answers=["ok"], calls=[
+        ("list_mcp_servers", "{}"), ("add_mcp_server", '{"name": "a", "command": "b"}'),
+        ("remove_mcp_server", '{"name": "a"}'), ("mcp__fake__echo", '{}')]),
+    dict(id="no-mcp", flags={}, answers=[], calls=[
+        ("add_mcp_server", '{"name": "a", "command": "b"}'), ("mcp__fake__echo", '{}')]),
+    dict(id="jobs", flags={"jupyter": True}, answers=[], calls=[("jupyter_jobs", {})]),
+    dict(id="jobs-no-jupyter", flags={}, answers=[], calls=[("jupyter_jobs", {})]),
+    dict(id="bug", flags={"developer": True}, answers=[], calls=[
+        ("report_api_bug", {"title": "", "description": "d"}),
+        ("report_api_bug", {"title": "t", "description": "  "}),
+        ("report_api_bug", {"description": "d"})]),
+    dict(id="bug-not-developer", flags={}, answers=[], calls=[("report_api_bug", {"title": "t", "description": "d"})]),
+    dict(id="unknown", flags={}, answers=[], calls=[("nonsense", {}), ("add_mcp_server", {})]),
+    dict(id="unknown-developer-jupyter", flags={"developer": True, "jupyter": True}, answers=[],
+         calls=[("nonsense", {})]),
+]
+
+
+def make_handlers() -> None:
+    import config as app_config
+
+    lessons.LESSONS_FILE = Path(TMP) / "state" / "handlers-lessons.md"
+    lessons.LESSONS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    out = []
+    for case in HANDLER_CASES:
+        flags = case["flags"]
+        lessons.LESSONS_FILE.unlink(missing_ok=True)
+        events, executions = [], []
+        answers = list(case["answers"])
+
+        def execute(purpose, code, cancelled, target="chemotion", tool=""):
+            executions.append(dict(purpose=purpose, code=code, target=target, tool=tool))
+            return answers.pop(0)
+
+        config = app_config.Config(url="http://chemotion.invalid", user="u", password="p", ai_url="http://ai.invalid",
+                                   ai_token="t", ai_model="m", developer_mode=bool(flags.get("developer")))
+        bot = agent.Agent(config, "system", execute, lambda kind, data: events.append([kind, data]),
+                          exchange=Path(TMP) / "exchange" if flags.get("jupyter") else None,
+                          jobs=(lambda: "JOBS TEXT") if flags.get("jupyter") else None,
+                          headless=bool(flags.get("headless")), mcp=StubHub() if flags.get("mcp") else None,
+                          workspace=WS)
+        bot.mcp_admin = bool(flags.get("mcp_admin"))
+        results = []
+        for name, arguments in case["calls"]:
+            raw = arguments if isinstance(arguments, str) else json.dumps(arguments, ensure_ascii=False)
+            events.clear()
+            before = len(executions)
+            answer = bot._dispatch(name, json.loads(raw))
+            results.append(dict(name=name, raw=raw, answer=answer, events=[list(e) for e in events],
+                                executions=executions[before:]))
+        keys = []
+        if lessons.LESSONS_FILE.exists():
+            keys = [line[3:] for line in lessons.LESSONS_FILE.read_text(encoding="utf-8").splitlines()
+                    if line.startswith("## ")]
+        out.append(dict(id=case["id"], flags=flags, answers=case["answers"],
+                        names=[tool["function"]["name"] for tool in bot.current_tools()],
+                        results=results, lessons_after=keys))
+    write_json("handlers.json", {"cases": out})
+    print("handlers:", sum(len(c["results"]) for c in out), "calls in", len(out), "cases")
+
+
 # --- the prompt texts as Go ---------------------------------------------------------
 def go_string(name: str, text: str, doc: str) -> str:
     lines = text.split("\n")
@@ -606,6 +739,7 @@ def main(argv: list[str]) -> int:
     make_tools()
     make_filetools()
     make_misc()
+    make_handlers()
     return 0
 
 

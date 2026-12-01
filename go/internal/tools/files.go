@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/StarmanMartin/ChemAssistent/go/internal/documents"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/pyfmt"
 )
 
 // Error is agent.AgentError: a problem the model is told about ("Error: ...").
@@ -240,11 +241,11 @@ func osError(err error, path string) error {
 	var errno syscall.Errno
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return errorf("[Errno 2] No such file or directory: %s", pyQuote(path))
+		return errorf("[Errno 2] No such file or directory: %s", pyfmt.Quote(path))
 	case errors.Is(err, fs.ErrPermission):
-		return errorf("[Errno 13] Permission denied: %s", pyQuote(path))
+		return errorf("[Errno 13] Permission denied: %s", pyfmt.Quote(path))
 	case errors.As(err, &errno):
-		return errorf("[Errno %d] %s: %s", int(errno), errno.Error(), pyQuote(path))
+		return errorf("[Errno %d] %s: %s", int(errno), errno.Error(), pyfmt.Quote(path))
 	}
 	return err
 }
@@ -584,7 +585,7 @@ func (s *Sandbox) ViewPage(path string, page, region any) (string, documents.Ima
 	}
 	regionName := "full"
 	if truthy(region) {
-		regionName = pyStr(region)
+		regionName = pyfmt.Str(region)
 	}
 	part := ""
 	if regionName != "full" {
@@ -667,13 +668,13 @@ type Answer struct {
 func (s *Sandbox) Call(name string, args map[string]any) Answer {
 	str := func(key string) string {
 		if v := args[key]; truthy(v) {
-			return pyStr(v)
+			return pyfmt.Str(v)
 		}
 		return ""
 	}
 	optional := func(key string) string {
 		if v := args[key]; v != nil {
-			return pyStr(v)
+			return pyfmt.Str(v)
 		}
 		return ""
 	}
