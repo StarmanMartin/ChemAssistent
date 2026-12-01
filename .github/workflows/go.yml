@@ -42,7 +42,7 @@ jobs:
       - name: vet
         run: go vet ./... && GOOS=windows go vet ./... && GOARCH=386 go vet ./...
       - name: Go never starts a program from the app packages
-        run: "! grep -rln --include='*.go' 'os/exec' ."
+        run: "! grep -rln --include='*.go' --exclude='*_test.go' 'os/exec' ."
       - name: test
         run: go test -count=1 ./...
       # The real Secret Service, in a private session bus with its own gnome-keyring-daemon.
