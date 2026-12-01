@@ -97,7 +97,9 @@ def login(instance, user: str, password: str, token: str = ""):
 # --- end: copy of chemotion_runner.py ---
 
 _ca_instance = None
-_ca_creds = None
+# Only a hash of the credentials the login was made with (url, user, password, token, verify_tls): the
+# credentials themselves never stay in the kernel (a snippet could read them).
+_ca_key = None
 _ca_info = {}
 LOGIN_FAILED = "Login to Chemotion failed: check the API token or user and password in the settings."
 
@@ -156,49 +158,80 @@ def _ca_setup(release_dir):
     return _ca_info
 
 
-def _ca_connect(payload):
-    """Log in like chemotion_runner.run(): the API token first, user/password as the fallback. The answer
-    is {ok, error}; every message is built here (the text of a failure never holds a credential)."""
-    global _ca_instance, _ca_creds
+def _ca_hash(payload):
+    import hashlib
+    fields = [payload.get("url") or "", payload.get("user") or "", payload.get("password") or "",
+              payload.get("token") or "", "true" if payload.get("verify_tls", True) else "false"]
+    return hashlib.sha256("\0".join(fields).encode("utf-8")).hexdigest()
+
+
+def _ca_alive():
+    """Does the ELN still accept the login (a session or JWT may have expired since)?"""
+    if _ca_instance is None:
+        return False
     try:
+        return _ca_instance._con.get(CURRENT_USER_PATH).status_code == 200
+    except Exception:
+        return False
+
+
+def _ca_scrub(secret):
+    """Drop what IPython remembers of the cell that carried the credentials (the source lines of the cell
+    in linecache, the last execution result with its raw cell), so no snippet can find them there."""
+    import linecache
+    for name, entry in list(linecache.cache.items()):
+        lines = entry[2] if len(entry) > 2 and entry[2] else ()
+        if any(secret in line for line in lines):
+            linecache.cache.pop(name, None)
+    try:
+        shell = get_ipython()  # noqa: F821
+        shell.last_execution_result = None
+    except Exception:
+        pass
+
+
+def _ca_login(payload_b64):
+    """Before every snippet: the credentials arrive as base64 JSON in a silent, history-less request. The
+    kernel logs in only when their hash differs from that of the current login or the ELN no longer accepts
+    the session; the payload is dropped at once (nothing keeps it: no global, no closure). The answer is
+    {ok, error}; every message is built here (the text of a failure never holds a credential)."""
+    global _ca_instance, _ca_key
+    payload = {}
+    try:
+        payload = json.loads(_ca_b64.b64decode(payload_b64))
+        key = _ca_hash(payload)
+        if key == _ca_key and _ca_alive():
+            return {"ok": True}
+        _ca_instance = _ca_key = None
         from chemotion_api import Instance
         instance = Instance(payload["url"], verify_ssl=bool(payload.get("verify_tls", True)))
         login(instance.test_connection(), payload.get("user") or "", payload.get("password") or "",
               payload.get("token") or "")
+        _ca_instance, _ca_key = instance, key
+        return {"ok": True}
     except PermissionError:
         return {"ok": False, "error": LOGIN_FAILED}
     except Exception as exc:
         return {"ok": False, "error": f"Cannot connect to Chemotion at {payload.get('url')}: {exc}"}
-    _ca_instance = instance
-    _ca_creds = payload
-    return {"ok": True}
+    finally:
+        payload = None
+        _ca_scrub(payload_b64)
 
 
-def _ca_login(payload_b64):
-    """Once per kernel (and again when the credentials change): the credentials arrive as base64 JSON."""
-    return _ca_connect(json.loads(_ca_b64.b64decode(payload_b64)))
-
-
-def _ca_alive():
-    """The login of the kernel is checked before every snippet (a session or JWT may have expired since):
-    when the ELN does not accept it any more, log in again with the stored credentials."""
-    if _ca_instance is None:
-        return {"ok": False, "error": "not logged in"}
+def _ca_scrub_result():
     try:
-        if _ca_instance._con.get(CURRENT_USER_PATH).status_code == 200:
-            return {"ok": True}
+        get_ipython().last_execution_result = None  # noqa: F821
     except Exception:
         pass
-    return _ca_connect(_ca_creds)
 
 
 def _ca_run(payload_b64):
     """One snippet in a FRESH namespace (`instance`, `exchange`), stdout and stderr captured: the answer is
     chemotion_runner.run()'s {ok, stdout, result, error}. A KeyboardInterrupt (the Go side's timeout) ends
     up in `error` like any other exception."""
-    alive = _ca_alive()
-    if not alive["ok"]:
-        return {"ok": False, "stdout": "", "result": None, "error": alive["error"]}
+    _ca_scrub_result()
+    if _ca_instance is None:
+        return {"ok": False, "stdout": "", "result": None, "error": "not logged in"}
     stdout = io.StringIO()
     namespace = {"__name__": "__chemotion__", "instance": _ca_instance}
     try:

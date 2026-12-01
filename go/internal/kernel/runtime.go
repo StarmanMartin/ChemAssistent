@@ -2,8 +2,6 @@ package kernel
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -114,7 +112,6 @@ type Runtime struct {
 	defined     map[string]bool
 	provisioned bool
 	ready       bool
-	loginKey    string
 	info        Info
 }
 
@@ -144,7 +141,6 @@ func (r *Runtime) Close(ctx context.Context) error {
 func (r *Runtime) resetState() {
 	r.defined = map[string]bool{}
 	r.ready = false
-	r.loginKey = ""
 }
 
 // --- executing with timeout / interrupt / restart ---------------------------
@@ -412,18 +408,12 @@ func loginPayload(req Request) string {
 	return base64Std(b)
 }
 
-// loginKey identifies the credentials of a login (a hash: nothing readable).
-func loginKey(req Request) string {
-	sum := sha256.Sum256([]byte(strings.Join([]string{req.URL, req.User, req.Password, req.Token,
-		strconv.FormatBool(req.VerifyTLS)}, "\x00")))
-	return hex.EncodeToString(sum[:])
-}
-
 // --- running snippets --------------------------------------------------------
 
 // Run executes one snippet in a fresh namespace (`instance`, and `exchange`
-// when the request names one), like chemotion_runner.py: the login happens
-// once per kernel and again when the credentials change. After
+// when the request names one), like chemotion_runner.py: the credentials are
+// sent with every Run (the kernel keeps a hash only and logs in when it
+// changed or the session expired). After
 // Request.Timeout (or when ctx is cancelled) the kernel is interrupted and,
 // when it ignores that for RestartWait, restarted; the next Run logs in again.
 // Every failure is a Result with chemotion_runner.py's texts, never an error.
@@ -457,7 +447,9 @@ func (r *Runtime) runOnce(ctx context.Context, req Request, limit time.Duration)
 		}
 		return Result{Error: err.Error()}, nil
 	}
-	if key := loginKey(req); r.loginKey != key {
+	{
+		// The credentials go to the kernel with every snippet, silent and history-less. The kernel
+		// keeps only their hash: it logs in again when that changed or the ELN dropped the session.
 		a, err := r.call(ctx, loginLimit, "_ca_login", loginPayload(req))
 		if err != nil {
 			return failure(err), errIfStale(err)
@@ -473,7 +465,6 @@ func (r *Runtime) runOnce(ctx context.Context, req Request, limit time.Duration)
 			}
 			return Result{Error: text}, nil
 		}
-		r.loginKey = key
 	}
 	payload, _ := json.Marshal(map[string]any{"code": req.Code, "exchange": req.Exchange})
 	a, err := r.call(ctx, limit, "_ca_run", base64Std(payload))

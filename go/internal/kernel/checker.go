@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/StarmanMartin/ChemAssistent/go/internal/tools"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/training"
 )
 
@@ -48,3 +49,5 @@ func (c *Checker) Err() error {
 	defer c.mu.Unlock()
 	return c.err
 }
+
+var _ tools.ReadOnlyChecker = (*Runtime)(nil)
