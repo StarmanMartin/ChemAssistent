@@ -505,6 +505,7 @@ class Execution:
             "url": config.url,
             "user": config.user,
             "password": config.password,
+            "token": config.chemotion_token,
             "verify_tls": config.verify_tls,
             "code": self.code,
             "exchange": str(self.exchange) if self.exchange else None,

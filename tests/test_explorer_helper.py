@@ -65,7 +65,7 @@ def test_answers_and_config_per_request(made):
     assert result["method"] == "page"
     assert result["args"] == [{"id": 5, "shared": False}, "sample", 2, 7]
     assert result["config"] == {"url": "http://eln.test", "user": "me", "password": "s3cret-pw",
-                                "verify_tls": False, "explorer_types": None}
+                                "chemotion_token": "", "verify_tls": False, "explorer_types": None}
     assert "s3cret-pw" not in " ".join(result["argv"])  # credentials never on the command line
     assert p.collections()["method"] == "collections" and p.types()["method"] == "types"
     assert p.collections()["pid"] == result["pid"]  # one helper serves all requests
@@ -406,3 +406,12 @@ def test_proxy_against_the_test_instance(chemotion, test_collection, instance, c
             p.page(node, "no_such_type")
     finally:
         p.close()
+
+
+def test_a_token_is_enough_for_the_helper():
+    import explorer_helper
+
+    config = explorer_helper.login_of({"url": "http://eln.test", "chemotion_token": "chemtoken_x"})
+    assert config.chemotion_token == "chemtoken_x" and config.user == ""
+    with pytest.raises(ValueError):
+        explorer_helper.login_of({"url": "http://eln.test", "user": "me"})

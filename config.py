@@ -136,12 +136,19 @@ TOKEN_ENVS = {"api": AI_TOKEN_ENV, "gemini": GEMINI_TOKEN_ENV}
 # CHEMOTION_PASSWORD and KI_TOOLBOX_API_KEY still override both.
 SECRET_KEYS = {
     "password": "Chemotion password",
+    # The ELN API token (chemtoken_…; owner decision D2 of the Go migration):
+    # used first, user/password only when it is empty or refused.
+    "chemotion_token": "Chemotion API token",
     "ai_token": "AI API token",
     "gemini_token": "Gemini API key",
     "jupyter_token": "JupyterLab token",
     "jupyter_password": "JupyterLab password",
     "github_token": "GitHub token",
 }
+# How long (seconds) the Go app waits after interrupting a snippet's Jupyter
+# kernel before it restarts it (owner decision T3); the Python runner kills
+# its process instead and does not use it.
+DEFAULT_RESTART_WAIT = 15
 SECRET_STORE_KEY = "secret_store"
 KEYRING = "keyring"
 # Read the keyring again after this long even if config.json did not change
@@ -205,6 +212,9 @@ class Config:
     mcp_servers: tuple = ()
     # The element types the Explorer tab shows (explorer_types()); None = its defaults.
     explorer_types: tuple | None = None
+    # The ELN API token (login first; chemotion_runner.login()).
+    chemotion_token: str = ""
+    restart_wait: int = DEFAULT_RESTART_WAIT
 
     @property
     def jupyter(self) -> bool:
@@ -244,6 +254,8 @@ EXAMPLE = {
     "training_data": False,
     "mcp_servers": [],
     "use_keyring": True,
+    "chemotion_token": "",
+    "restart_wait": DEFAULT_RESTART_WAIT,
 }
 
 
@@ -705,6 +717,8 @@ def config_problem(data: dict) -> str | None:
     url = str(data.get("url", "")).strip()
     if not url or url == EXAMPLE["url"]:
         return "Set the Chemotion URL in the settings."
+    if str(data.get("chemotion_token") or "").strip():
+        return None  # an API token needs no user and password
     if not str(data.get("user", "")).strip():
         return "Set the Chemotion user in the settings."
     if not (os.environ.get("CHEMOTION_PASSWORD") or str(data.get("password", ""))):
@@ -729,6 +743,10 @@ def load_config(keyring_required: bool = True) -> Config:
         width = int(data.get("prompt_width", 640))
     except (TypeError, ValueError):
         timeout, width = 300, 640
+    try:
+        restart_wait = max(1, int(data.get("restart_wait", DEFAULT_RESTART_WAIT)))
+    except (TypeError, ValueError):
+        restart_wait = DEFAULT_RESTART_WAIT
     auto_run = str(data.get("auto_run") or "off").strip()
     if auto_run not in AUTO_RUN_MODES:
         auto_run = "off"
@@ -736,8 +754,8 @@ def load_config(keyring_required: bool = True) -> Config:
     keys = AGENT_KEYS[agent]
     return Config(
         url=str(data["url"]).strip().rstrip("/"),
-        user=str(data["user"]).strip(),
-        password=os.environ.get("CHEMOTION_PASSWORD") or str(data["password"]),
+        user=str(data.get("user") or "").strip(),
+        password=os.environ.get("CHEMOTION_PASSWORD") or str(data.get("password") or ""),
         verify_tls=bool(data.get("verify_tls", True)),
         ai_url=str(data.get(keys.get("url", "")) or "").strip().rstrip("/"),
         ai_token=agent_token(data, agent),
@@ -760,4 +778,6 @@ def load_config(keyring_required: bool = True) -> Config:
         training_data=bool(data.get("training_data", False)),
         mcp_servers=tuple(mcp_servers(data)),
         explorer_types=None if (types := explorer_types(data)) is None else tuple(types),
+        chemotion_token=str(data.get("chemotion_token") or "").strip(),
+        restart_wait=restart_wait,
     )

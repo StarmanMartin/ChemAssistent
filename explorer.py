@@ -56,8 +56,8 @@ PSEUDO_TYPES = {"generic_element"}
 SHARED_LABEL = "Shared with me"
 ALL_LABEL = "All"
 
-NOT_CONFIGURED = "Chemotion is not set up yet: enter URL, user and password in the settings."
-LOGIN_FAILED = "Login to Chemotion failed: check user and password in the settings."
+NOT_CONFIGURED = "Chemotion is not set up yet: enter URL and an API token or user and password in the settings."
+LOGIN_FAILED = "Login to Chemotion failed: check the API token or user and password in the settings."
 
 
 class ExplorerError(Exception):
@@ -145,7 +145,7 @@ def type_label(name: str, types: dict[str, dict]) -> str:
 
 class ExplorerSource:
     """Logs in on the first request with fresh credentials (`load_config`),
-    again after a 401 or when URL, user, password or TLS setting changed."""
+    again after a 401 or when URL, user, password, API token or TLS setting changed."""
 
     def __init__(self, load_config: Callable[[], Any] | None = None,
                  instance_factory: Callable[..., Any] | None = None,
@@ -181,13 +181,16 @@ class ExplorerSource:
         except ValueError as exc:
             raise ExplorerError(f"{NOT_CONFIGURED} ({exc})") from None
         self._config = config
-        key = (config.url, config.user, config.password, config.verify_tls)
+        token = getattr(config, "chemotion_token", "") or ""
+        key = (config.url, config.user, config.password, token, config.verify_tls)
         if self._instance is not None and key == self._login_key and not force:
             return self._instance
         self._instance = self._root = self._classes = None
         try:
             instance = self._new_instance(config.url, config.verify_tls)
-            instance.test_connection().login(config.user, config.password)
+            from chemotion_runner import login
+
+            login(instance.test_connection(), config.user, config.password, token)
         except PermissionError:
             raise ExplorerError(LOGIN_FAILED) from None
         except ExplorerError:
@@ -761,7 +764,7 @@ class ExplorerProxy:
         self._config = config
         types = getattr(config, "explorer_types", None)
         return {"url": config.url, "user": config.user, "password": config.password,
-                "verify_tls": config.verify_tls, "explorer_types": None if types is None else list(types)}
+                "chemotion_token": getattr(config, "chemotion_token", "") or "", "verify_tls": config.verify_tls, "explorer_types": None if types is None else list(types)}
 
     def _request(self, method: str, args: list, timeout: float | None = None) -> Any:
         with self._lock:

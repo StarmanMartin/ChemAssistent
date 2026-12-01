@@ -255,7 +255,7 @@ def test_saved_settings_locked_keyring(saved_settings, keyring, monkeypatch):
     with pytest.raises(ValueError) as error:
         ChemAssistent("")
     message = str(error.value)
-    assert "the Chemotion password (or set CHEMOTION_PASSWORD)" in message and "AI token" not in message
+    assert "the Chemotion API token or password (or set CHEMOTION_PASSWORD)" in message and "AI token" not in message
     assert "--system-site-packages" not in message  # not a missing PyGObject
 
 

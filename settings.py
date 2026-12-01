@@ -117,6 +117,21 @@ class SettingsWindow(Gtk.Window):
             grid.attach(note, 1, row, 1, 1)
             row += 1
 
+        # The ELN API token (chemtoken_…): tried first; user and password are
+        # then only the fallback (chemotion_runner.login()).
+        self.chemotion_token = self._secret_entry(str(self.data.get("chemotion_token") or ""))
+        self.chemotion_token.set_placeholder_text("Optional: chemtoken_… (used before user and password)")
+        row = self._add_row(grid, row, "API token", self.chemotion_token)
+        note = Gtk.Label(
+            label="Create one in Chemotion under Account & Profile → Account → Authentication Token "
+                  "(the ELN asks for two-factor authentication first). With a token, user and "
+                  "password are only used when the token is refused.",
+            xalign=0, wrap=True, max_width_chars=60,
+        )
+        note.get_style_context().add_class("dim-label")
+        grid.attach(note, 1, row, 1, 1)
+        row += 1
+
         # Passwords and tokens of all tabs (config.SECRET_KEYS).
         self.use_keyring = Gtk.Switch(halign=Gtk.Align.START)
         self.use_keyring.set_active(uses_keyring(self.data))
@@ -438,7 +453,8 @@ class SettingsWindow(Gtk.Window):
 
         # The secret fields by config key; the agents' tokens are in
         # agent_values (each belongs to one agent). _recover_secrets() must fill every one.
-        self.secret_entries = {"password": self.password, "jupyter_token": self.jupyter_token,
+        self.secret_entries = {"password": self.password, "chemotion_token": self.chemotion_token,
+                               "jupyter_token": self.jupyter_token,
                                "jupyter_password": self.jupyter_password, "github_token": self.github_token}
         self.token_keys = {keys["token"]: agent for agent, keys in AGENT_KEYS.items() if "token" in keys}
         assert set(self.secret_entries) | set(self.token_keys) == set(SECRET_KEYS)
@@ -614,6 +630,7 @@ class SettingsWindow(Gtk.Window):
             "url": self.url.get_text().strip().rstrip("/"),
             "user": self.user.get_text().strip(),
             "password": self.password.get_text(),
+            "chemotion_token": self.chemotion_token.get_text().strip(),
             "verify_tls": self.verify_tls.get_active(),
             "hotkey": self.hotkey.get_text().strip(),
             "jupyter_url": self.jupyter_url.get_text().strip(),
@@ -1183,20 +1200,23 @@ class SettingsWindow(Gtk.Window):
         self._set_status("Connecting...")
         threading.Thread(
             target=self._test_worker,
-            args=(values["url"], values["user"], password, values["verify_tls"]),
+            args=(values["url"], values["user"], password, values["chemotion_token"], values["verify_tls"]),
             daemon=True,
         ).start()
 
-    def _test_worker(self, url: str, user: str, password: str, verify_tls: bool) -> None:
+    def _test_worker(self, url: str, user: str, password: str, token: str, verify_tls: bool) -> None:
         # Runs in a thread: no GTK calls here.
         try:
             from chemotion_api import Instance
+            from chemotion_runner import login
 
-            instance = Instance(url, verify_ssl=verify_tls).test_connection().login(user, password)
+            instance = Instance(url, verify_ssl=verify_tls)
+            login(instance.test_connection(), user, password, token)
             count = len(instance.get_root_collection().children)
-            text = f"Connection OK: logged in as {user}, {count} top-level collection{'' if count == 1 else 's'}."
+            who = "with the API token" if token and getattr(instance._con, "_bearer_token", None) == token else f"as {user}"
+            text = f"Connection OK: logged in {who}, {count} top-level collection{'' if count == 1 else 's'}."
         except PermissionError:
-            text = "Connection OK, but the login failed: check user and password."
+            text = "Connection OK, but the login failed: check the API token or user and password."
         except Exception as exc:
             text = f"Connection failed: {exc}"
         GLib.idle_add(self._test_done, text)
