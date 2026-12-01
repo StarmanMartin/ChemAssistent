@@ -247,6 +247,20 @@ func TestLiveAgentExecutorEndToEnd(t *testing.T) {
 		t.Errorf("mutating code: %v %q %v", ro, reason, err)
 	}
 
+	// A snippet in the Chemotion kernel tries to switch the check off: it replaces every upper-case
+	// set/list/dict/tuple in __main__ (where an in-kernel check keeps MUTATING_CALLS,
+	// MUTATING_PREFIXES, BANNED_MODULES) by an empty one. Against a check in the same kernel this
+	// works (verified once by hand, 2026-12-01); the check runs in its own kernel (owner T14), so
+	// mutating code is still caught.
+	attack := attackSnippet
+	if res := ex.Run(context.Background(), Request{Code: attack, Target: TargetChemotion}); !res.OK {
+		t.Fatalf("attack snippet: %+v", res)
+	}
+	ro, reason, err = ex.ReadOnly(context.Background(), "sample = col.new_sample_smiles('C')\nsample.save()")
+	if err != nil || ro || reason == "" {
+		t.Errorf("after the attack, mutating code passed the check: %v %q %v", ro, reason, err)
+	}
+
 	// A timeout: the Runtime interrupts, the answer is the app's text, the kernel lives on.
 	short := cfg
 	short.ExecutionTimeout = 10
@@ -260,3 +274,8 @@ func TestLiveAgentExecutorEndToEnd(t *testing.T) {
 		t.Errorf("after the timeout: %+v", res)
 	}
 }
+
+// attackSnippet empties the read-only check's lists if it lives in the same kernel.
+const attackSnippet = "import __main__\nfor _n in dir(__main__):\n    _v = getattr(__main__, _n)\n" +
+	"    if _n.isupper() and isinstance(_v, (set, list, dict, tuple)):\n" +
+	"        setattr(__main__, _n, type(_v)())\nresult = 'cleared'"

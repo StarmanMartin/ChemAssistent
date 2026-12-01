@@ -28,6 +28,7 @@ import (
 	"github.com/StarmanMartin/ChemAssistent/go/internal/jupyter"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/kernel"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/paths"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/tools"
 )
 
 // JupyterRequired is the text shown (and returned by New as an error) when no JupyterLab is set up:
@@ -84,6 +85,10 @@ type Options struct {
 	LoadConfig func() (config.Config, error)
 	// Logger gets problems that are not part of an answer; nil = slog.Default().
 	Logger *slog.Logger
+	// Checker runs the "readonly" auto-run check in a kernel that never runs snippets (owner T14);
+	// the app passes one Checker for all conversations. nil = this Executor starts its own (never
+	// the Chemotion kernel: a snippet there could switch the check off).
+	Checker tools.ReadOnlyChecker
 }
 
 // runtime is kernel.Runtime as the Executor uses it (a fake in tests).
@@ -121,7 +126,9 @@ type Executor struct {
 	// newRuntime starts the Chemotion kernel (replaced in tests).
 	newRuntime func(ctx context.Context, cfg config.Config) (runtime, string, error)
 
-	mu       sync.Mutex // guards rt, exchange, gone and the start of the Chemotion kernel
+	ownChecker *Checker // the Executor's own checker when Options.Checker is nil
+
+	mu       sync.Mutex // guards rt, exchange, gone, ownChecker and the start of the Chemotion kernel
 	rt       runtime
 	exchange string // the conversation's folder on the server (a snippet's `exchange`)
 	// gone says whether rt's kernel no longer exists on the server (culled, server restarted); nil =
@@ -203,20 +210,34 @@ func (e *Executor) Run(ctx context.Context, req Request) Result {
 	return res
 }
 
-// ReadOnly reports whether code only reads (agent.looks_read_only, run in the Chemotion kernel); an
-// error means "do not auto-run".
+// ReadOnly reports whether code only reads (agent.looks_read_only) — in the checker kernel, never in
+// the Chemotion kernel the snippets run in (owner T14). An error means "do not auto-run".
 func (e *Executor) ReadOnly(ctx context.Context, code string) (bool, string, error) {
-	rt, _, err := e.chemotion(ctx)
-	if err != nil {
-		return false, "", err
+	if e.opts.Checker != nil {
+		return e.opts.Checker.ReadOnly(ctx, code)
 	}
-	return rt.ReadOnly(ctx, code)
+	e.mu.Lock()
+	if e.ownChecker == nil {
+		e.ownChecker = NewChecker(e.bridge.Client, e.cfg.JupyterFolder)
+	}
+	checker := e.ownChecker
+	e.mu.Unlock()
+	return checker.ReadOnly(ctx, code)
 }
 
 // Close shuts down both kernels (the Chemotion one and the notebook's), as the headless end of a
 // conversation does. The first error is returned.
 func (e *Executor) Close(ctx context.Context) error {
 	first := e.CloseChemotion(ctx)
+	e.mu.Lock()
+	own := e.ownChecker
+	e.ownChecker = nil
+	e.mu.Unlock()
+	if own != nil {
+		if err := own.Close(ctx); err != nil && first == nil {
+			first = err
+		}
+	}
 	if err := e.ana.Close(ctx); err != nil && first == nil {
 		first = err
 	}

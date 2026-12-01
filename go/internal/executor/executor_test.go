@@ -351,15 +351,39 @@ func TestJobsAndMCPTargets(t *testing.T) {
 	}
 }
 
+type fakeChecker struct {
+	readOnly bool
+	calls    int
+}
+
+func (f *fakeChecker) ReadOnly(context.Context, string) (bool, string, error) {
+	f.calls++
+	if f.readOnly {
+		return true, "", nil
+	}
+	return false, "reason", nil
+}
+
+// The readonly check runs in the checker (owner T14), never in the Chemotion runtime the snippets
+// run in: a snippet there could reset the check.
 func TestReadOnlyAndClose(t *testing.T) {
-	e, rt, ana := newFake(t, Options{})
+	checker := &fakeChecker{}
+	e, rt, ana := newFake(t, Options{Checker: checker})
+	rt.readOnly = true // the Chemotion runtime would say yes: it must not be asked
 	if ok, reason, err := e.ReadOnly(context.Background(), "x"); ok || reason != "reason" || err != nil {
 		t.Error(ok, reason, err)
 	}
-	rt.readOnly = true
+	checker.readOnly = true
 	if ok, _, _ := e.ReadOnly(context.Background(), "x"); !ok {
 		t.Error("not read-only")
 	}
+	if checker.calls != 2 {
+		t.Errorf("checker asked %d times", checker.calls)
+	}
+	if len(rt.requests) != 0 {
+		t.Error("the check started the Chemotion kernel")
+	}
+	e.Execute(context.Background(), "p", "x", "chemotion", "") // starts the Chemotion kernel
 	if err := e.Close(context.Background()); err != nil || !rt.closed || !ana.closed {
 		t.Errorf("close: %v %v %v", err, rt.closed, ana.closed)
 	}
@@ -369,9 +393,6 @@ func TestReadOnlyAndClose(t *testing.T) {
 	}
 	e.newRuntime = func(context.Context, config.Config) (runtime, string, error) {
 		return nil, "", errors.New(NoReleaseText)
-	}
-	if ok, _, err := e.ReadOnly(context.Background(), "x"); ok || err == nil {
-		t.Error("expected the error")
 	}
 	if got := e.Execute(context.Background(), "p", "x", "chemotion", ""); !strings.Contains(got, NoReleaseText) {
 		t.Error(got)
