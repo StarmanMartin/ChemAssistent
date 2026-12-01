@@ -56,6 +56,12 @@ type Source struct {
 	cur    *session
 	checks map[checkKey]checkResult
 
+	// loginMu serializes logins; mu is never held over network I/O, so
+	// SaveTypes, Close and the bookkeeping of other requests never wait for one.
+	loginMu sync.Mutex
+	// apiMu guards api (its Token and the tag listing) for concurrent version checks.
+	apiMu sync.Mutex
+
 	previewMu sync.Mutex
 	previews  map[int64]int64
 }
@@ -129,14 +135,29 @@ func (s *Source) login(ctx context.Context, stale *session) (*session, config.Co
 	if err != nil {
 		return nil, cfg, &Error{Msg: fmt.Sprintf("%s (%s)", NotConfigured, err)}
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.cfg, s.haveCf = cfg, true
 	key := loginKey{cfg.URL, cfg.User, cfg.Password, cfg.ChemotionToken, cfg.VerifyTLS}
-	if s.cur != nil && s.cur.key == key && s.cur != stale {
-		return s.cur, cfg, nil
+	current := func() *session {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.cur != nil && s.cur.key == key && s.cur != stale {
+			return s.cur
+		}
+		return nil
 	}
+	s.mu.Lock()
+	s.cfg, s.haveCf = cfg, true
+	s.mu.Unlock()
+	if sess := current(); sess != nil {
+		return sess, cfg, nil
+	}
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+	if sess := current(); sess != nil { // another request logged in meanwhile
+		return sess, cfg, nil
+	}
+	s.mu.Lock()
 	s.cur = nil
+	s.mu.Unlock()
 	cli := NewClient(cfg.URL, cfg.VerifyTLS)
 	cli.Backoff = s.opt.RetryBackoff
 	err = cli.Ping(ctx)
@@ -156,8 +177,11 @@ func (s *Source) login(ctx context.Context, stale *session) (*session, config.Co
 		}
 		return nil, cfg, &Error{Msg: fmt.Sprintf("Cannot connect to Chemotion at %s: %v", cfg.URL, err)}
 	}
-	s.cur = &session{key: key, cli: cli}
-	return s.cur, cfg, nil
+	sess := &session{key: key, cli: cli}
+	s.mu.Lock()
+	s.cur = sess
+	s.mu.Unlock()
+	return sess, cfg, nil
 }
 
 // call runs `work` with a logged-in session, once more after a fresh login
@@ -259,6 +283,8 @@ func (s *Source) defaultVersionCheck(ctx context.Context, cfg config.Config, ins
 	}
 	tagCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
+	s.apiMu.Lock()
+	defer s.apiMu.Unlock()
 	if s.opt.Releases == nil {
 		s.api.Token = cfg.GithubToken
 	}
@@ -437,7 +463,7 @@ func (s *Source) RememberPreviews(analysisToAttachment map[int64]int64) {
 var ImageRefNames = map[string]string{"sample": "structure", "reaction": "scheme"}
 
 // Image loads one image by its server path (an SVG as text, a PNG, JPEG or GIF
-// as base64). Errors: *ImageTooLargeError (more than MaxImageBytes, Name ""),
+// as base64). Errors: *ImageTooLargeError (more than MaxImageBytes, Name "element"),
 // ErrUnsupportedImage, an *HTTPError for a status other than 200 (401 logs in
 // again), or the usual *Error.
 func (s *Source) Image(ctx context.Context, path string) (Image, error) {

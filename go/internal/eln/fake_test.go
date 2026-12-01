@@ -44,6 +44,7 @@ type fakeELN struct {
 	noAll       bool
 	cutAfter    int                       // a file answer breaks off after this many bytes
 	slowBody    time.Duration             // a file answer waits before its body
+	slowLogin   time.Duration             // the password login waits this long before it answers
 	details     map[string]map[string]any // "<route>/<id>" -> the answer
 	rawDetails  map[string][]byte         // "<route>/<id>" -> the answer's bytes (key order kept), before details
 	failOnce    map[string]bool           // a path answered 401 once (an expired session in the middle of a request)
@@ -143,6 +144,9 @@ func (f *fakeELN) serve(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	case path == "/api/v1/public/token" && r.Method == http.MethodPost:
+		if f.slowLogin > 0 {
+			time.Sleep(f.slowLogin)
+		}
 		f.mu.Lock()
 		f.posts++
 		f.mu.Unlock()

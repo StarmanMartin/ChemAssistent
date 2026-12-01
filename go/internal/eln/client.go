@@ -178,10 +178,11 @@ var titleRe = regexp.MustCompile(`(?is)<title>(.*?)</title>`)
 
 // snippet is the useful part of a response body (ChemotionRequestError._snippet).
 func snippet(body []byte) string {
-	text := string(body)
+	text := toValidUTF8(body)
+	runes := []rune(text) // Python slices characters: never cut a UTF-8 sequence
 	head := text
-	if len(head) > 200 {
-		head = head[:200]
+	if len(runes) > 200 {
+		head = string(runes[:200])
 	}
 	if strings.Contains(strings.ToLower(head), "<html") {
 		if m := titleRe.FindStringSubmatch(text); m != nil {
@@ -189,8 +190,8 @@ func snippet(body []byte) string {
 		}
 		return "HTML error page"
 	}
-	if len(text) > 500 {
-		return text[:500] + "..."
+	if len(runes) > 500 {
+		return string(runes[:500]) + "..."
 	}
 	return text
 }
