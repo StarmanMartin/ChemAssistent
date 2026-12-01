@@ -121,9 +121,12 @@ type Executor struct {
 	// newRuntime starts the Chemotion kernel (replaced in tests).
 	newRuntime func(ctx context.Context, cfg config.Config) (runtime, string, error)
 
-	mu       sync.Mutex // guards rt, exchange and the start of the Chemotion kernel
+	mu       sync.Mutex // guards rt, exchange, gone and the start of the Chemotion kernel
 	rt       runtime
 	exchange string // the conversation's folder on the server (a snippet's `exchange`)
+	// gone says whether rt's kernel no longer exists on the server (culled, server restarted); nil =
+	// unknown (set by startRuntime).
+	gone func(ctx context.Context) bool
 }
 
 var _ agent.Executor = (*Executor)(nil)
@@ -225,7 +228,7 @@ func (e *Executor) Close(ctx context.Context) error {
 func (e *Executor) CloseChemotion(ctx context.Context) error {
 	e.mu.Lock()
 	rt := e.rt
-	e.rt = nil
+	e.rt, e.gone = nil, nil
 	e.mu.Unlock()
 	if rt == nil {
 		return nil
@@ -247,6 +250,28 @@ func (e *Executor) chemotion(ctx context.Context) (runtime, string, error) {
 	}
 	e.rt, e.exchange = rt, exchange
 	return rt, exchange, nil
+}
+
+// dropIfGone forgets rt when its kernel no longer exists on the server (an idle culler or a restart of
+// JupyterLab removed it): otherwise every later request would fail on the missing kernel. The next
+// request starts a new session. It says whether it dropped rt.
+func (e *Executor) dropIfGone(ctx context.Context, rt runtime) bool {
+	e.mu.Lock()
+	gone := e.gone
+	current := e.rt == rt
+	e.mu.Unlock()
+	if !current || gone == nil || !gone(ctx) {
+		return false
+	}
+	e.mu.Lock()
+	if e.rt != rt {
+		e.mu.Unlock()
+		return false
+	}
+	e.rt, e.gone = nil, nil
+	e.mu.Unlock()
+	_ = rt.Close(ctx) // closes the session that may be left
+	return true
 }
 
 // release is the chemotion_api tag the kernel gets.
@@ -306,6 +331,10 @@ func (e *Executor) startRuntime(ctx context.Context, cfg config.Config) (runtime
 		return nil, "", err
 	}
 	wait := time.Duration(cfg.RestartWait) * time.Second
+	e.gone = func(ctx context.Context) bool { // e.mu is held by chemotion()
+		_, exists, err := client.KernelState(ctx, id)
+		return err == nil && !exists
+	}
 	return kernel.New(adapter, kernel.Options{Tag: tag, Root: e.opts.Root, RestartWait: wait}), exchange, nil
 }
 
@@ -338,6 +367,10 @@ func (e *Executor) runChemotion(ctx context.Context, cfg config.Config, req Requ
 		VerifyTLS: cfg.VerifyTLS, Code: req.Code, Exchange: exchange, Timeout: timeoutOf(cfg)})
 	res := Result{OK: kres.OK, Stdout: kres.Stdout, Result: kres.Result, Error: kres.Error, NewKernel: kres.NewKernel,
 		Uploaded: up.Files, Notes: up.Notes}
+	if !kres.OK && e.dropIfGone(bg, rt) {
+		res.Notes = append(res.Notes, "The Chemotion kernel was gone from JupyterLab (shut down for idleness, or "+
+			"JupyterLab restarted); the next run starts a new one.")
+	}
 	down, err := e.ana.SyncDown(bg)
 	if err != nil {
 		res.Notes = append(res.Notes, fmt.Sprintf("The exchange folder could not be copied from JupyterLab: %v", err))

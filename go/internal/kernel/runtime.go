@@ -393,6 +393,18 @@ func (r *Runtime) prepare(ctx context.Context) error {
 		return err
 	}
 	if !isOK(m) {
+		if other, _ := m["other_release"].(bool); other {
+			// A kernel that outlived a change of the release (a continued conversation): a module
+			// cannot be unloaded, so the kernel starts anew and the retry sets it up again.
+			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), restartLimit)
+			err := r.k.Restart(rctx)
+			cancel()
+			r.resetState()
+			if err != nil {
+				return fmt.Errorf("%s; restarting the kernel failed: %v", str(m, "error"), err)
+			}
+			return errStale
+		}
 		return errors.New(str(m, "error"))
 	}
 	r.info = Info{Python: str(m, "python"), DistVersion: str(m, "dist_version")}
@@ -454,7 +466,7 @@ func (r *Runtime) runOnce(ctx context.Context, req Request, limit time.Duration)
 		if err != nil {
 			return failure(err), errIfStale(err)
 		}
-		if a.raw == nil {
+		if a.raw == nil || a.out.stopped != "" { // stopped: the user's text, not "call failed: KeyboardInterrupt"
 			return Result{Error: r.stoppedText(a.out), NewKernel: a.out.restarted}, nil
 		}
 		var m map[string]any

@@ -115,6 +115,11 @@ func ProvisionWorkspace(ctx context.Context, opts WorkspaceOptions) (WorkspaceIn
 			return WorkspaceInfo{}, err
 		}
 	}
+	// The old tag goes first: an interrupted run must not leave the new files under the old tag
+	// (WorkspaceReady would then take them for the old release).
+	if err := os.Remove(filepath.Join(opts.Dir, apiversions.TagName)); err != nil && !os.IsNotExist(err) {
+		return WorkspaceInfo{}, err
+	}
 	target := filepath.Join(opts.Dir, "chemotionapi")
 	if err := os.RemoveAll(target); err != nil {
 		return WorkspaceInfo{}, err

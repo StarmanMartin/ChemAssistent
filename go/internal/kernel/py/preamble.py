@@ -137,8 +137,10 @@ def _ca_setup(release_dir):
     global _ca_info
     release_dir = os.path.expanduser(release_dir)
     loaded = sys.modules.get("chemotion_api")
-    if loaded is not None and not str(getattr(loaded, "__file__", "")).startswith(release_dir):
-        return {"ok": False, "error": "chemotion_api of another release is already imported in this kernel"}
+    # With the separator: v402.0.1 must not match a module from v402.0.10.
+    if loaded is not None and not str(getattr(loaded, "__file__", "")).startswith(os.path.join(release_dir, "")):
+        return {"ok": False, "other_release": True,
+                "error": "chemotion_api of another release is already imported in this kernel"}
     if release_dir not in sys.path:
         sys.path.insert(0, release_dir)
     libmagic = True
@@ -234,6 +236,8 @@ def _ca_run(payload_b64):
         return {"ok": False, "stdout": "", "result": None, "error": "not logged in"}
     stdout = io.StringIO()
     namespace = {"__name__": "__chemotion__", "instance": _ca_instance}
+    # chemotion_runner.py ran every snippet in a new process: an os.chdir() must not outlive the snippet.
+    cwd = os.getcwd()
     try:
         request = json.loads(_ca_b64.b64decode(payload_b64))
         if request.get("exchange"):
@@ -247,6 +251,11 @@ def _ca_run(payload_b64):
         kind, exc, tb = sys.exc_info()
         text = "".join(traceback.format_exception(kind, exc, tb.tb_next if tb else None))
         return {"ok": False, "stdout": stdout.getvalue(), "result": None, "error": text}
+    finally:
+        try:
+            os.chdir(cwd)
+        except OSError:
+            pass
     try:
         result = to_jsonable(namespace.get("result"))
     except BaseException:

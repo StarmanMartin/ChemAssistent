@@ -463,6 +463,16 @@ func (b *Bridge) Run(ctx context.Context, code, purpose string, timeout time.Dur
 	if err != nil {
 		return nil, err
 	}
+	newKernel := fresh == "True" && b.ranBefore
+	if outcome.Unresponsive {
+		// The kernel ignored the interrupt: it would block every later run of this conversation.
+		if err := b.Client.Restart(bg, kernel); err != nil {
+			notes = append(notes, fmt.Sprintf("The kernel did not react to the interrupt; restarting it failed: %v", err))
+		} else {
+			notes = append(notes, "The kernel did not react to the interrupt and was restarted.")
+			newKernel = true
+		}
+	}
 	if err := b.appendCell(bg, code, purpose, outcome); err != nil {
 		var je *JupyterError
 		if !errors.As(err, &je) {
@@ -476,7 +486,7 @@ func (b *Bridge) Run(ctx context.Context, code, purpose string, timeout time.Dur
 	}
 	notes = append(notes, down.Notes...)
 	return &RunOutcome{Outcome: outcome, Uploaded: up.Files, Downloaded: down.Files, Notes: notes,
-		NewKernel: fresh == "True" && b.ranBefore, NotebookURL: b.NotebookURL(), Kernel: kernel}, nil
+		NewKernel: newKernel, NotebookURL: b.NotebookURL(), Kernel: kernel}, nil
 }
 
 // Close shuts down the notebook's session and kernel (headless conversation end).

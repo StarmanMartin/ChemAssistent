@@ -119,7 +119,9 @@ func (c *Client) Base() string { return c.base }
 func (c *Client) endpoint(path string) string { return c.base + "/" + strings.TrimLeft(path, "/") }
 
 func (c *Client) cookie(name string) string {
-	u, err := url.Parse(c.base)
+	// Jupyter sets its cookies with path = base_url ("/user/x/"); the base without its trailing
+	// slash would not match that path.
+	u, err := url.Parse(c.base + "/")
 	if err != nil {
 		return ""
 	}
@@ -191,39 +193,25 @@ func (c *Client) Login(ctx context.Context) error {
 
 // Request does one REST call and returns the JSON body (nil for 204/empty, and for 404 with ok404).
 func (c *Client) Request(ctx context.Context, method, path string, body any, query url.Values, ok404 bool) (json.RawMessage, error) {
-	if err := c.Login(ctx); err != nil {
-		return nil, err
-	}
-	var rd io.Reader
+	var payload []byte
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
 			return nil, err
 		}
-		rd = bytes.NewReader(b)
+		payload = b
 	}
-	ctx, cancel := bounded(ctx)
-	defer cancel()
-	target := c.endpoint(path)
-	if len(query) > 0 {
-		target += "?" + query.Encode()
+	resp, data, err := c.send(ctx, method, path, payload, query)
+	if err == nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) &&
+		c.token == "" && c.password != "" {
+		// The password session may have expired (or the server restarted): log in again, once.
+		c.mu.Lock()
+		c.loggedIn = false
+		c.mu.Unlock()
+		resp, data, err = c.send(ctx, method, path, payload, query)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, target, rd)
 	if err != nil {
 		return nil, err
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	c.authorize(req.Header)
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return nil, jerr("Cannot reach JupyterLab at %s: %v", c.base, err)
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, jerr("Cannot reach JupyterLab at %s: %v", c.base, err)
 	}
 	switch {
 	case resp.StatusCode == http.StatusNotFound && ok404:
@@ -249,6 +237,41 @@ func (c *Client) Request(ctx context.Context, method, path string, body any, que
 		return nil, jerr("%s did not return JSON; is this a Jupyter server?", c.endpoint(path))
 	}
 	return json.RawMessage(data), nil
+}
+
+// send logs in if needed and does one HTTP request; the body is read completely.
+func (c *Client) send(ctx context.Context, method, path string, payload []byte, query url.Values) (*http.Response, []byte, error) {
+	if err := c.Login(ctx); err != nil {
+		return nil, nil, err
+	}
+	var rd io.Reader
+	if payload != nil {
+		rd = bytes.NewReader(payload)
+	}
+	ctx, cancel := bounded(ctx)
+	defer cancel()
+	target := c.endpoint(path)
+	if len(query) > 0 {
+		target += "?" + query.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, rd)
+	if err != nil {
+		return nil, nil, err
+	}
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	c.authorize(req.Header)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, nil, jerr("Cannot reach JupyterLab at %s: %v", c.base, err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, nil, jerr("Cannot reach JupyterLab at %s: %v", c.base, err)
+	}
+	return resp, data, nil
 }
 
 func firstRunes(s string, n int) string {
