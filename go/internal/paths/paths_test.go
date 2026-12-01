@@ -29,3 +29,14 @@ func TestEnvironmentRedirectsEverything(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkspaceDirIsNeverTheWorkingDirectory(t *testing.T) {
+	t.Setenv("CHEMASSISTENT_WORKSPACE", "")
+	if got := WorkspaceDir(); filepath.Base(got) != "workspace" || got == "workspace" {
+		t.Errorf("%s", got)
+	}
+	t.Setenv("CHEMASSISTENT_WORKSPACE", "/x/ws")
+	if WorkspaceDir() != "/x/ws" {
+		t.Error(WorkspaceDir())
+	}
+}

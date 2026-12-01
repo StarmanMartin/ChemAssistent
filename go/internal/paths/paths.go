@@ -51,6 +51,20 @@ func StateDir() string {
 	return filepath.Join(envOr("XDG_STATE_HOME", filepath.Join(home(), ".local", "state")), AppName)
 }
 
+// WorkspaceDir is config.WORKSPACE_DIR for the Go app: $CHEMASSISTENT_WORKSPACE
+// (as the Python package reads it), else the folder "workspace" next to the
+// executable (the installers put it there). Never the working directory.
+func WorkspaceDir() string {
+	if dir := os.Getenv("CHEMASSISTENT_WORKSPACE"); dir != "" {
+		return dir
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return filepath.Join(StateDir(), "workspace") // a folder of the app, not the cwd
+	}
+	return filepath.Join(filepath.Dir(exe), "workspace")
+}
+
 // ConfigFile is config.CONFIG_FILE.
 func ConfigFile() string { return filepath.Join(ConfigDir(), "config.json") }
 

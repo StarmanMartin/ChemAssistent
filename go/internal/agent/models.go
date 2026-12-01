@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"sort"
 	"strings"
 )
@@ -34,7 +33,7 @@ func (c *Client) ModelInfos(ctx context.Context) (map[string]ModelInfo, error) {
 		return nil, err
 	}
 	defer reply.close()
-	raw, err := io.ReadAll(reply.body)
+	raw, err := reply.readAll()
 	if err != nil {
 		return nil, &AgentError{"The AI connection broke: " + reply.describe(err)}
 	}

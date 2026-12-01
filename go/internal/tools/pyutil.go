@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -199,6 +200,10 @@ func pyTypeName(v any) string {
 	return "object"
 }
 
+// intLiteral is a decimal int() literal: optional sign, digits with single
+// underscores between them.
+var intLiteral = regexp.MustCompile(`^[+-]?[0-9]+(_[0-9]+)*$`)
+
 // pyInt is int(value): an integer, a float (truncated), a bool or a string of
 // digits. The error texts are Python's (the model sees them as "Error: ...").
 func pyInt(v any) (int, error) {
@@ -227,9 +232,12 @@ func pyInt(v any) (int, error) {
 		}
 		return clampInt(math.Trunc(f)), nil
 	case string:
-		text := strings.ReplaceAll(pyStrip(x), "_", "")
-		if n, err := strconv.ParseInt(text, 10, 64); err == nil && text != "" && !strings.HasPrefix(text, "+_") {
-			return int(n), nil
+		// int() takes single underscores between digits only ("1_000", not "_1", "1__0", "1_").
+		text := pyStrip(x)
+		if intLiteral.MatchString(text) {
+			if n, err := strconv.ParseInt(strings.ReplaceAll(text, "_", ""), 10, 64); err == nil {
+				return int(n), nil
+			}
 		}
 		return 0, fmt.Errorf("invalid literal for int() with base 10: %s", pyfmt.Quote(x))
 	}

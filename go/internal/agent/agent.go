@@ -157,7 +157,11 @@ func New(o Options) *Agent {
 	if historyDir == "" && o.HistoryAccess {
 		historyDir = paths.HistoryDir()
 	}
-	a.sandbox = tools.NewSandbox(o.Workspace, o.SkillsDir, o.HistoryAccess, historyDir)
+	workspace := o.Workspace
+	if workspace == "" { // like Python's WORKSPACE_DIR, never the process's working directory
+		workspace = paths.WorkspaceDir()
+	}
+	a.sandbox = tools.NewSandbox(workspace, o.SkillsDir, o.HistoryAccess, historyDir)
 	if o.Exchange != "" {
 		os.MkdirAll(o.Exchange, 0o755)
 		a.sandbox.AddRoot(o.Exchange)
@@ -239,11 +243,35 @@ func (a *Agent) Vision() *bool {
 	return a.vision
 }
 
-// Messages is a copy of the message list (the messages themselves are shared).
+// Messages is a copy of the message list. Each message map and a list content
+// are copied too: the loop changes them in place (reasoning dropped after
+// SetModel, old images pruned), possibly while the app encodes this copy.
 func (a *Agent) Messages() []Message {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return append([]Message(nil), a.messages...)
+	out := make([]Message, len(a.messages))
+	for i, message := range a.messages {
+		out[i] = copyMessage(message)
+	}
+	return out
+}
+
+// copyMessage copies a message map and its list content (one level deep).
+func copyMessage(message Message) Message {
+	if message == nil {
+		return nil
+	}
+	copied := make(Message, len(message))
+	for k, v := range message {
+		copied[k] = v
+	}
+	switch parts := message["content"].(type) {
+	case []any:
+		copied["content"] = append([]any(nil), parts...)
+	case []Message:
+		copied["content"] = append([]Message(nil), parts...)
+	}
+	return copied
 }
 
 // Usage is one entry per chat completion so far.
@@ -562,15 +590,20 @@ func (a *Agent) closeOpenCalls() {
 // imagesRefused: the server refused the request because the model takes no
 // images: drop them, switch view_page off for this conversation and say so.
 func (a *Agent) imagesRefused(err error) bool {
-	a.mu.Lock()
-	if !ImagesRefused(err, a.messages) {
-		a.mu.Unlock()
+	refused := func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if !ImagesRefused(err, a.messages) {
+			return false
+		}
+		a.messages = WithoutImages(a.messages, NoImagesWhy)
+		off := false
+		a.setVision(&off)
+		return true
+	}()
+	if !refused {
 		return false
 	}
-	a.messages = WithoutImages(a.messages, NoImagesWhy)
-	off := false
-	a.setVision(&off)
-	a.mu.Unlock()
 	a.emit("warning", "This model cannot see images; view_page is off for this conversation.")
 	return true
 }
@@ -582,31 +615,40 @@ func (a *Agent) request() Request {
 // complete is one streamed chat completion; it appends the assistant message
 // to the history (also a partial one when a cancel ended the stream).
 func (a *Agent) complete(ctx context.Context) (Message, error) {
-	a.mu.Lock()
-	if a.dropReasoning {
-		a.dropReasoning = false
-		for _, message := range a.messages {
-			delete(message, "reasoning_content")
+	// The locked parts run in closures with a deferred unlock: a panic in them
+	// (e.g. in the MCP hub's OpenAITools) must release a.mu, or run's recover
+	// handler would block on it forever.
+	req := func() Request {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.dropReasoning {
+			a.dropReasoning = false
+			for _, message := range a.messages {
+				delete(message, "reasoning_content")
+			}
 		}
-	}
-	PruneImages(a.messages, a.vision)
-	req := a.request()
-	a.mu.Unlock()
+		PruneImages(a.messages, a.vision)
+		return a.request()
+	}()
 
 	result, err := a.client.Complete(ctx, req, a.emit)
 	if err != nil && !IsStopped(err) && a.imagesRefused(err) {
-		a.mu.Lock()
-		req = a.request()
-		a.mu.Unlock()
+		req = func() Request {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			return a.request()
+		}()
 		result, err = a.client.Complete(ctx, req, a.emit)
 	}
 	if result != nil {
-		a.mu.Lock()
-		a.usage = append(a.usage, result.Entry)
-		if result.Keep() {
-			a.messages = append(a.messages, result.Message)
-		}
-		a.mu.Unlock()
+		func() {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			a.usage = append(a.usage, result.Entry)
+			if result.Keep() {
+				a.messages = append(a.messages, result.Message)
+			}
+		}()
 	}
 	if result == nil {
 		return nil, err
@@ -757,6 +799,11 @@ func (a *Agent) dispatch(ctx context.Context, name string, arguments map[string]
 		a.emit("tool", tools.ToolSummary(name, arguments))
 		return a.opts.ReportAPIBug(arguments, a.opts.ReportOrigin)
 	}
+	// Offered (BuildTools) but not wired by this program: say so, instead of
+	// "there is no tool save_lesson" next to a list that names it.
+	if (name == "save_lesson" && !a.opts.Headless) || (name == "report_api_bug" && a.opts.Developer) {
+		return "Error: " + name + " is not available in this program."
+	}
 	switch {
 	case name == "view_page" && (vision == nil || *vision):
 		a.mu.Lock()
@@ -787,12 +834,14 @@ func (a *Agent) dispatch(ctx context.Context, name string, arguments map[string]
 		}
 		return answer.Text
 	}
-	a.mu.Lock()
 	var names []string
-	for _, tool := range a.currentTools() {
-		names = append(names, tools.ToolName(tool))
-	}
-	a.mu.Unlock()
+	func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		for _, tool := range a.currentTools() {
+			names = append(names, tools.ToolName(tool))
+		}
+	}()
 	hint := ""
 	if tools.IsMCPAdminTool(name) {
 		hint = " MCP servers can only be added or removed in a turn whose message starts with /mcp; tell the user to write one."

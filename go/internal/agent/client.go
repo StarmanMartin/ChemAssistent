@@ -53,10 +53,13 @@ type Client struct {
 }
 
 func (c *Client) httpClient() *http.Client {
-	if c.HTTP != nil {
-		return c.HTTP
-	}
-	c.once.Do(func() { c.HTTP = &http.Client{} })
+	// Only inside once: an unsynchronized nil check would race with the write
+	// when two goroutines (ModelInfos, Complete) share the client.
+	c.once.Do(func() {
+		if c.HTTP == nil {
+			c.HTTP = &http.Client{}
+		}
+	})
 	return c.HTTP
 }
 
@@ -89,6 +92,22 @@ func (r *reply) close() {
 
 // touch restarts the silence timer (a line arrived).
 func (r *reply) touch() { r.timer.Reset(r.timeout) }
+
+// readAll reads the whole body, restarting the silence timer with every read
+// that brings data (like Python's per-read socket timeout).
+func (r *reply) readAll() ([]byte, error) {
+	return io.ReadAll(touchReader{r})
+}
+
+type touchReader struct{ r *reply }
+
+func (t touchReader) Read(p []byte) (int, error) {
+	n, err := t.r.body.Read(p)
+	if n > 0 {
+		t.r.touch()
+	}
+	return n, err
+}
 
 // describe is the reason text of a read error.
 func (r *reply) describe(err error) string {
@@ -252,7 +271,10 @@ func (c *Client) Complete(ctx context.Context, req Request, onEvent func(kind st
 	}
 	started := time.Now()
 	resp, err := c.request(ctx, "/chat/completions", body)
-	if err != nil && !IsStopped(err) && c.StreamUsage() && strings.Contains(err.Error(), "stream_options") {
+	// An image refusal is the agent's to handle first (Python checks it before
+	// stream_options): its text may quote the request, stream_options included.
+	if err != nil && !IsStopped(err) && c.StreamUsage() && strings.Contains(err.Error(), "stream_options") &&
+		!ImagesRefused(err, req.Messages) {
 		c.noStreamUsage.Store(true) // an older server: no token counts
 		delete(body, "stream_options")
 		resp, err = c.request(ctx, "/chat/completions", body)
@@ -310,7 +332,7 @@ func (c *Client) Complete(ctx context.Context, req Request, onEvent func(kind st
 
 	if !strings.Contains(resp.header.Get("Content-Type"), "text/event-stream") {
 		// A server that ignores "stream": one JSON answer.
-		raw, err := io.ReadAll(resp.body)
+		raw, err := resp.readAll()
 		if err != nil {
 			streamErr = c.readError(ctx, resp, err)
 		} else if chunk, err := decodeObject(raw); err != nil {
@@ -521,7 +543,12 @@ func pyDumps(v any) string {
 			}
 			b.WriteByte(']')
 		case string:
-			raw, _ := json.Marshal(x)
+			// Without HTML escaping: json.dumps writes <, > and & as they are.
+			var buf bytes.Buffer
+			enc := json.NewEncoder(&buf)
+			enc.SetEscapeHTML(false)
+			enc.Encode(x)
+			raw := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
 			for _, r := range string(raw) {
 				if r < 0x80 {
 					b.WriteRune(r)
