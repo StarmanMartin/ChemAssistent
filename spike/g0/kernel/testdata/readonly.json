@@ -1,0 +1,17 @@
+[
+  {"code": "result = [c.label for c in instance.get_root_collection().children]", "ok": true},
+  {"code": "for col in instance.get_root_collection().walk():\n    print(col.get_path())", "ok": true},
+  {"code": "with open('x.txt') as f:\n    result = f.read()", "ok": true},
+  {"code": "q = Search(instance)\nq.add_search_condition('name', 'x')", "ok": true},
+  {"code": "s = instance.get_sample(1)\ns.name = 'x'\ns.save()", "ok": false, "reason": "it calls save()"},
+  {"code": "instance.get_sample(1).delete()", "ok": false, "reason": "it calls delete()"},
+  {"code": "col.create_sample()", "ok": false, "reason": "it calls create_sample()"},
+  {"code": "import os\nos.remove('/tmp/x')", "ok": false, "reason": "it imports os"},
+  {"code": "import subprocess", "ok": false, "reason": "it imports subprocess"},
+  {"code": "open('x', 'w').write('1')", "ok": false, "reason": "it calls write()"},
+  {"code": "with open('x', 'w') as f:\n    pass", "ok": false, "reason": "it opens a file for writing (mode \"w\")"},
+  {"code": "mode = 'w'\nopen('x', mode)", "ok": false, "reason": "it opens a file with a computed mode"},
+  {"code": "getattr(instance, 'save')()", "ok": false, "reason": "it calls something that is not a plain name or method"},
+  {"code": "del result", "ok": false, "reason": "it deletes something"},
+  {"code": "def broken(:", "ok": false, "reason": "the code does not parse (invalid syntax, line 1)"}
+]
