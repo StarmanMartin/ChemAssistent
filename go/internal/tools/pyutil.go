@@ -2,6 +2,7 @@ package tools
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -204,6 +205,22 @@ func pyTypeName(v any) string {
 // underscores between them.
 var intLiteral = regexp.MustCompile(`^[+-]?[0-9]+(_[0-9]+)*$`)
 
+// parseInt reads a decimal integer in int's own size (no 64-to-int
+// narrowing), clamped to intCap like clampInt does for floats.
+func parseInt(text string) (int, bool) {
+	n, err := strconv.Atoi(text)
+	if err == nil {
+		return min(max(n, -intCap), intCap), true
+	}
+	if errors.Is(err, strconv.ErrRange) {
+		if strings.HasPrefix(text, "-") {
+			return -intCap, true
+		}
+		return intCap, true
+	}
+	return 0, false
+}
+
 // pyInt is int(value): an integer, a float (truncated), a bool or a string of
 // digits. The error texts are Python's (the model sees them as "Error: ...").
 func pyInt(v any) (int, error) {
@@ -223,8 +240,8 @@ func pyInt(v any) (int, error) {
 		}
 		return clampInt(math.Trunc(x)), nil
 	case json.Number:
-		if n, err := strconv.ParseInt(string(x), 10, 64); err == nil {
-			return int(n), nil
+		if n, ok := parseInt(string(x)); ok {
+			return n, nil
 		}
 		f, err := x.Float64()
 		if err != nil {
@@ -235,8 +252,8 @@ func pyInt(v any) (int, error) {
 		// int() takes single underscores between digits only ("1_000", not "_1", "1__0", "1_").
 		text := pyStrip(x)
 		if intLiteral.MatchString(text) {
-			if n, err := strconv.ParseInt(strings.ReplaceAll(text, "_", ""), 10, 64); err == nil {
-				return int(n), nil
+			if n, ok := parseInt(strings.ReplaceAll(text, "_", "")); ok {
+				return n, nil
 			}
 		}
 		return 0, fmt.Errorf("invalid literal for int() with base 10: %s", pyfmt.Quote(x))
@@ -244,12 +261,23 @@ func pyInt(v any) (int, error) {
 	return 0, fmt.Errorf("int() argument must be a string, a bytes-like object or a real number, not '%s'", pyTypeName(v))
 }
 
+// intCap bounds what int() gives the tools (Python's int has no limit): large
+// enough for any line offset, small enough that offset+limit cannot overflow,
+// on 64- and 32-bit builds alike.
+var intCap = func() int {
+	limit := int64(math.MaxInt32) * 1000000
+	if half := int64(math.MaxInt / 2); limit > half {
+		limit = half
+	}
+	return int(limit)
+}()
+
 func clampInt(f float64) int {
 	switch {
-	case f > math.MaxInt32*1e6:
-		return math.MaxInt32 * 1000000
-	case f < -math.MaxInt32*1e6:
-		return -math.MaxInt32 * 1000000
+	case f > float64(intCap):
+		return intCap
+	case f < -float64(intCap):
+		return -intCap
 	}
 	return int(f)
 }
