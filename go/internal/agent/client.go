@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/pyfmt"
 	"io"
 	"net/http"
 	"sort"
@@ -273,7 +274,7 @@ func (c *Client) Complete(ctx context.Context, req Request, onEvent func(kind st
 				if msg, ok := m["message"]; ok {
 					return &AgentError{pyStr(msg)}
 				}
-				return &AgentError{pyDict(m)}
+				return &AgentError{pyfmt.Repr(m)}
 			}
 			return &AgentError{pyStr(chunk["error"])}
 		}
@@ -427,25 +428,6 @@ func decodeObject(raw []byte) (map[string]any, error) {
 }
 
 // pyDict renders an error object without a message like Python's str(dict).
-func pyDict(m map[string]any) string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	parts := make([]string, 0, len(keys))
-	for _, k := range keys {
-		parts = append(parts, fmt.Sprintf("'%s': %s", k, pyRepr(m[k])))
-	}
-	return "{" + strings.Join(parts, ", ") + "}"
-}
-
-func pyRepr(v any) string {
-	if s, ok := v.(string); ok {
-		return "'" + s + "'"
-	}
-	return pyStr(v)
-}
 
 // MergeCall merges one streamed tool-call delta into calls (by index), as
 // Agent._merge_call: some servers send whole calls without an index; the

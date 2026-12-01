@@ -782,7 +782,7 @@ func (a *Agent) dispatch(ctx context.Context, name string, arguments map[string]
 		return answer.Text
 	case name == "read_file" || name == "grep" || name == "list_files":
 		answer := a.sandbox.Call(name, arguments)
-		if !strings.HasPrefix(answer.Text, "Error: ") {
+		if !answer.Failed {
 			a.emit("tool", tools.ToolSummary(name, arguments))
 		}
 		return answer.Text

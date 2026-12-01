@@ -1,0 +1,25 @@
+package tools
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// Answer.Failed tells an error answer from a file that merely starts with
+// "Error: " (the loop emits the "tool" event only for a call that worked).
+func TestAnswerFailedIsTheErrorNotTheText(t *testing.T) {
+	workspace := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspace, "log.txt"), []byte("Error: in the file itself\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := NewSandbox(workspace, "", false, "")
+	ok := s.Call("read_file", map[string]any{"path": "log.txt"})
+	if !ok.Handled || ok.Failed {
+		t.Fatalf("a file starting with Error: is no failure: %+v", ok)
+	}
+	missing := s.Call("read_file", map[string]any{"path": "missing.txt"})
+	if !missing.Failed || missing.Text[:7] != "Error: " {
+		t.Fatalf("a missing file is a failure: %+v", missing)
+	}
+}

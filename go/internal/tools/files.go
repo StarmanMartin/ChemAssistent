@@ -659,6 +659,7 @@ type Answer struct {
 	Image   *documents.Image // view_page: the picture to send after the round's tool answers
 	Path    string           // view_page: the resolved file
 	Handled bool             // false: not one of the file tools
+	Failed  bool             // the tool answered with an error (Python raised; no "tool" event then)
 }
 
 // Call runs read_file, grep, list_files or view_page the way agent.py's
@@ -711,6 +712,7 @@ func (s *Sandbox) Call(name string, args map[string]any) Answer {
 	if err != nil {
 		answer.Text = "Error: " + err.Error()
 		answer.Image = nil
+		answer.Failed = true
 		return answer
 	}
 	answer.Text = text
