@@ -523,8 +523,7 @@ func (c *ChatPanel) Replay(items []replay.Item) {
 	c.answer = nil
 	c.earlier = append([]replay.Item(nil), items...)
 	c.showEarlier()
-	c.AddNote("Continued from the history. Earlier results are not shown in the Results panel.",
-		"document-open-recent-symbolic", "")
+	// The "Continued from the history" note is app.Conversation's Note event, not the panel's.
 }
 
 // showEarlier shows the next chunk of c.earlier above what is shown (below the button).
