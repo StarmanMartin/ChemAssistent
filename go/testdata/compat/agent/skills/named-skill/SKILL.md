@@ -1,0 +1,4 @@
+---
+name: named-skill
+---
+body
