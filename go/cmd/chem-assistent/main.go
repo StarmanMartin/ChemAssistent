@@ -36,6 +36,10 @@ func main() {
 
 	forceX11()
 	gtk.Init(nil)
+	if *settingsFlag { // settings_cmd.go: an ordinary window, the settings do not use the dark theme
+		runSettings()
+		return
+	}
 	if err := ui.ApplyTheme(); err != nil {
 		log.Printf("theme: %v", err)
 	}
@@ -75,6 +79,7 @@ func (s *shell) options() ui.Options {
 		NewResults:        s.results,
 		Source:            s.source,
 		OnNewConversation: s.showPrompt,
+		OpenSettings:      func() { openSettings(nil) },
 		OnResume: func(id string) {
 			s.showPrompt()
 			s.win.Resume(id)
