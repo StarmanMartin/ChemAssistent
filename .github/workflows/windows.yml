@@ -15,6 +15,9 @@ on:
       - "uninstall.ps1"
       - "windows/**"
       - ".github/workflows/windows.yml"
+      # The Go migration (dev/go-migration.md) does not change the Python bundle.
+      - "!spike/**"
+      - "!go/**"
   workflow_dispatch:
   schedule:
     # Weekly, so the bundle picks up changes of the dependencies.
