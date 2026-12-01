@@ -1,0 +1,5 @@
+{
+  "conv-1": "- job-000002 (A long calculation ü): done (47481 d 23 h); its report was delivered\n- job-000004 (A long calculation ü): failed (47481 d 23 h); cannot check it: connection refused; its report is on its way\n- job-000005 (A long calculation ü): cancelled (3 min); its report is on its way\n- job-000006 (A long calculation ü): lost (8 min); its report is on its way",
+  "conv-2": "This conversation has no background jobs.",
+  "none": "This conversation has no background jobs."
+}

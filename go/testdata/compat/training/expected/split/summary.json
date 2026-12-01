@@ -1,0 +1,30 @@
+{
+  "conversations": 36,
+  "kto": {
+    "test": 3,
+    "train": 15,
+    "validation": 8
+  },
+  "preference": {
+    "test": 1,
+    "train": 1,
+    "validation": 2
+  },
+  "redacted": 0,
+  "replacements": 9,
+  "sft": {
+    "test": 3,
+    "train": 15,
+    "validation": 5
+  },
+  "skipped": {
+    "duplicate": 3,
+    "empty": 1,
+    "format": 2,
+    "no_done_turn": 2,
+    "unreadable": 3,
+    "unresolved_failure": 2
+  },
+  "text": "23 of 36 conversations used; skipped: 3 duplicate, 1 empty, 2 format, 2 no_done_turn, 3 unreadable, 2 unresolved_failure; sft: 23; preference: 4; kto: 26; 9 items scrubbed.",
+  "used": 23
+}

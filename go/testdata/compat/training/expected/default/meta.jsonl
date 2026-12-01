@@ -1,0 +1,36 @@
+{"id": "abandoned", "used": true, "skipped": null, "meta": {"agent": "api"}}
+{"id": "bad-args", "used": false, "skipped": "format", "meta": {"agent": "api"}}
+{"id": "bulk-00", "used": true, "skipped": null, "meta": {"agent": "api"}}
+{"id": "bulk-01", "used": true, "skipped": null, "meta": {"agent": "api"}}
+{"id": "bulk-02", "used": true, "skipped": null, "meta": {"agent": "api"}}
+{"id": "bulk-03", "used": true, "skipped": null, "meta": {"agent": "api"}}
+{"id": "bulk-04", "used": true, "skipped": null, "meta": {"agent": "api"}}
+{"id": "bulk-05", "used": true, "skipped": null, "meta": {"agent": "api"}}
+{"id": "bulk-06", "used": true, "skipped": null, "meta": {"agent": "api"}}
+{"id": "bulk-07", "used": true, "skipped": null, "meta": {"agent": "api"}}
+{"id": "bulk-08", "used": true, "skipped": null, "meta": {"agent": "api"}}
+{"id": "bulk-09", "used": true, "skipped": null, "meta": {"agent": "api"}}
+{"id": "bulk-10", "used": true, "skipped": null, "meta": {"agent": "api"}}
+{"id": "bulk-11", "used": true, "skipped": null, "meta": {"agent": "api"}}
+{"id": "dup-a", "used": true, "skipped": null, "meta": {"agent": "api"}}
+{"id": "dup-b", "used": false, "skipped": "duplicate", "meta": {"agent": "api"}}
+{"id": "edited-nonmatching-note", "used": true, "skipped": null, "meta": {"agent": "api"}}
+{"id": "edited", "used": true, "skipped": null, "meta": {"agent": "api"}}
+{"id": "empty", "used": false, "skipped": "empty", "meta": {"agent": "api"}}
+{"id": "fixed", "used": true, "skipped": null, "meta": {"agent": "api"}}
+{"id": "junk", "used": false, "skipped": "unreadable", "meta": {}}
+{"id": "magic", "used": true, "skipped": null, "meta": {"agent": "api"}}
+{"id": "nooutcome", "used": false, "skipped": "no_done_turn", "meta": {"agent": "api"}}
+{"id": "old", "used": false, "skipped": "unreadable", "meta": {}}
+{"id": "other-tool", "used": false, "skipped": "unresolved_failure", "meta": {"agent": "api"}}
+{"id": "ratings", "used": true, "skipped": null, "meta": {"agent": "api"}}
+{"id": "reasoning", "used": true, "skipped": null, "meta": {"agent": "api"}}
+{"id": "rejected-then-ok", "used": true, "skipped": null, "meta": {"agent": "api"}}
+{"id": "running", "used": false, "skipped": "no_done_turn", "meta": {"agent": "api"}}
+{"id": "scrub", "used": true, "skipped": null, "meta": {"agent": "api", "who": "<user>@kit.edu", "n": 3, "f": 1.5}}
+{"id": "simple-1", "used": true, "skipped": null, "meta": {"agent": "api"}}
+{"id": "syntax", "used": false, "skipped": "format", "meta": {"agent": "api"}}
+{"id": "unresolved-late", "used": false, "skipped": "duplicate", "meta": {"agent": "api"}}
+{"id": "unresolved-only", "used": false, "skipped": "unresolved_failure", "meta": {"agent": "api"}}
+{"id": "weird-content", "used": false, "skipped": "duplicate", "meta": {"agent": "api"}}
+{"id": "weird", "used": false, "skipped": "unreadable", "meta": {}}

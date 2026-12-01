@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "id": "edited",
+  "created": 1796131497.7963576,
+  "updated": 1796131497.7963576,
+  "messages": [
+    {
+      "role": "system",
+      "content": "SYS {braces} \u00e4"
+    },
+    {
+      "role": "user",
+      "content": "q"
+    },
+    {
+      "role": "assistant",
+      "content": null,
+      "tool_calls": [
+        {
+          "id": "t1",
+          "type": "function",
+          "function": {
+            "name": "execute_python",
+            "arguments": "{\"purpose\": \"p\", \"code\": \"print(1)\", \"extra\": 1}"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "t1",
+      "content": "The user edited the code before running it. This code ran:\n```python\nprint(2)\n```\n\nThe code ran successfully."
+    },
+    {
+      "role": "assistant",
+      "content": "fin \u00fc"
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "execute_python"
+      }
+    }
+  ],
+  "events": {
+    "t1": {
+      "call_id": "t1",
+      "tool": "execute_python",
+      "target": "chemotion",
+      "purpose": "p",
+      "original_code": "print(1)",
+      "executed_code": "print(2)",
+      "decision": "edited",
+      "auto_mode": "",
+      "reject_reason": "",
+      "ok": true,
+      "error": "",
+      "duration_s": 0.5,
+      "at": 1796131497.796331
+    }
+  },
+  "ratings": {},
+  "turns": [
+    {
+      "outcome": "done",
+      "at": 1.0
+    }
+  ],
+  "meta": {
+    "agent": "api"
+  }
+}

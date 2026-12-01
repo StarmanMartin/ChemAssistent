@@ -1,0 +1,136 @@
+{
+  "version": 1,
+  "id": "rejected-then-ok",
+  "created": 1796131497.7967443,
+  "updated": 1796131497.7967443,
+  "messages": [
+    {
+      "role": "system",
+      "content": "SYS {braces} \u00e4"
+    },
+    {
+      "role": "user",
+      "content": "q"
+    },
+    {
+      "role": "assistant",
+      "content": "two",
+      "tool_calls": [
+        {
+          "id": "t1",
+          "type": "function",
+          "function": {
+            "name": "execute_python",
+            "arguments": "{\"purpose\": \"p\", \"code\": \"a = 1\"}"
+          }
+        },
+        {
+          "id": "t2",
+          "type": "function",
+          "function": {
+            "name": "execute_python",
+            "arguments": "{\"purpose\": \"p\", \"code\": \"b = 2\"}"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "t1",
+      "content": "The user rejected"
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "t2",
+      "content": "The code ran successfully."
+    },
+    {
+      "role": "assistant",
+      "content": null,
+      "tool_calls": [
+        {
+          "id": "t3",
+          "type": "function",
+          "function": {
+            "name": "execute_python",
+            "arguments": "{\"purpose\": \"p\", \"code\": \"a = 1\"}"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "t3",
+      "content": "The code ran successfully."
+    },
+    {
+      "role": "assistant",
+      "content": "ok"
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "execute_python"
+      }
+    }
+  ],
+  "events": {
+    "t1": {
+      "call_id": "t1",
+      "tool": "execute_python",
+      "target": "chemotion",
+      "purpose": "p",
+      "original_code": "a = 1",
+      "executed_code": "a = 1",
+      "decision": "rejected",
+      "auto_mode": "",
+      "reject_reason": "",
+      "ok": null,
+      "error": "",
+      "duration_s": 0.5,
+      "at": 1796131497.7967098
+    },
+    "t2": {
+      "call_id": "t2",
+      "tool": "execute_python",
+      "target": "chemotion",
+      "purpose": "p",
+      "original_code": "b = 2",
+      "executed_code": "b = 2",
+      "decision": "run",
+      "auto_mode": "",
+      "reject_reason": "",
+      "ok": true,
+      "error": "",
+      "duration_s": 0.5,
+      "at": 1796131497.7967145
+    },
+    "t3": {
+      "call_id": "t3",
+      "tool": "execute_python",
+      "target": "chemotion",
+      "purpose": "p",
+      "original_code": "a = 1",
+      "executed_code": "a = 1",
+      "decision": "run",
+      "auto_mode": "",
+      "reject_reason": "",
+      "ok": true,
+      "error": "",
+      "duration_s": 0.5,
+      "at": 1796131497.7967188
+    }
+  },
+  "ratings": {},
+  "turns": [
+    {
+      "outcome": "done",
+      "at": 1.0
+    }
+  ],
+  "meta": {
+    "agent": "api"
+  }
+}
