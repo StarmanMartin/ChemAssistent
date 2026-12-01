@@ -107,6 +107,8 @@ type ImageNote struct {
 type CardAdded struct {
 	Card    CardView
 	Present bool
+	// Handle is the card itself: the UI calls Run(code) / Reject(reason) / Cancel() on it.
+	Handle *Card
 }
 
 // CardChanged: the card's state, status or result changed (always the whole view).

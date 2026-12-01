@@ -755,7 +755,7 @@ func (c *Conversation) Execute(ctx context.Context, purpose, code, target, tool 
 	c.mu.Unlock()
 
 	removed := c.prune()
-	c.emit(CardAdded{Card: card.View(), Present: auto == ""})
+	c.emit(CardAdded{Card: card.View(), Present: auto == "", Handle: card})
 	for _, number := range removed {
 		c.emit(CardRemoved{number})
 	}
