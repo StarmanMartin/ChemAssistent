@@ -49,12 +49,14 @@ func TestFind(t *testing.T) {
 
 func TestChildEnv(t *testing.T) {
 	t.Setenv("PATH", "/usr/bin")
-	env := ChildEnv("/opt/x/bin/tool")
+	// An absolute path on every platform (/opt/... has no drive on Windows, so it is not absolute there).
+	program := filepath.Join(t.TempDir(), "bin", "tool")
+	env := ChildEnv(program)
 	count := 0
 	for _, kv := range env {
-		if strings.HasPrefix(kv, "PATH=") {
+		if strings.HasPrefix(strings.ToUpper(kv), "PATH=") {
 			count++
-			if !strings.HasPrefix(kv, "PATH="+filepath.Dir("/opt/x/bin/tool")+string(os.PathListSeparator)+"/usr/bin") {
+			if !strings.HasPrefix(kv, "PATH="+filepath.Dir(program)+string(os.PathListSeparator)+"/usr/bin") {
 				t.Fatalf("%q", kv)
 			}
 		}
