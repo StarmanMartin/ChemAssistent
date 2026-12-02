@@ -111,7 +111,7 @@ grep -q "^run -d --name chem-assistent-jupyter --restart unless-stopped -v chem-
 grep -q "JupyterLab did not start" /tmp/jup.log || fail "no warning although nothing answers"
 grep -q "\"jupyter_url\": \"http://127.0.0.1:8899/\"" "$CFG" || fail "jupyter_url not saved"
 grep -q "jupyter_token\": \"[0-9a-f]\{48\}\"" "$CFG" || fail "jupyter_token not saved (no keyring in the container: it stays in the file)"
-tok=$(sed -n 's/.*"jupyter_token": "\([0-9a-f]*\)".*/\1/p' "$CFG")
+tok=$(grep -o "jupyter_token\": \"[0-9a-f]*" "$CFG" | grep -o "[0-9a-f]*\$")
 [ -n "$tok" ] && ! grep -q "$tok" /tmp/docker.log || fail "the Jupyter token is on the docker command line"
 echo "--- self-test under Xvfb"
 xvfb-run -a "$APP/chem-assistent" self-test
@@ -131,7 +131,8 @@ echo "--- uninstall-go.sh"
 echo "FRESH OK"
 RUN
 chown tester /home/tester/run.sh
-su tester -c "bash /home/tester/run.sh"
+su tester -c "bash /home/tester/run.sh" | tee /tmp/run.out
+grep -qx "\(FRESH\|UPGRADE\) OK" /tmp/run.out || { echo "FAIL: the case did not reach its OK line"; exit 1; }
 '
 }
 
@@ -193,7 +194,8 @@ grep -q "share/chem-assistent/.venv/bin/python" "$UNIT" || fail "python unit not
 echo "UPGRADE OK"
 RUN
 chown tester /home/tester/run.sh /home/tester/seed.py
-su tester -c "bash /home/tester/run.sh"
+su tester -c "bash /home/tester/run.sh" | tee /tmp/run.out
+grep -qx "\(FRESH\|UPGRADE\) OK" /tmp/run.out || { echo "FAIL: the case did not reach its OK line"; exit 1; }
 '
 }
 
