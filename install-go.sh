@@ -5,7 +5,7 @@
 # One file is enough:
 #   curl -fsSL https://raw.githubusercontent.com/StarmanMartin/ChemAssistent/main/install-go.sh | bash
 #
-#   install-go.sh [--package TARBALL] [--no-apt] [--no-start]
+#   install-go.sh [--package TARBALL] [--no-apt] [--no-start] [--with-jupyter]
 #
 # CHEM_ASSISTENT_REF   release to install: the GitHub release "go-<ref>" (default main; a "/" in a
 #                      branch name becomes "-"); CHEM_ASSISTENT_REPO = owner/name of the repository
@@ -15,6 +15,8 @@
 #                      .sha256 next to it is checked when there is one)
 # --no-apt             do not install system packages (containers, other distributions)
 # --no-start           do not enable/start the systemd user service
+# --with-jupyter       also set up a local JupyterLab in a Docker/Podman container (needs one of them;
+#                      without it only says how to install one) and enter it in the settings
 #
 # Both versions share the config, keyring, history, lessons and jobs, so only one runs at a time: this
 # stops and disables the Python app's service and takes over the unit name chem-assistent.service.
@@ -52,12 +54,13 @@ work=""
 # Everything runs inside main, called on the last line, so that bash has read the whole script before it
 # starts (it may come through a pipe).
 main() {
-  local package="" use_apt=1 start=1
+  local package="" use_apt=1 start=1 with_jupyter=0
   while (($#)); do
     case "$1" in
       --package) package="${2:?--package needs a file}"; shift 2 ;;
       --no-apt) use_apt=0; shift ;;
       --no-start) start=0; shift ;;
+      --with-jupyter) with_jupyter=1; shift ;;
       -h|--help) sed -n '2,22p' "${BASH_SOURCE[0]:-$0}" | sed 's/^# \{0,1\}//'; return 0 ;;
       *) echo "unknown option: $1" >&2; return 2 ;;
     esac
@@ -165,6 +168,19 @@ main() {
     export KI_TOOLBOX_API_KEY
   fi
   with_terminal "$APP_DIR/chem-assistent" setup-ai
+
+  # --- Optional local JupyterLab (T17) --------------------------------------------------------
+  if ((with_jupyter)); then
+    if command -v docker >/dev/null 2>&1 || command -v podman >/dev/null 2>&1; then
+      echo "Setting up JupyterLab in a container (the first start downloads about 1 GB) ..."
+      "$APP_DIR/chem-assistent" jupyter-container start \
+        || echo "Warning: JupyterLab did not start; try later: $APP_DIR/chem-assistent jupyter-container start" >&2
+    else
+      echo "No Docker or Podman found, so no local JupyterLab was set up."
+      echo "Install one (sudo apt install docker.io, or sudo apt install podman), then run:"
+      echo "  $APP_DIR/chem-assistent jupyter-container start"
+    fi
+  fi
 
   # --- Menu entries and icons -----------------------------------------------------------------
   # .desktop files do not expand ~ or variables, so fill in the absolute path.
