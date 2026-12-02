@@ -11,7 +11,7 @@
 // Transports: stdio (a program: `npx -y <package>`, `uvx <package>`,
 // `docker run -i --rm <image>`, ...) and Streamable HTTP (a URL). The old
 // HTTP+SSE transport and OAuth are not supported (a token goes into headers).
-// os/exec is used here (stdio servers) and in cliagent only.
+// os/exec is used here (stdio servers), in cliagent and (exec.LookPath) in progs.
 package mcp
 
 import (
