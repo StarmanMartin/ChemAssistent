@@ -479,6 +479,42 @@ LGPL/GPL components. Its contact is `SOURCE_CONTACT` in
 `windows\licenses.py`, for now a placeholder (the build warns about it):
 fill it in before distributing builds.
 
+## Try the Go app (preview)
+
+The app is being ported to Go (one program, no Python on your computer: all Python runs in a
+JupyterLab kernel). The normal installers above still install the Python app; the Go app is opt-in
+for testers. Both use the same settings, keyring, conversations and lessons, so you can switch back
+and forth; only one of them runs at a time.
+
+Linux:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/StarmanMartin/ChemAssistent/main/install-go.sh | bash
+# with the app's own JupyterLab container (Docker or Podman):
+curl -fsSL https://raw.githubusercontent.com/StarmanMartin/ChemAssistent/main/install-go.sh | bash -s -- --with-jupyter
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/StarmanMartin/ChemAssistent/main/install-go.ps1 | iex
+```
+
+Back to the Python app: run its installer again (`install.sh` / `install.ps1`). Remove the Go app
+with `uninstall-go.sh` / `uninstall-go.ps1`; settings and secrets stay.
+
+**The Go app needs a JupyterLab** — it runs the Chemotion code there. The JupyterLab's default kernel
+(`python3`) must run **Python 3.14** (chemotion_api requires it). If yours runs an older Python, give it
+a Python 3.14 kernel, or let the app run its own JupyterLab in a container:
+
+```bash
+chem-assistent jupyter-container start    # stop | status | remove [--volume]
+```
+
+It builds a small image once (the official Jupyter image plus a Python 3.14 kernel; about 1.5 GB
+download), listens on `127.0.0.1:8899` only, and writes the URL and a fresh token into the settings.
+`chem-assistent self-test` checks the installation.
+
 ## Configuration
 
 `~/.config/chem-assistent/config.json` (mode `0600`):
