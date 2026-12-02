@@ -568,8 +568,12 @@ func TestCloseEndsAServerThatIgnoresItsInput(t *testing.T) {
 	var pid, child int
 	fmt.Sscan(pidText.Text, &pid)
 	fmt.Sscan(childText.Text, &child)
+	// Both must be running before Close; on a loaded CI runner the fresh child may need a moment.
+	for deadline := time.Now().Add(2 * time.Second); !(alive(pid) && alive(child)) && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
 	if pid <= 0 || child <= 0 || !alive(pid) || !alive(child) {
-		t.Fatalf("pid %d child %d", pid, child)
+		t.Fatalf("pid %d (alive %v) child %d (alive %v)", pid, alive(pid), child, alive(child))
 	}
 	started := time.Now()
 	server.Close()
