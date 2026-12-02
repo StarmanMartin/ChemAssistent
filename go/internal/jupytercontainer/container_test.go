@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -21,7 +22,8 @@ import (
 )
 
 // fakeEngine is a shell script standing in for docker/podman: it logs its arguments, answers
-// `container inspect` from inspect.json (else "No such container") and succeeds for everything else.
+// `container inspect` from inspect.json (else "No such container"), `image inspect` only after a
+// `build` (whose stdin, the Dockerfile, goes to dockerfile.log) and succeeds for everything else.
 type fakeEngine struct {
 	dir  string
 	path string
@@ -33,6 +35,16 @@ func newEngine(t *testing.T, name string) *fakeEngine {
 	script := `#!/bin/sh
 echo "$*" >> "` + dir + `/argv.log"
 echo "$JUPYTER_TOKEN" >> "` + dir + `/token.log"
+if [ "$1 $2" = "image inspect" ]; then
+  [ -f "` + dir + `/image.ok" ] && exit 0
+  echo "Error: No such image: $3" >&2
+  exit 1
+fi
+if [ "$1" = "build" ]; then
+  cat > "` + dir + `/dockerfile.log"
+  touch "` + dir + `/image.ok"
+  exit 0
+fi
 if [ "$1 $2" = "container inspect" ]; then
   if [ -f "` + dir + `/inspect.json" ]; then cat "` + dir + `/inspect.json"; exit 0; fi
   echo "Error: No such container: $3" >&2
@@ -129,20 +141,20 @@ func opts(e *fakeEngine, name string) (Options, *bytes.Buffer) {
 
 func TestRunArgsPerOS(t *testing.T) {
 	linux := strings.Join(RunArgs("linux", "img", 8899), " ")
-	want := "run -d --name chem-assistent-jupyter --restart unless-stopped -v chem-assistent-jupyter:/home/jovyan/work -e JUPYTER_TOKEN --network host img " +
+	want := "run -d --name chem-assistent-jupyter --restart unless-stopped -v chem-assistent-jupyter:/home/jovyan/work -e JUPYTER_TOKEN --network host img start-notebook.py " +
 		"--ServerApp.root_dir=/home/jovyan/work --ServerApp.allow_remote_access=False --ServerApp.ip=127.0.0.1 --ServerApp.port=8899"
 	if linux != want {
 		t.Errorf("linux:\n got %s\nwant %s", linux, want)
 	}
 	for _, goos := range []string{"windows", "darwin"} {
 		got := strings.Join(RunArgs(goos, "img", 8899), " ")
-		want := "run -d --name chem-assistent-jupyter --restart unless-stopped -v chem-assistent-jupyter:/home/jovyan/work -e JUPYTER_TOKEN -p 127.0.0.1:8899:8888 img " +
+		want := "run -d --name chem-assistent-jupyter --restart unless-stopped -v chem-assistent-jupyter:/home/jovyan/work -e JUPYTER_TOKEN -p 127.0.0.1:8899:8888 img start-notebook.py " +
 			"--ServerApp.root_dir=/home/jovyan/work --ServerApp.allow_remote_access=False"
 		if got != want {
 			t.Errorf("%s:\n got %s\nwant %s", goos, got, want)
 		}
 	}
-	if !strings.Contains(Image, "@sha256:") {
+	if !strings.Contains(BaseImage, "@sha256:") {
 		t.Error("the image is not pinned by digest")
 	}
 }
@@ -159,16 +171,23 @@ func TestStartNewContainerBothEngines(t *testing.T) {
 				t.Fatal(err)
 			}
 			calls := e.calls(t)
-			if len(calls) != 2 || calls[0] != "container inspect chem-assistent-jupyter" {
+			image := LocalImage()
+			if len(calls) != 4 || calls[0] != "container inspect chem-assistent-jupyter" ||
+				calls[1] != "image inspect "+image || calls[2] != "build -t "+image+" -" {
 				t.Fatalf("calls: %q", calls)
 			}
-			if want := strings.Join(RunArgs("linux", Image, port), " "); calls[1] != want {
-				t.Errorf("run:\n got %s\nwant %s", calls[1], want)
+			if want := strings.Join(RunArgs("linux", image, port), " "); calls[3] != want {
+				t.Errorf("run:\n got %s\nwant %s", calls[3], want)
+			}
+			dockerfile, _ := os.ReadFile(filepath.Join(e.dir, "dockerfile.log"))
+			if string(dockerfile) != Dockerfile || !strings.HasPrefix(Dockerfile, "FROM "+BaseImage+"\n") ||
+				!strings.Contains(Dockerfile, "python=3.14") || !strings.Contains(Dockerfile, "--name python3") {
+				t.Errorf("build got the Dockerfile %q", dockerfile)
 			}
 			if strings.Contains(strings.Join(calls, "\n"), fixedToken) {
 				t.Error("the token is in an argument list")
 			}
-			if tk := e.tokens(t); tk[1] != fixedToken {
+			if tk := e.tokens(t); len(tk) != 4 || tk[3] != fixedToken || tk[2] != "" {
 				t.Errorf("JUPYTER_TOKEN in the engine's environment: %q", tk)
 			}
 			raw := config.ReadRawConfig(config.Options{Retry: true})
@@ -197,7 +216,7 @@ func TestStartWindowsMapsPortAndNotes(t *testing.T) {
 	if err := Start(context.Background(), o); err != nil {
 		t.Fatal(err)
 	}
-	run := e.calls(t)[1]
+	run := e.calls(t)[3]
 	if !strings.Contains(run, fmt.Sprintf("-p 127.0.0.1:%d:8888", port)) || strings.Contains(run, "--network") {
 		t.Errorf("run: %s", run)
 	}
@@ -326,5 +345,37 @@ func TestEngineChoice(t *testing.T) {
 	o.Engine = "lxc"
 	if _, err := Status(context.Background(), o); err == nil {
 		t.Error("unknown engine accepted")
+	}
+}
+
+func TestLocalImageIsBuiltOnceAndAnImageFlagBuildsNothing(t *testing.T) {
+	setup(t)
+	e := newEngine(t, "docker")
+	if err := os.WriteFile(filepath.Join(e.dir, "image.ok"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	port := server(t, fixedToken)
+	o, _ := opts(e, "docker")
+	o.Port = port
+	if err := Start(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	if calls := e.calls(t); len(calls) != 3 || calls[1] != "image inspect "+LocalImage() || strings.HasPrefix(calls[2], "build") {
+		t.Fatalf("an existing image was built again: %q", calls)
+	}
+
+	setup(t)
+	e = newEngine(t, "docker")
+	o, _ = opts(e, "docker")
+	o.Port, o.Image = port, "mine:1"
+	if err := Start(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	calls := e.calls(t)
+	if len(calls) != 2 || !strings.Contains(calls[1], " mine:1 start-notebook.py ") {
+		t.Fatalf("--image: %q", calls)
+	}
+	if !regexp.MustCompile(`^chem-assistent-jupyter:[0-9a-f]{12}$`).MatchString(LocalImage()) {
+		t.Fatal(LocalImage())
 	}
 }

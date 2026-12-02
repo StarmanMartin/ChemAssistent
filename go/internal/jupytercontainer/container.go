@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -30,14 +31,19 @@ import (
 const (
 	// Name is the container's name and also the named volume's.
 	Name = "chem-assistent-jupyter"
-	// Image is quay.io/jupyter/minimal-notebook (Python 3.13 with pip, JupyterLab 4) of 2026-11-30,
+	// BaseImage is quay.io/jupyter/minimal-notebook (JupyterLab 4 on Python 3.13) of 2026-11-30,
 	// pinned by the digest of its multi-platform index (amd64 and arm64), so every install gets the
 	// same bits. Update both together (docker manifest inspect quay.io/jupyter/minimal-notebook:<tag>).
-	Image = "quay.io/jupyter/minimal-notebook:2026-11-30@sha256:a03102ca3d8ebd96984821404d769b46a69126997ae013de2af9242765c62342"
+	// The app runs LocalImage, built from it by Dockerfile.
+	BaseImage = "quay.io/jupyter/minimal-notebook:2026-11-30@sha256:a03102ca3d8ebd96984821404d769b46a69126997ae013de2af9242765c62342"
+	// ImageRepository is the local image's name; its tag is a hash of Dockerfile (LocalImage).
+	ImageRepository = "chem-assistent-jupyter"
 	// DefaultPort is the localhost port (not 8888: a JupyterLab of the user's own may use that).
 	DefaultPort = 8899
 	// WorkDir is where the volume is mounted and the server's root folder.
 	WorkDir = "/home/jovyan/work"
+	// StartCommand is the Jupyter Docker Stacks images' server start (their CMD).
+	StartCommand = "start-notebook.py"
 	// ContainerPort is the port inside the container when it is mapped (Windows, macOS).
 	ContainerPort = 8888
 	// WaitTimeout is how long start waits for the server to answer.
@@ -53,7 +59,7 @@ type Options struct {
 	Engine string
 	// Port is the localhost port (0 = DefaultPort, or the existing container's).
 	Port int
-	// Image replaces Image.
+	// Image replaces LocalImage (nothing is built then).
 	Image string
 	// Volume makes Remove delete the volume too.
 	Volume bool
@@ -124,8 +130,16 @@ func (r *runner) run(args ...string) (string, error) { return r.runEnv(nil, args
 // runEnv is run with extra environment variables for the engine process (a secret passed as
 // `-e NAME` takes its value from there, so it is not in any argument list).
 func (r *runner) runEnv(env []string, args ...string) (string, error) {
+	return r.runInput("", env, args...)
+}
+
+// runInput is runEnv with stdin (the Dockerfile of `build -t … -`).
+func (r *runner) runInput(stdin string, env []string, args ...string) (string, error) {
 	cmd := exec.CommandContext(r.ctx, r.program, args...)
 	cmd.Env = append(progs.ChildEnv(r.program), env...)
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
@@ -246,7 +260,9 @@ func RunArgs(goos, image string, port int) []string {
 	} else {
 		args = append(args, "-p", fmt.Sprintf("127.0.0.1:%d:%d", port, ContainerPort))
 	}
-	args = append(args, image)
+	// The image's own start command must come first: arguments after the image replace its CMD
+	// (start-notebook.py), and start.sh would try to exec "--ServerApp…" (found in the first real run).
+	args = append(args, image, StartCommand)
 	return append(args, server...)
 }
 
@@ -316,9 +332,12 @@ func Start(ctx context.Context, o Options) error {
 		}
 		image := o.Image
 		if image == "" {
-			image = Image
+			image = LocalImage()
+			if err := r.ensureImage(o, image); err != nil {
+				return err
+			}
 		}
-		o.say("Creating the container %s from %s (the first start downloads the image, about 1 GB) ...", Name, image)
+		o.say("Creating the container %s from %s ...", Name, image)
 		if _, err := r.runEnv([]string{tokenEnv + "=" + token}, RunArgs(o.goos(), image, port)...); err != nil {
 			return err
 		}
@@ -462,5 +481,35 @@ func Remove(ctx context.Context, o Options) error {
 		o.say("The volume %s (the analysis files) was kept; --volume deletes it.", Name)
 	}
 	o.say("The settings still name the JupyterLab URL; change them if you do not use it any more.")
+	return nil
+}
+
+// Dockerfile builds LocalImage: chemotion_api needs Python 3.14 and the Jupyter Docker Stacks images
+// have 3.13 (2026-11), so the default kernel "python3" gets its own conda-forge Python 3.14
+// environment; JupyterLab itself keeps running on the image's Python. Found in the first real run:
+// pip refused every chemotion_api release ("Requires-Python >=3.14").
+var Dockerfile = `FROM ` + BaseImage + `
+RUN mamba create -y -q -n kernel -c conda-forge python=3.14 ipykernel pip && \
+    /opt/conda/envs/kernel/bin/python -m ipykernel install --prefix /opt/conda --name python3 --display-name "Python 3 (ipykernel)" && \
+    mamba clean -a -y -q
+`
+
+// LocalImage is the image the container runs: ImageRepository tagged with the first 12 hex digits
+// of Dockerfile's SHA-256 (a changed Dockerfile is a new image; the old container keeps its own).
+func LocalImage() string {
+	sum := sha256.Sum256([]byte(Dockerfile))
+	return ImageRepository + ":" + hex.EncodeToString(sum[:6])
+}
+
+// ensureImage builds image from Dockerfile unless the engine has it (`image inspect`). The build
+// downloads BaseImage (about 1 GB) and conda-forge's Python once; the engine runs it, not the app.
+func (r *runner) ensureImage(o Options, image string) error {
+	if _, err := r.run("image", "inspect", image); err == nil {
+		return nil
+	}
+	o.say("Building the image %s from %s (once; downloads about 1.5 GB, takes a few minutes) ...", image, BaseImage)
+	if _, err := r.runInput(Dockerfile, nil, "build", "-t", image, "-"); err != nil {
+		return fmt.Errorf("building the image %s failed: %v", image, err)
+	}
 	return nil
 }

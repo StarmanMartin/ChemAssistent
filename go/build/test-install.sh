@@ -107,7 +107,7 @@ exit 0
 FAKE
 chmod +x "$HOME/fakebin/docker"
 PATH="$HOME/fakebin:$PATH" CHEMASSISTENT_JUPYTER_WAIT_S=3 /repo/install-go.sh --package "/pkg/$TARBALL" --with-jupyter > /tmp/jup.log 2>&1 || fail "install failed with fake docker"
-grep -q "^run -d --name chem-assistent-jupyter --restart unless-stopped -v chem-assistent-jupyter:/home/jovyan/work -e JUPYTER_TOKEN --network host quay.io/jupyter/minimal-notebook:.*@sha256:" /tmp/docker.log || fail "docker run argv: $(cat /tmp/docker.log)"
+grep -q "^run -d --name chem-assistent-jupyter --restart unless-stopped -v chem-assistent-jupyter:/home/jovyan/work -e JUPYTER_TOKEN --network host chem-assistent-jupyter:[0-9a-f]\{12\} start-notebook.py --ServerApp" /tmp/docker.log || fail "docker run argv: $(cat /tmp/docker.log)"
 grep -q "JupyterLab did not start" /tmp/jup.log || fail "no warning although nothing answers"
 grep -q "\"jupyter_url\": \"http://127.0.0.1:8899/\"" "$CFG" || fail "jupyter_url not saved"
 grep -q "jupyter_token\": \"[0-9a-f]\{48\}\"" "$CFG" || fail "jupyter_token not saved (no keyring in the container: it stays in the file)"
