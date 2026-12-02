@@ -106,6 +106,9 @@ func (n *Notifier) loop() {
 			}
 			switch sig.Name {
 			case iface + ".ActionInvoked":
+				if len(sig.Body) < 2 { // any client on the bus can send this signal
+					continue
+				}
 				key, _ := sig.Body[1].(string)
 				n.mu.Lock()
 				call := n.shown[id].actions[key]

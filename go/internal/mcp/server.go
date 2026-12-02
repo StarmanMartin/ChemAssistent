@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -225,10 +226,16 @@ func (s *Server) Close() {
 	if stdio {
 		select {
 		case <-done:
-			return
 		case <-time.After(closeGrace):
 			s.killNow() // npx and the node it started
+			<-done
 		}
+		if runtime.GOOS != "windows" {
+			// The program ended, but what it started may still run in its group (the node of npx,
+			// the python of uvx); harmless when the group is empty.
+			s.killNow()
+		}
+		return
 	}
 	<-done
 }
@@ -327,7 +334,9 @@ func (s *Server) stdioTransport() (sdk.Transport, error) {
 	cmd.WaitDelay = 2 * time.Second
 	ownGroup(cmd)
 	s.cmd = cmd
-	return &stdioTransport{server: s, inner: &sdk.CommandTransport{Command: cmd, TerminateDuration: 2 * time.Second}}, nil
+	// The SDK's own shutdown signals only the program itself (Windows: kills it); Close ends the whole
+	// tree after closeGrace, so the SDK must wait longer than that.
+	return &stdioTransport{server: s, inner: &sdk.CommandTransport{Command: cmd, TerminateDuration: 2 * closeGrace}}, nil
 }
 
 // stdioTransport is sdk.CommandTransport that tells the server its process id.

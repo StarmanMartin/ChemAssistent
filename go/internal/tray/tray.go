@@ -11,6 +11,7 @@
 package tray
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -100,6 +101,7 @@ type Tray struct {
 
 	mu         sync.Mutex
 	items      []Item
+	idBase     int32 // the id before the first entry; SetMenu moves it past the old entries
 	revision   uint32
 	registered bool
 	closed     bool
@@ -190,9 +192,14 @@ func New(conn *dbus.Conn, opts Options) (*Tray, error) {
 	return t, nil
 }
 
+// registerTimeout bounds the call to the watcher (New runs on the UI thread before the main loop).
+const registerTimeout = 5 * time.Second
+
 // register announces the item to the watcher; harmless when there is none.
 func (t *Tray) register() {
-	call := t.conn.Object(watcherName, watcherPath).Call(watcherIface+".RegisterStatusNotifierItem", 0, t.name)
+	ctx, cancel := context.WithTimeout(context.Background(), registerTimeout)
+	defer cancel()
+	call := t.conn.Object(watcherName, watcherPath).CallWithContext(ctx, watcherIface+".RegisterStatusNotifierItem", 0, t.name)
 	if call.Err != nil {
 		return
 	}
@@ -248,6 +255,9 @@ func (t *Tray) SetMenu(items []Item) {
 		t.mu.Unlock()
 		return
 	}
+	// New ids for the new entries: a click the host sends from the old layout must find nothing,
+	// never the entry that now sits at that position (it could be Quit).
+	t.idBase += int32(len(t.items))
 	t.items = append([]Item(nil), items...)
 	t.revision++
 	rev := t.revision
@@ -291,10 +301,11 @@ func (t *Tray) Close() {
 func (t *Tray) item(id int32) (Item, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if id < 1 || int(id) > len(t.items) {
+	index := int(id - t.idBase - 1)
+	if index < 0 || index >= len(t.items) {
 		return Item{}, false
 	}
-	return t.items[id-1], true
+	return t.items[index], true
 }
 
 func (t *Tray) menuProps(it Item) map[string]dbus.Variant {
@@ -345,17 +356,19 @@ func (m *menuMethods) GetLayout(parent, depth int32, names []string) (uint32, la
 	m.t.mu.Lock()
 	rev := m.t.revision
 	items := append([]Item(nil), m.t.items...)
+	base := m.t.idBase
 	m.t.mu.Unlock()
 	root := layout{ID: 0, Props: map[string]dbus.Variant{"children-display": dbus.MakeVariant("submenu")}, Children: []dbus.Variant{}}
 	if parent != 0 {
-		if int(parent) > len(items) || parent < 1 {
+		index := int(parent - base - 1)
+		if index < 0 || index >= len(items) {
 			return rev, layout{}, dbus.MakeFailedError(fmt.Errorf("no menu item %d", parent))
 		}
-		return rev, layout{ID: parent, Props: filterProps(m.t.menuProps(items[parent-1]), names), Children: []dbus.Variant{}}, nil
+		return rev, layout{ID: parent, Props: filterProps(m.t.menuProps(items[index]), names), Children: []dbus.Variant{}}, nil
 	}
 	if depth != 0 {
 		for i, it := range items {
-			root.Children = append(root.Children, dbus.MakeVariant(layout{ID: int32(i + 1),
+			root.Children = append(root.Children, dbus.MakeVariant(layout{ID: base + int32(i) + 1,
 				Props: filterProps(m.t.menuProps(it), names), Children: []dbus.Variant{}}))
 		}
 	}

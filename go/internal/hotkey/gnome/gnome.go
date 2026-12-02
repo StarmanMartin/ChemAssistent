@@ -4,6 +4,12 @@
 // GNOME shortcuts are unavailable.
 package gnome
 
+import (
+	"errors"
+	"os"
+	"testing"
+)
+
 import "strings"
 
 const (
@@ -29,11 +35,29 @@ type State struct {
 // that runs command (see hotkey.Command); an empty accelerator removes it.
 // problem is a message for the log (nothing to do on this desktop), err a real failure.
 func Register(accelerator, command string) (problem string, err error) {
+	if err := testGuard(); err != nil {
+		return "", err
+	}
 	return register(accelerator, command)
 }
 
 // Unregister removes the shortcut (the uninstaller).
-func Unregister() (problem string, err error) { return register("", "") }
+func Unregister() (problem string, err error) {
+	if err := testGuard(); err != nil {
+		return "", err
+	}
+	return register("", "")
+}
+
+// testGuard keeps every test binary off the user's real GNOME settings: whoever calls Register or
+// Unregister from a test (the app, the settings, the cmd wiring), it works only with the in-memory
+// GSettings backend.
+func testGuard() error {
+	if testing.Testing() && os.Getenv("GSETTINGS_BACKEND") != "memory" {
+		return errors.New("tests may change the GNOME shortcut only with GSETTINGS_BACKEND=memory")
+	}
+	return nil
+}
 
 // Read returns the current state; ok is false without the GNOME schemas.
 func Read() (State, bool) { return read() }

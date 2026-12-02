@@ -230,7 +230,15 @@ func TestTrayOnPrivateBus(t *testing.T) {
 	if rev != 2 || len(children) != 2 || children[1].Props["label"].Value() != "Job done: x – continue…" {
 		t.Errorf("new layout %d %v", rev, children)
 	}
-	menu.Call(menuIface+".Event", 0, int32(2), "clicked", dbus.MakeVariant(""), uint32(0))
+	// The new entries have new ids: a click from the old layout (id 2 was "New conversation") finds
+	// nothing instead of the entry now at that position.
+	if call := menu.Call(menuIface+".Event", 0, int32(2), "clicked", dbus.MakeVariant(""), uint32(0)); call.Err == nil {
+		t.Error("a stale id from the old layout was accepted")
+	}
+	if children[1].ID <= 5 {
+		t.Errorf("the new entry reuses an old id: %d", children[1].ID)
+	}
+	menu.Call(menuIface+".Event", 0, children[1].ID, "clicked", dbus.MakeVariant(""), uint32(0))
 	got(t, c[0], "new item click")
 
 	tr.SetTooltip("2 jobs")

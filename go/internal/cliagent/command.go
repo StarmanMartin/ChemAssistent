@@ -94,8 +94,15 @@ func CheckCommand(agent, command string) (string, error) {
 	cmd := exec.CommandContext(ctx, program, "--version")
 	cmd.Env = ChildEnv(program)
 	hideWindow(cmd)
-	out, err := cmd.CombinedOutput()
-	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(string(out), "\r", "")), "\n")
+	var stdout, stderr strings.Builder
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	cmd.WaitDelay = 2 * time.Second // a .cmd shim's node may keep the pipes open after the kill
+	err := cmd.Run()
+	out := stdout.String() // Python: done.stdout or done.stderr (a warning on stderr is not the version)
+	if out == "" {
+		out = stderr.String()
+	}
+	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(out, "\r", "")), "\n")
 	last := lines[len(lines)-1]
 	if err != nil {
 		if ctx.Err() != nil {

@@ -328,6 +328,35 @@ func TestTrayAndNotificationsOnAPrivateBus(t *testing.T) {
 			t.Fatal(call.Err)
 		}
 	}
+	// clickLabel clicks the entry with this label in the menu's current layout (ids change with every
+	// new menu, as a tray host sees them).
+	clickLabel := func(label string) {
+		t.Helper()
+		var rev uint32
+		var root struct {
+			ID       int32
+			Props    map[string]dbus.Variant
+			Children []dbus.Variant
+		}
+		if err := client.Object(service, "/MenuBar").Call("com.canonical.dbusmenu.GetLayout", 0, int32(0), int32(-1), []string{}).Store(&rev, &root); err != nil {
+			t.Fatal(err)
+		}
+		for _, child := range root.Children {
+			var item struct {
+				ID       int32
+				Props    map[string]dbus.Variant
+				Children []dbus.Variant
+			}
+			if err := dbus.Store([]any{child.Value()}, &item); err != nil {
+				t.Fatal(err)
+			}
+			if v, ok := item.Props["label"]; ok && v.Value() == label {
+				click(item.ID)
+				return
+			}
+		}
+		t.Fatalf("no menu entry %q", label)
+	}
 	click(1)
 	click(2)
 	rec.waitFor(t, "show")
@@ -337,11 +366,11 @@ func TestTrayAndNotificationsOnAPrivateBus(t *testing.T) {
 	}
 	// a finished job: its entry appears in the menu, clicking it opens the conversation
 	d.HandleAppEvent(JobItems{Items: []MenuItem{{Separator: true}, {Label: "Job done: opt – continue…", Conversation: "conv-9"}}})
-	click(4)
+	clickLabel("Job done: opt – continue…")
 	rec.waitFor(t, "open conv-9")
-	click(6)
+	clickLabel(MenuSettings)
 	rec.waitFor(t, "settings")
-	click(7)
+	clickLabel(MenuQuit)
 	rec.waitFor(t, "quit")
 
 	// notifications: not for the open conversation while its window has the focus
