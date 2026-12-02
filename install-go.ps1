@@ -12,7 +12,9 @@
 # history, lessons and jobs are shared by both apps and stay untouched; the Python app's folder stays
 # where it is. To switch back, run install.ps1 again.
 #
-#   powershell -ExecutionPolicy Bypass -File install-go.ps1 [-Package <zip>] [-NoAutostart]
+#   powershell -ExecutionPolicy Bypass -File install-go.ps1 [-Package <zip>] [-NoAutostart] [-WithJupyter]
+#   -WithJupyter also sets up a local JupyterLab in a Docker/Podman container (without one it only
+#   says how to install it)
 #
 # One file is enough, e.g. in PowerShell
 #   irm https://raw.githubusercontent.com/StarmanMartin/ChemAssistent/main/install-go.ps1 | iex
@@ -25,12 +27,13 @@
 
 param(
     [string]$Package = "",
-    [switch]$NoAutostart
+    [switch]$NoAutostart,
+    [switch]$WithJupyter
 )
 
 # A function, so the preferences below do not leak into the user's shell
 # when the script runs through iex.
-function Install-ChemAssistentGo([string]$Package, [bool]$NoAutostart) {
+function Install-ChemAssistentGo([string]$Package, [bool]$NoAutostart, [bool]$WithJupyter) {
     $ErrorActionPreference = "Stop"
     # Invoke-WebRequest of PowerShell 5.1 is very slow with a progress bar.
     $ProgressPreference = "SilentlyContinue"
@@ -165,6 +168,20 @@ function Install-ChemAssistentGo([string]$Package, [bool]$NoAutostart) {
         }
         if ($LASTEXITCODE -ne 0) { Write-Warning "Could not set up the AI endpoint in $ConfigFile." }
 
+        # --- Optional local JupyterLab (T17) -----------------------------------------------
+        if ($WithJupyter) {
+            if ((Get-Command docker -ErrorAction SilentlyContinue) -or (Get-Command podman -ErrorAction SilentlyContinue)) {
+                Write-Host "Setting up JupyterLab in a container (the first start downloads about 1 GB) ..."
+                & $ConsoleExe jupyter-container start
+                if ($LASTEXITCODE -ne 0) {
+                    Write-Warning "JupyterLab did not start; try later: `"$ConsoleExe`" jupyter-container start"
+                }
+            } else {
+                Write-Host "No Docker or Podman found, so no local JupyterLab was set up."
+                Write-Host "Install Docker Desktop or Podman, then run: `"$ConsoleExe`" jupyter-container start"
+            }
+        }
+
         # --- Shortcuts ----------------------------------------------------------------------
         # The same names as install.ps1 uses: the Go app takes them over, so a login starts one app.
         $Shell = New-Object -ComObject WScript.Shell
@@ -208,4 +225,4 @@ function Install-ChemAssistentGo([string]$Package, [bool]$NoAutostart) {
     }
 }
 
-Install-ChemAssistentGo -Package $Package -NoAutostart ([bool]$NoAutostart)
+Install-ChemAssistentGo -Package $Package -NoAutostart ([bool]$NoAutostart) -WithJupyter ([bool]$WithJupyter)

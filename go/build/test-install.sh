@@ -94,6 +94,25 @@ mkdir -p "$APP/workspace" && echo keep > "$APP/workspace/marker"
 /repo/install-go.sh --package "/pkg/$TARBALL" >/dev/null
 [ "$(cat "$APP/workspace/marker")" = keep ] || fail "workspace/ lost"
 grep -q "ki-test-key" "$CFG" || fail "config lost"
+echo "--- --with-jupyter without Docker/Podman: a hint, the install goes on"
+/repo/install-go.sh --package "/pkg/$TARBALL" --with-jupyter > /tmp/jup-none.log 2>&1 || fail "install failed without docker"
+grep -q "No Docker or Podman found" /tmp/jup-none.log || fail "no hint without docker"
+echo "--- --with-jupyter with a fake docker (records its arguments; no container is run)"
+mkdir -p "$HOME/fakebin"
+cat > "$HOME/fakebin/docker" <<"FAKE"
+#!/bin/sh
+echo "$*" >> /tmp/docker.log
+if [ "$1 $2" = "container inspect" ]; then echo "Error: No such container: $3" >&2; exit 1; fi
+exit 0
+FAKE
+chmod +x "$HOME/fakebin/docker"
+PATH="$HOME/fakebin:$PATH" CHEMASSISTENT_JUPYTER_WAIT_S=3 /repo/install-go.sh --package "/pkg/$TARBALL" --with-jupyter > /tmp/jup.log 2>&1 || fail "install failed with fake docker"
+grep -q "^run -d --name chem-assistent-jupyter --restart unless-stopped -v chem-assistent-jupyter:/home/jovyan/work -e JUPYTER_TOKEN --network host quay.io/jupyter/minimal-notebook:.*@sha256:" /tmp/docker.log || fail "docker run argv: $(cat /tmp/docker.log)"
+grep -q "JupyterLab did not start" /tmp/jup.log || fail "no warning although nothing answers"
+grep -q "\"jupyter_url\": \"http://127.0.0.1:8899/\"" "$CFG" || fail "jupyter_url not saved"
+grep -q "jupyter_token\": \"[0-9a-f]\{48\}\"" "$CFG" || fail "jupyter_token not saved (no keyring in the container: it stays in the file)"
+tok=$(grep -o "jupyter_token\": \"[0-9a-f]*" "$CFG" | grep -o "[0-9a-f]*\$")
+[ -n "$tok" ] && ! grep -q "$tok" /tmp/docker.log || fail "the Jupyter token is on the docker command line"
 echo "--- self-test under Xvfb"
 xvfb-run -a "$APP/chem-assistent" self-test
 xvfb-run -a "$APP/chem-assistent" self-test --json > /tmp/self.json
@@ -112,7 +131,8 @@ echo "--- uninstall-go.sh"
 echo "FRESH OK"
 RUN
 chown tester /home/tester/run.sh
-su tester -c "bash /home/tester/run.sh"
+su tester -c "bash /home/tester/run.sh" | tee /tmp/run.out
+grep -qx "\(FRESH\|UPGRADE\) OK" /tmp/run.out || { echo "FAIL: the case did not reach its OK line"; exit 1; }
 '
 }
 
@@ -174,7 +194,8 @@ grep -q "share/chem-assistent/.venv/bin/python" "$UNIT" || fail "python unit not
 echo "UPGRADE OK"
 RUN
 chown tester /home/tester/run.sh /home/tester/seed.py
-su tester -c "bash /home/tester/run.sh"
+su tester -c "bash /home/tester/run.sh" | tee /tmp/run.out
+grep -qx "\(FRESH\|UPGRADE\) OK" /tmp/run.out || { echo "FAIL: the case did not reach its OK line"; exit 1; }
 '
 }
 

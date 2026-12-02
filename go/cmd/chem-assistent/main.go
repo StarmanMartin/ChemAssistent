@@ -9,6 +9,7 @@
 //	chem-assistent mcp-bridge    # the MCP server the CLI agents start (mcp_bridge.py)
 //	chem-assistent self-test     # the installers' check of GTK, SourceView, keyring, pdfium, ipc ([--json])
 //	chem-assistent setup-ai      # the installers' AI endpoint setup (setup_ai.py)
+//	chem-assistent jupyter-container start|stop|status|remove   # optional local JupyterLab in Docker/Podman
 //
 // A second start of the app asks the running one to show the prompt (ipc "show") and exits. The running
 // app has the ipc server, the top-bar icon (StatusNotifierItem), notifications for ended jobs and the
@@ -60,6 +61,8 @@ func runSubcommand(args []string) (code int, ok bool) {
 		return runSelfTest(args[1:]), true
 	case "setup-ai": // setupai.go
 		return runSetupAI(), true
+	case "jupyter-container": // jupytercontainer.go
+		return runJupyterContainer(args[1:]), true
 	case "version", "--version":
 		fmt.Println("ChemAssistent", Version)
 		return 0, true
