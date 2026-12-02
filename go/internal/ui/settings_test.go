@@ -3,12 +3,14 @@ package ui
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -30,6 +32,35 @@ type settingsEnv struct {
 	folder     string
 	serverELN  string
 	installMsg string
+	app        *fakeApp
+}
+
+// fakeApp is the installed app: nothing real (no systemctl, no process) is touched.
+type fakeApp struct {
+	mu      sync.Mutex
+	running bool
+	err     error
+	calls   []string
+}
+
+func (f *fakeApp) IsRunning() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.running }
+func (f *fakeApp) Start() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "start")
+	if f.err == nil {
+		f.running = true
+	}
+	return f.err
+}
+func (f *fakeApp) Stop() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "stop")
+	if f.err == nil {
+		f.running = false
+	}
+	return f.err
 }
 
 // settingsIsolate: throwaway config, state, workspace and keyring (never the user's).
@@ -79,7 +110,9 @@ func newSettingsEnv(t *testing.T, modify func(*SettingsOptions)) *settingsEnv {
 	t.Helper()
 	gtkTest(t)
 	e := &settingsEnv{serverELN: "4.0.1", installMsg: "chemotionapi installed (fake)."}
+	e.app = &fakeApp{running: true}
 	opts := SettingsOptions{
+		App:          e.app,
 		Confirm:      func(title, detail string) bool { return e.confirmed },
 		ChooseFolder: func() string { return e.folder },
 		ListTags: func(ctx context.Context, token string) ([]string, error) {
@@ -563,8 +596,8 @@ func TestSettingsTokenLinksAndStubs(t *testing.T) {
 		o.OpenURL = func(u string) { opened = append(opened, u) }
 	})
 	e.opts.OpenURL("x")
-	if len(opened) != 1 || e.svcButton.GetSensitive() {
-		t.Fatal("service button must be a greyed-out stub")
+	if len(opened) != 1 {
+		t.Fatal("OpenURL")
 	}
 	raw, _ := json.Marshal(settingsform.FromData(e.data).Numbers)
 	if !strings.Contains(string(raw), `"restart_wait":15`) {
@@ -710,4 +743,38 @@ func TestSettingsCLICheckUsesTheHook(t *testing.T) {
 	e.command.SetText("x")
 	e.checkCommand()
 	pumpUntil(t, "the failure", func() bool { return lab(e.aiNote) == "nope" })
+}
+
+func svcLabel(e *settingsEnv) string { l, _ := e.svcButton.GetLabel(); return l }
+
+func TestStartStopAppButton(t *testing.T) {
+	settingsIsolate(t)
+	seedSettings(t)
+	e := newSettingsEnv(t, func(o *SettingsOptions) { o.NoStartup = true })
+	// The app runs: "Stop app".
+	pumpUntil(t, "the label", func() bool { return svcLabel(e) == "Stop app" })
+	e.svcButton.Emit("clicked", glib.TYPE_NONE)
+	pumpUntil(t, "stopped", func() bool { return e.Status() == "App stopped (it starts again at next login)." })
+	if svcLabel(e) != "Start app" || e.app.IsRunning() || !e.svcButton.GetSensitive() {
+		t.Fatalf("after stop: %q running %v", svcLabel(e), e.app.IsRunning())
+	}
+	e.svcButton.Emit("clicked", glib.TYPE_NONE)
+	pumpUntil(t, "started", func() bool { return e.Status() == "App started." })
+	if svcLabel(e) != "Stop app" {
+		t.Fatalf("after start: %q", svcLabel(e))
+	}
+	// A failure is shown with its text and the label follows the real state.
+	e.app.mu.Lock()
+	e.app.err = errors.New("Unit chem-assistent.service not found.")
+	e.app.mu.Unlock()
+	e.svcButton.Emit("clicked", glib.TYPE_NONE)
+	pumpUntil(t, "failed stop", func() bool {
+		return e.Status() == "Could not stop the app: Unit chem-assistent.service not found."
+	})
+	if svcLabel(e) != "Stop app" {
+		t.Fatalf("still running: %q", svcLabel(e))
+	}
+	if got := strings.Join(e.app.calls, ","); got != "stop,start,stop" {
+		t.Fatalf("calls %s", got)
+	}
 }

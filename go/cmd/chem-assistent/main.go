@@ -109,6 +109,8 @@ func main() {
 		return
 	}
 
+	stopRuntime, recoverPanic := startRuntime(runtime.GOOS) // Windows: app.log and the PID file
+	defer recoverPanic()
 	s := &shell{}
 	deps := app.Deps{LoadOptions: config.Options{MainThread: true}}
 	installCLIAgents(&deps)
@@ -148,6 +150,7 @@ func main() {
 	a.Close(5 * time.Second)
 	source.Close()                            // not deferred: os.Exit below skips deferred calls
 	ui.LayoutSaver.Flush(ui.SaveFlushSeconds) // its goroutine dies with the process
+	stopRuntime()
 	os.Exit(0)
 }
 

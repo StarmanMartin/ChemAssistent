@@ -13,6 +13,7 @@ import (
 
 	"github.com/StarmanMartin/ChemAssistent/go/internal/app"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/paths"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/tray"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/ui"
 )
 
@@ -32,9 +33,20 @@ func (s *shell) newDesktop(a *app.App) *app.Desktop {
 		WindowActive: func() bool {
 			return s.win != nil && !s.win.Closed() && s.win.GtkWindow().IsActive()
 		},
-		IconDir:  filepath.Join(paths.StateDir(), "icons"),
-		PanelSVG: ui.PanelIconSVG(), AppSVG: ui.AppIconSVG(),
+		StatusIcon: newStatusIcon,
+		IconDir:    filepath.Join(paths.StateDir(), "icons"),
+		PanelSVG:   ui.PanelIconSVG(), AppSVG: ui.AppIconSVG(),
 	})
+}
+
+// newStatusIcon is the Windows tray icon (called on the GTK thread; ui.StatusTray).
+func newStatusIcon(menu []tray.Item, onActivate func()) (func([]tray.Item), func(), error) {
+	t, err := ui.NewStatusTray(ui.StatusTrayOptions{Title: "ChemAssistent", Tooltip: "ChemAssistent: ask Chemotion",
+		OnActivate: onActivate, Menu: menu})
+	if err != nil {
+		return nil, nil, err
+	}
+	return t.SetMenu, t.Close, nil
 }
 
 // newConversation is ChemAssistentApp.new_conversation: close the open conversation; then the small
