@@ -91,7 +91,7 @@ func CheckCommand(agent, command string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, program, "--version")
+	cmd := progs.CommandContext(ctx, program, "--version")
 	cmd.Env = ChildEnv(program)
 	hideWindow(cmd)
 	var stdout, stderr strings.Builder

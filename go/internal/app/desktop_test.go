@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/StarmanMartin/ChemAssistent/go/internal/ipc"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/jobs"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/tray"
 )
 
 // socketConfig is an ipc server in a throwaway directory (never the real runtime dir).
@@ -394,5 +396,50 @@ func TestTrayAndNotificationsOnAPrivateBus(t *testing.T) {
 	if g["app"] != "chem-assistent" || g["summary"] != "Background job finished" || g["body"] != "Optimise" ||
 		!strings.HasSuffix(g["icon"].(string), "chem-assistent.svg") || len(g["actions"].([]string)) != 4 {
 		t.Fatalf("notification = %v", g)
+	}
+}
+
+func TestWindowsStatusIconTray(t *testing.T) {
+	goos = "windows" // the Windows branch of StartTray, with a fake icon instead of GTK
+	t.Cleanup(func() { goos = runtime.GOOS })
+	e, _, _ := newCLIEnv(t)
+	rec := &calls{}
+	var menu []tray.Item
+	var activate func()
+	closed := false
+	d := NewDesktop(DesktopOptions{App: e.app0(t), IconDir: t.TempDir(),
+		Main:       func(fn func()) { fn() },
+		ShowPrompt: func() { rec.add("show") }, OpenSettings: func() { rec.add("settings") },
+		Quit: func() { rec.add("quit") }, NewConversation: func(bool) { rec.add("new") },
+		StatusIcon: func(m []tray.Item, onActivate func()) (func([]tray.Item), func(), error) {
+			menu, activate = m, onActivate
+			return func(m []tray.Item) { menu = m }, func() { closed = true }, nil
+		},
+		Bus: func() (*dbus.Conn, error) { t.Fatal("the Windows tray must not use the session bus"); return nil, nil }})
+	if !d.StartTray() {
+		t.Fatal("no tray")
+	}
+	if d.Tray() != nil {
+		t.Fatal("no StatusNotifierItem on Windows")
+	}
+	activate() // a left click asks
+	menu[0].OnClick()
+	menu[len(menu)-2].OnClick()
+	menu[len(menu)-1].OnClick()
+	for _, want := range []string{"show", "settings", "quit"} {
+		rec.waitFor(t, want)
+	}
+	d.HandleAppEvent(JobItems{Items: []MenuItem{{Separator: true}, {Label: "2 background jobs running"}}})
+	if len(menu) != 7 || menu[3].Label != "2 background jobs running" {
+		t.Fatalf("menu not updated: %+v", menu)
+	}
+	d.Close()
+	if !closed {
+		t.Fatal("icon not removed")
+	}
+	// Without a function (a build without GTK) the prompt opens instead.
+	d = NewDesktop(DesktopOptions{App: e.app0(t), IconDir: t.TempDir()})
+	if d.StartTray() {
+		t.Fatal("tray without StatusIcon")
 	}
 }

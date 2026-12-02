@@ -77,7 +77,6 @@ const (
 	MCPNote       = "Changes apply to the next conversation after Save. Values of environment variables and headers (e.g. API keys) are saved in %s (readable only by you), not in the keyring. Commands like npx or uvx download the server on its first start."
 	InstallTip    = "Install the chemotionapi release for this Chemotion version on your JupyterLab server (in developer mode: any release) and rebuild the API reference for the assistant. Applies to the next snippet and the next conversation."
 	ServiceTip    = "Stops or starts the installed top-bar app. A copy started by hand is not affected."
-	ServiceStub   = "Not available in this version yet: the installed app comes with the installers."
 )
 
 // DetectDelayMS: the URL field paused this long, then the server's ELN version is read.

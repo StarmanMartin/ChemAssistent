@@ -22,6 +22,7 @@ import (
 	"github.com/StarmanMartin/ChemAssistent/go/internal/config"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/issues"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/paths"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/progs"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/tools"
 )
 
@@ -472,7 +473,7 @@ func (a *CliAgent) turn() error {
 	if info, err := os.Stat(a.workspace()); err != nil || !info.IsDir() {
 		return fmt.Errorf("The workspace folder %s is missing; reinstall the app.", a.workspace())
 	}
-	cmd := exec.Command(program, args...)
+	cmd := progs.Command(program, args...)
 	cmd.Dir = a.workspace()
 	cmd.Env = append(ChildEnv(program),
 		"MCP_TOOL_TIMEOUT="+strconv.Itoa(ToolTimeoutS*1000), // claude, in ms
@@ -554,12 +555,11 @@ func (a *CliAgent) turn() error {
 // instructionsInPrompt: a .cmd shim (npm on Windows) goes through cmd.exe,
 // whose 8191 character limit the instructions as an argument could break.
 func instructionsInPrompt(program string) bool {
-	if runtime.GOOS != "windows" {
-		return false
-	}
-	ext := strings.ToLower(filepath.Ext(program))
-	return ext == ".cmd" || ext == ".bat"
+	return goos == "windows" && progs.IsBatch(program)
 }
+
+// goos is runtime.GOOS (tests switch the platform).
+var goos = runtime.GOOS
 
 // bridge writes the session file and returns the bridge's command line.
 func (a *CliAgent) bridge(cfg config.Config, folder string) ([]string, error) {

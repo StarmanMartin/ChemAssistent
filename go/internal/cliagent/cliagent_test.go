@@ -655,3 +655,33 @@ func TestSessionFileRoundTrip(t *testing.T) {
 		t.Fatal("no error")
 	}
 }
+
+// A Windows .cmd shim (npm) gets the system prompt in the first message, not as an argument: cmd.exe's
+// 8191 character limit (cli_agent._instructions_in_prompt).
+func TestCodexInstructionsInThePromptForACmdShim(t *testing.T) {
+	goos = "windows"
+	t.Cleanup(func() { goos = runtime.GOOS })
+	for program, want := range map[string]bool{
+		`C:\Users\me\AppData\Roaming\npm\codex.cmd`: true, `C:\x\codex.BAT`: true, `C:\x\codex.exe`: false, "/usr/bin/codex": false,
+	} {
+		if instructionsInPrompt(program) != want {
+			t.Errorf("instructionsInPrompt(%q) != %v", program, want)
+		}
+	}
+	r := newRig(t, "codex", func(o *Options) { o.Config.Agent = "codex" })
+	folder := t.TempDir()
+	cmdArgs, err := r.agent.command(r.agent.opts.Config, `C:\npm\codex.cmd`, folder)
+	must(t, err)
+	if strings.Contains(strings.Join(cmdArgs, "\n"), "developer_instructions") {
+		t.Fatal("the instructions must not be an argument for a .cmd shim")
+	}
+	exeArgs, err := r.agent.command(r.agent.opts.Config, `C:\npm\codex.exe`, folder)
+	must(t, err)
+	if !strings.Contains(strings.Join(exeArgs, "\n"), "developer_instructions") {
+		t.Fatal("an .exe gets them as an argument")
+	}
+	goos = "linux"
+	if instructionsInPrompt(`x\codex.cmd`) {
+		t.Fatal("Unix has no shims")
+	}
+}
