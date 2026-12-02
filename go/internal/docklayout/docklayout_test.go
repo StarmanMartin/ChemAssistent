@@ -311,3 +311,25 @@ func TestLayoutThroughConfigFile(t *testing.T) {
 		t.Errorf("%+v != %+v", got, layout)
 	}
 }
+
+// A layout built in Go ([]string lists, as the dock hands it on before it is saved) normalizes like
+// one read from JSON ([]any lists).
+func TestNormalizeTakesStringLists(t *testing.T) {
+	saved := map[string]any{
+		"zones":  map[string]any{"left": []string{"details", "explorer"}},
+		"hidden": []string{"right"},
+	}
+	got := Normalize(saved, panels)
+	if z := got.Zones["left"]; len(z) != 2 || z[0] != "details" || z[1] != "explorer" {
+		t.Errorf("zones %v", got.Zones)
+	}
+	if len(got.Hidden) != 1 || got.Hidden[0] != "right" {
+		t.Errorf("hidden %v", got.Hidden)
+	}
+	// ConfigValue (what the dock's saver hands the next window) keeps the shown tab per zone.
+	saved["current"] = map[string]any{"left": "explorer"}
+	again := Normalize(Normalize(saved, panels).ConfigValue(), panels)
+	if again.Current["left"] != "explorer" {
+		t.Errorf("current %v", again.Current)
+	}
+}

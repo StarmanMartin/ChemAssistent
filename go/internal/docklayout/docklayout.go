@@ -93,8 +93,15 @@ func size(value any, def float64) float64 {
 }
 
 func asMap(value any) map[string]any {
-	if m, ok := value.(map[string]any); ok {
+	switch m := value.(type) {
+	case map[string]any:
 		return m
+	case map[string]string: // ConfigValue's "current", handed on in Go before it is saved
+		out := make(map[string]any, len(m))
+		for k, v := range m {
+			out[k] = v
+		}
+		return out
 	}
 	return map[string]any{}
 }
@@ -171,7 +178,7 @@ func Normalize(saved any, panels []Panel) Layout {
 	placed := map[string]bool{}
 	for _, zone := range Zones {
 		zones[zone] = []string{}
-		ids, _ := savedZones[zone].([]any)
+		ids := asList(savedZones[zone])
 		for _, item := range ids {
 			if id, ok := item.(string); ok && known[id] && !placed[id] {
 				zones[zone] = append(zones[zone], id)
@@ -193,7 +200,7 @@ func Normalize(saved any, panels []Panel) Layout {
 		}
 	}
 
-	savedHidden, _ := root["hidden"].([]any)
+	savedHidden := asList(root["hidden"])
 	hidden := []string{}
 	for _, zone := range Zones {
 		for _, item := range savedHidden {
@@ -292,4 +299,20 @@ func MeasurableSizes(shown map[string]bool) map[string]bool {
 		keys["right"] = true
 	}
 	return keys
+}
+
+// asList is a saved list as []any, whether it was read from JSON ([]any) or built in Go ([]string, as
+// the dock's own layout() returns before it is saved).
+func asList(v any) []any {
+	switch list := v.(type) {
+	case []any:
+		return list
+	case []string:
+		out := make([]any, len(list))
+		for i, item := range list {
+			out[i] = item
+		}
+		return out
+	}
+	return nil
 }

@@ -1,0 +1,1025 @@
+{
+ "results": [
+  {
+   "doc": "{\"url\": \"http://x/a\", \"name\": \"Ethanol\", \"short_label\": \"API-1\", \"tags\": [\"a\", \"b\"]}",
+   "events": [
+    {
+     "kind": "table",
+     "columns": [
+      "name",
+      "short_label",
+      "tags"
+     ],
+     "rows": [
+      [
+       "Ethanol",
+       "API-1",
+       "[\"a\", \"b\"]"
+      ]
+     ],
+     "urls": [
+      "http://x/a"
+     ]
+    }
+   ],
+   "copy": "{\n  \"url\": \"http://x/a\",\n  \"name\": \"Ethanol\",\n  \"short_label\": \"API-1\",\n  \"tags\": [\n    \"a\",\n    \"b\"\n  ]\n}",
+   "cells": [
+    "{\"url\": \"http://x/a\", \"name\": \"Ethanol\", \"short_label\": \"API-1\", \"tags\": [\"a\", \"b\"]}",
+    "http://x/a",
+    "Ethanol",
+    "API-1",
+    "[\"a\", \"b\"]"
+   ]
+  },
+  {
+   "doc": "[{\"id\": 1, \"name\": \"A\", \"url\": \"http://x/1\"}, {\"id\": 2, \"name\": \"B\", \"url\": \"http://x/2\", \"extra\": null}]",
+   "events": [
+    {
+     "kind": "table",
+     "columns": [
+      "id",
+      "name",
+      "extra"
+     ],
+     "rows": [
+      [
+       "1",
+       "A",
+       ""
+      ],
+      [
+       "2",
+       "B",
+       ""
+      ]
+     ],
+     "urls": [
+      "http://x/1",
+      "http://x/2"
+     ]
+    }
+   ],
+   "copy": "[\n  {\n    \"id\": 1,\n    \"name\": \"A\",\n    \"url\": \"http://x/1\"\n  },\n  {\n    \"id\": 2,\n    \"name\": \"B\",\n    \"url\": \"http://x/2\",\n    \"extra\": null\n  }\n]",
+   "cells": [
+    "[{\"id\": 1, \"name\": \"A\", \"url\": \"http://x/1\"}, {\"id\": 2, \"name\": \"B\", \"url\": \"http://x/2\", \"extra\": null}]",
+    "{\"id\": 1, \"name\": \"A\", \"url\": \"http://x/1\"}",
+    "{\"id\": 2, \"name\": \"B\", \"url\": \"http://x/2\", \"extra\": null}"
+   ]
+  },
+  {
+   "doc": "[{\"id\": 1, \"name\": \"A\"}, {\"id\": 2, \"name\": \"B\"}]",
+   "events": [
+    {
+     "kind": "table",
+     "columns": [
+      "id",
+      "name"
+     ],
+     "rows": [
+      [
+       "1",
+       "A"
+      ],
+      [
+       "2",
+       "B"
+      ]
+     ],
+     "urls": [
+      "",
+      ""
+     ]
+    }
+   ],
+   "copy": "[\n  {\n    \"id\": 1,\n    \"name\": \"A\"\n  },\n  {\n    \"id\": 2,\n    \"name\": \"B\"\n  }\n]",
+   "cells": [
+    "[{\"id\": 1, \"name\": \"A\"}, {\"id\": 2, \"name\": \"B\"}]",
+    "{\"id\": 1, \"name\": \"A\"}",
+    "{\"id\": 2, \"name\": \"B\"}"
+   ]
+  },
+  {
+   "doc": "[{\"a\": 1}, {\"b\": 2.5}, {\"a\": true, \"c\": [1, 2], \"d\": {\"k\": \"v\"}}]",
+   "events": [
+    {
+     "kind": "table",
+     "columns": [
+      "a",
+      "b",
+      "c",
+      "d"
+     ],
+     "rows": [
+      [
+       "1",
+       "",
+       "",
+       ""
+      ],
+      [
+       "",
+       "2.5",
+       "",
+       ""
+      ],
+      [
+       "true",
+       "",
+       "[1, 2]",
+       "{\"k\": \"v\"}"
+      ]
+     ],
+     "urls": [
+      "",
+      "",
+      ""
+     ]
+    }
+   ],
+   "copy": "[\n  {\n    \"a\": 1\n  },\n  {\n    \"b\": 2.5\n  },\n  {\n    \"a\": true,\n    \"c\": [\n      1,\n      2\n    ],\n    \"d\": {\n      \"k\": \"v\"\n    }\n  }\n]",
+   "cells": [
+    "[{\"a\": 1}, {\"b\": 2.5}, {\"a\": true, \"c\": [1, 2], \"d\": {\"k\": \"v\"}}]",
+    "{\"a\": 1}",
+    "{\"b\": 2.5}",
+    "{\"a\": true, \"c\": [1, 2], \"d\": {\"k\": \"v\"}}"
+   ]
+  },
+  {
+   "doc": "[{\"k0\":0,\"k1\":1,\"k2\":2,\"k3\":3,\"k4\":4,\"k5\":5,\"k6\":6,\"k7\":7,\"k8\":8,\"k9\":9,\"k10\":10,\"k11\":11},{\"k12\":12,\"k13\":13,\"url\":\"u\"}]",
+   "events": [
+    {
+     "kind": "table",
+     "columns": [
+      "k0",
+      "k1",
+      "k2",
+      "k3",
+      "k4",
+      "k5",
+      "k6",
+      "k7",
+      "k8",
+      "k9",
+      "k10",
+      "k11"
+     ],
+     "rows": [
+      [
+       "0",
+       "1",
+       "2",
+       "3",
+       "4",
+       "5",
+       "6",
+       "7",
+       "8",
+       "9",
+       "10",
+       "11"
+      ],
+      [
+       "",
+       "",
+       "",
+       "",
+       "",
+       "",
+       "",
+       "",
+       "",
+       "",
+       "",
+       ""
+      ]
+     ],
+     "urls": [
+      "",
+      "u"
+     ]
+    }
+   ],
+   "copy": "[\n  {\n    \"k0\": 0,\n    \"k1\": 1,\n    \"k2\": 2,\n    \"k3\": 3,\n    \"k4\": 4,\n    \"k5\": 5,\n    \"k6\": 6,\n    \"k7\": 7,\n    \"k8\": 8,\n    \"k9\": 9,\n    \"k10\": 10,\n    \"k11\": 11\n  },\n  {\n    \"k12\": 12,\n    \"k13\": 13,\n    \"url\": \"u\"\n  }\n]",
+   "cells": [
+    "[{\"k0\": 0, \"k1\": 1, \"k2\": 2, \"k3\": 3, \"k4\": 4, \"k5\": 5, \"k6\": 6, \"k7\": 7, \"k8\": 8, \"k9\": 9, \"k10\": 10, \"k11\": 11}, {\"k1…",
+    "{\"k0\": 0, \"k1\": 1, \"k2\": 2, \"k3\": 3, \"k4\": 4, \"k5\": 5, \"k6\": 6, \"k7\": 7, \"k8\": 8, \"k9\": 9, \"k10\": 10, \"k11\": 11}",
+    "{\"k12\": 12, \"k13\": 13, \"url\": \"u\"}"
+   ]
+  },
+  {
+   "doc": "{\"a\": 1, \"b\": \"text\", \"c\": null, \"d\": false}",
+   "events": [
+    {
+     "kind": "table",
+     "columns": [
+      "Key",
+      "Value"
+     ],
+     "rows": [
+      [
+       "a",
+       "1"
+      ],
+      [
+       "b",
+       "text"
+      ],
+      [
+       "c",
+       ""
+      ],
+      [
+       "d",
+       "false"
+      ]
+     ],
+     "urls": [
+      "",
+      "",
+      "",
+      ""
+     ]
+    }
+   ],
+   "copy": "{\n  \"a\": 1,\n  \"b\": \"text\",\n  \"c\": null,\n  \"d\": false\n}",
+   "cells": [
+    "{\"a\": 1, \"b\": \"text\", \"c\": null, \"d\": false}",
+    "1",
+    "text",
+    "",
+    "false"
+   ]
+  },
+  {
+   "doc": "{\"samples\": [{\"id\": 1, \"url\": \"http://x/s1\"}], \"reactions\": [{\"id\": 2}], \"count\": 3}",
+   "events": [
+    {
+     "kind": "table",
+     "columns": [
+      "Key",
+      "Value"
+     ],
+     "rows": [
+      [
+       "count",
+       "3"
+      ]
+     ],
+     "urls": [
+      ""
+     ]
+    },
+    {
+     "kind": "title",
+     "text": "samples"
+    },
+    {
+     "kind": "table",
+     "columns": [
+      "id"
+     ],
+     "rows": [
+      [
+       "1"
+      ]
+     ],
+     "urls": [
+      "http://x/s1"
+     ]
+    },
+    {
+     "kind": "title",
+     "text": "reactions"
+    },
+    {
+     "kind": "table",
+     "columns": [
+      "id"
+     ],
+     "rows": [
+      [
+       "2"
+      ]
+     ],
+     "urls": [
+      ""
+     ]
+    }
+   ],
+   "copy": "{\n  \"samples\": [\n    {\n      \"id\": 1,\n      \"url\": \"http://x/s1\"\n    }\n  ],\n  \"reactions\": [\n    {\n      \"id\": 2\n    }\n  ],\n  \"count\": 3\n}",
+   "cells": [
+    "{\"samples\": [{\"id\": 1, \"url\": \"http://x/s1\"}], \"reactions\": [{\"id\": 2}], \"count\": 3}",
+    "[{\"id\": 1, \"url\": \"http://x/s1\"}]",
+    "[{\"id\": 2}]",
+    "3"
+   ]
+  },
+  {
+   "doc": "{\"samples\": [], \"reactions\": [1, 2, 3], \"note\": \"x\"}",
+   "events": [
+    {
+     "kind": "table",
+     "columns": [
+      "Key",
+      "Value"
+     ],
+     "rows": [
+      [
+       "samples",
+       "[]"
+      ],
+      [
+       "note",
+       "x"
+      ]
+     ],
+     "urls": [
+      "",
+      ""
+     ]
+    },
+    {
+     "kind": "title",
+     "text": "reactions"
+    },
+    {
+     "kind": "table",
+     "columns": [
+      "Value"
+     ],
+     "rows": [
+      [
+       "1"
+      ],
+      [
+       "2"
+      ],
+      [
+       "3"
+      ]
+     ],
+     "urls": [
+      "",
+      "",
+      ""
+     ]
+    }
+   ],
+   "copy": "{\n  \"samples\": [],\n  \"reactions\": [\n    1,\n    2,\n    3\n  ],\n  \"note\": \"x\"\n}",
+   "cells": [
+    "{\"samples\": [], \"reactions\": [1, 2, 3], \"note\": \"x\"}",
+    "[]",
+    "[1, 2, 3]",
+    "x"
+   ]
+  },
+  {
+   "doc": "{\"only\": {\"nested\": {\"deep\": [1, {\"a\": 2}]}}}",
+   "events": [
+    {
+     "kind": "title",
+     "text": "only"
+    },
+    {
+     "kind": "title",
+     "text": "nested"
+    },
+    {
+     "kind": "title",
+     "text": "deep"
+    },
+    {
+     "kind": "text",
+     "text": "[\n  1,\n  {\n    \"a\": 2\n  }\n]"
+    }
+   ],
+   "copy": "{\n  \"only\": {\n    \"nested\": {\n      \"deep\": [\n        1,\n        {\n          \"a\": 2\n        }\n      ]\n    }\n  }\n}",
+   "cells": [
+    "{\"only\": {\"nested\": {\"deep\": [1, {\"a\": 2}]}}}",
+    "{\"nested\": {\"deep\": [1, {\"a\": 2}]}}"
+   ]
+  },
+  {
+   "doc": "{\"empty_list\": [], \"empty_dict\": {}, \"n\": 1}",
+   "events": [
+    {
+     "kind": "table",
+     "columns": [
+      "Key",
+      "Value"
+     ],
+     "rows": [
+      [
+       "empty_list",
+       "[]"
+      ],
+      [
+       "empty_dict",
+       "{}"
+      ],
+      [
+       "n",
+       "1"
+      ]
+     ],
+     "urls": [
+      "",
+      "",
+      ""
+     ]
+    }
+   ],
+   "copy": "{\n  \"empty_list\": [],\n  \"empty_dict\": {},\n  \"n\": 1\n}",
+   "cells": [
+    "{\"empty_list\": [], \"empty_dict\": {}, \"n\": 1}",
+    "[]",
+    "{}",
+    "1"
+   ]
+  },
+  {
+   "doc": "[1, 2, 3]",
+   "events": [
+    {
+     "kind": "table",
+     "columns": [
+      "Value"
+     ],
+     "rows": [
+      [
+       "1"
+      ],
+      [
+       "2"
+      ],
+      [
+       "3"
+      ]
+     ],
+     "urls": [
+      "",
+      "",
+      ""
+     ]
+    }
+   ],
+   "copy": "[\n  1,\n  2,\n  3\n]",
+   "cells": [
+    "[1, 2, 3]",
+    "1",
+    "2",
+    "3"
+   ]
+  },
+  {
+   "doc": "[\"a  b\\n c\", \"x\", null, true, 2.0, 1e5, 1e16, 1e-5, 0.1, 123456789012345678901234567890]",
+   "events": [
+    {
+     "kind": "table",
+     "columns": [
+      "Value"
+     ],
+     "rows": [
+      [
+       "a b c"
+      ],
+      [
+       "x"
+      ],
+      [
+       ""
+      ],
+      [
+       "true"
+      ],
+      [
+       "2.0"
+      ],
+      [
+       "100000.0"
+      ],
+      [
+       "1e+16"
+      ],
+      [
+       "1e-05"
+      ],
+      [
+       "0.1"
+      ],
+      [
+       "123456789012345678901234567890"
+      ]
+     ],
+     "urls": [
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      ""
+     ]
+    }
+   ],
+   "copy": "[\n  \"a  b\\n c\",\n  \"x\",\n  null,\n  true,\n  2.0,\n  100000.0,\n  1e+16,\n  1e-05,\n  0.1,\n  123456789012345678901234567890\n]",
+   "cells": [
+    "[\"a b\\n c\", \"x\", null, true, 2.0, 100000.0, 1e+16, 1e-05, 0.1, 123456789012345678901234567890]",
+    "a b c",
+    "x",
+    "",
+    "true",
+    "2.0",
+    "100000.0",
+    "1e+16",
+    "1e-05",
+    "0.1",
+    "123456789012345678901234567890"
+   ]
+  },
+  {
+   "doc": "[1, [2], 3]",
+   "events": [
+    {
+     "kind": "text",
+     "text": "[\n  1,\n  [\n    2\n  ],\n  3\n]"
+    }
+   ],
+   "copy": "[\n  1,\n  [\n    2\n  ],\n  3\n]",
+   "cells": [
+    "[1, [2], 3]",
+    "1",
+    "[2]",
+    "3"
+   ]
+  },
+  {
+   "doc": "[1, {\"a\": 2}]",
+   "events": [
+    {
+     "kind": "text",
+     "text": "[\n  1,\n  {\n    \"a\": 2\n  }\n]"
+    }
+   ],
+   "copy": "[\n  1,\n  {\n    \"a\": 2\n  }\n]",
+   "cells": [
+    "[1, {\"a\": 2}]",
+    "1",
+    "{\"a\": 2}"
+   ]
+  },
+  {
+   "doc": "[]",
+   "events": [
+    {
+     "kind": "text",
+     "text": "[]"
+    }
+   ],
+   "copy": "[]",
+   "cells": [
+    "[]"
+   ]
+  },
+  {
+   "doc": "{}",
+   "events": [
+    {
+     "kind": "text",
+     "text": "{}"
+    }
+   ],
+   "copy": "{}",
+   "cells": [
+    "{}"
+   ]
+  },
+  {
+   "doc": "\"plain text\\nwith lines\"",
+   "events": [
+    {
+     "kind": "text",
+     "text": "plain text\nwith lines"
+    }
+   ],
+   "copy": "\"plain text\\nwith lines\"",
+   "cells": [
+    "plain text with lines"
+   ]
+  },
+  {
+   "doc": "\"\"",
+   "events": [
+    {
+     "kind": "text",
+     "text": ""
+    }
+   ],
+   "copy": "\"\"",
+   "cells": [
+    ""
+   ]
+  },
+  {
+   "doc": "42",
+   "events": [
+    {
+     "kind": "text",
+     "text": "42"
+    }
+   ],
+   "copy": "42",
+   "cells": [
+    "42"
+   ]
+  },
+  {
+   "doc": "3.14",
+   "events": [
+    {
+     "kind": "text",
+     "text": "3.14"
+    }
+   ],
+   "copy": "3.14",
+   "cells": [
+    "3.14"
+   ]
+  },
+  {
+   "doc": "-0.0",
+   "events": [
+    {
+     "kind": "text",
+     "text": "-0.0"
+    }
+   ],
+   "copy": "-0.0",
+   "cells": [
+    "-0.0"
+   ]
+  },
+  {
+   "doc": "true",
+   "events": [
+    {
+     "kind": "text",
+     "text": "true"
+    }
+   ],
+   "copy": "true",
+   "cells": [
+    "true"
+   ]
+  },
+  {
+   "doc": "[[1, 2], [3, 4]]",
+   "events": [
+    {
+     "kind": "text",
+     "text": "[\n  [\n    1,\n    2\n  ],\n  [\n    3,\n    4\n  ]\n]"
+    }
+   ],
+   "copy": "[\n  [\n    1,\n    2\n  ],\n  [\n    3,\n    4\n  ]\n]",
+   "cells": [
+    "[[1, 2], [3, 4]]",
+    "[1, 2]",
+    "[3, 4]"
+   ]
+  },
+  {
+   "doc": "{\"a\": 1, \"a\": 2, \"b\": 3}",
+   "events": [
+    {
+     "kind": "table",
+     "columns": [
+      "Key",
+      "Value"
+     ],
+     "rows": [
+      [
+       "a",
+       "2"
+      ],
+      [
+       "b",
+       "3"
+      ]
+     ],
+     "urls": [
+      "",
+      ""
+     ]
+    }
+   ],
+   "copy": "{\n  \"a\": 2,\n  \"b\": 3\n}",
+   "cells": [
+    "{\"a\": 2, \"b\": 3}",
+    "2",
+    "3"
+   ]
+  },
+  {
+   "doc": "[{\"a\": 1, \"a\": 2}]",
+   "events": [
+    {
+     "kind": "table",
+     "columns": [
+      "a"
+     ],
+     "rows": [
+      [
+       "2"
+      ]
+     ],
+     "urls": [
+      ""
+     ]
+    }
+   ],
+   "copy": "[\n  {\n    \"a\": 2\n  }\n]",
+   "cells": [
+    "[{\"a\": 2}]",
+    "{\"a\": 2}"
+   ]
+  },
+  {
+   "doc": "{\"url\": 5, \"x\": [1]}",
+   "events": [
+    {
+     "kind": "table",
+     "columns": [
+      "Key",
+      "Value"
+     ],
+     "rows": [
+      [
+       "url",
+       "5"
+      ]
+     ],
+     "urls": [
+      ""
+     ]
+    },
+    {
+     "kind": "title",
+     "text": "x"
+    },
+    {
+     "kind": "table",
+     "columns": [
+      "Value"
+     ],
+     "rows": [
+      [
+       "1"
+      ]
+     ],
+     "urls": [
+      ""
+     ]
+    }
+   ],
+   "copy": "{\n  \"url\": 5,\n  \"x\": [\n    1\n  ]\n}",
+   "cells": [
+    "{\"url\": 5, \"x\": [1]}",
+    "5",
+    "[1]"
+   ]
+  },
+  {
+   "doc": "{\"url\": \"\", \"x\": 1}",
+   "events": [
+    {
+     "kind": "table",
+     "columns": [
+      "x"
+     ],
+     "rows": [
+      [
+       "1"
+      ]
+     ],
+     "urls": [
+      ""
+     ]
+    }
+   ],
+   "copy": "{\n  \"url\": \"\",\n  \"x\": 1\n}",
+   "cells": [
+    "{\"url\": \"\", \"x\": 1}",
+    "",
+    "1"
+   ]
+  },
+  {
+   "doc": "[{\"url\": \"http://x\", \"name\": \"long word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \"}]",
+   "events": [
+    {
+     "kind": "table",
+     "columns": [
+      "name"
+     ],
+     "rows": [
+      [
+       "long word word word word word word word word word word word word word word word word word word word word word word word…"
+      ]
+     ],
+     "urls": [
+      "http://x"
+     ]
+    }
+   ],
+   "copy": "[\n  {\n    \"url\": \"http://x\",\n    \"name\": \"long word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \"\n  }\n]",
+   "cells": [
+    "[{\"url\": \"http://x\", \"name\": \"long word word word word word word word word word word word word word word word word word…",
+    "{\"url\": \"http://x\", \"name\": \"long word word word word word word word word word word word word word word word word word …"
+   ]
+  },
+  {
+   "doc": "[{\"name\": \"Ünïcode ✓ \\u0001 tab\\t\", \"v\": {\"é\": \"\\\"q\\\" \\\\ /\"}}]",
+   "events": [
+    {
+     "kind": "table",
+     "columns": [
+      "name",
+      "v"
+     ],
+     "rows": [
+      [
+       "Ünïcode ✓ \u0001 tab",
+       "{\"é\": \"\\\"q\\\" \\\\ /\"}"
+      ]
+     ],
+     "urls": [
+      ""
+     ]
+    }
+   ],
+   "copy": "[\n  {\n    \"name\": \"Ünïcode ✓ \\u0001 tab\\t\",\n    \"v\": {\n      \"é\": \"\\\"q\\\" \\\\ /\"\n    }\n  }\n]",
+   "cells": [
+    "[{\"name\": \"Ünïcode ✓ \\u0001 tab\\t\", \"v\": {\"é\": \"\\\"q\\\" \\\\ /\"}}]",
+    "{\"name\": \"Ünïcode ✓ \\u0001 tab\\t\", \"v\": {\"é\": \"\\\"q\\\" \\\\ /\"}}"
+   ]
+  },
+  {
+   "doc": "[{\"a\": \"x\"}, 5]",
+   "events": [
+    {
+     "kind": "text",
+     "text": "[\n  {\n    \"a\": \"x\"\n  },\n  5\n]"
+    }
+   ],
+   "copy": "[\n  {\n    \"a\": \"x\"\n  },\n  5\n]",
+   "cells": [
+    "[{\"a\": \"x\"}, 5]",
+    "{\"a\": \"x\"}",
+    "5"
+   ]
+  },
+  {
+   "doc": "{\"list\": [{\"a\": 1}, {\"a\": 2}], \"dict\": {\"x\": 1, \"y\": [1, 2]}, \"n\": null}",
+   "events": [
+    {
+     "kind": "table",
+     "columns": [
+      "Key",
+      "Value"
+     ],
+     "rows": [
+      [
+       "n",
+       ""
+      ]
+     ],
+     "urls": [
+      ""
+     ]
+    },
+    {
+     "kind": "title",
+     "text": "list"
+    },
+    {
+     "kind": "table",
+     "columns": [
+      "a"
+     ],
+     "rows": [
+      [
+       "1"
+      ],
+      [
+       "2"
+      ]
+     ],
+     "urls": [
+      "",
+      ""
+     ]
+    },
+    {
+     "kind": "title",
+     "text": "dict"
+    },
+    {
+     "kind": "table",
+     "columns": [
+      "Key",
+      "Value"
+     ],
+     "rows": [
+      [
+       "x",
+       "1"
+      ]
+     ],
+     "urls": [
+      ""
+     ]
+    },
+    {
+     "kind": "title",
+     "text": "y"
+    },
+    {
+     "kind": "table",
+     "columns": [
+      "Value"
+     ],
+     "rows": [
+      [
+       "1"
+      ],
+      [
+       "2"
+      ]
+     ],
+     "urls": [
+      "",
+      ""
+     ]
+    }
+   ],
+   "copy": "{\n  \"list\": [\n    {\n      \"a\": 1\n    },\n    {\n      \"a\": 2\n    }\n  ],\n  \"dict\": {\n    \"x\": 1,\n    \"y\": [\n      1,\n      2\n    ]\n  },\n  \"n\": null\n}",
+   "cells": [
+    "{\"list\": [{\"a\": 1}, {\"a\": 2}], \"dict\": {\"x\": 1, \"y\": [1, 2]}, \"n\": null}",
+    "[{\"a\": 1}, {\"a\": 2}]",
+    "{\"x\": 1, \"y\": [1, 2]}",
+    ""
+   ]
+  }
+ ],
+ "clips": [
+  {
+   "text": "xxxxxxxxxxxxxxxxxxxx",
+   "limit": 10,
+   "want": "xxxxxxxxxx\n... (10 more characters not shown)"
+  },
+  {
+   "text": "xxxxx",
+   "limit": 10,
+   "want": "xxxxx"
+  },
+  {
+   "text": "éééééééééééé",
+   "limit": 10,
+   "want": "éééééééééé\n... (2 more characters not shown)"
+  },
+  {
+   "text": "abc",
+   "limit": 3,
+   "want": "abc"
+  },
+  {
+   "text": "abcd",
+   "limit": 3,
+   "want": "abc\n... (1 more characters not shown)"
+  },
+  {
+   "text": "",
+   "limit": 0,
+   "want": ""
+  },
+  {
+   "text": "ab",
+   "limit": 0,
+   "want": "\n... (2 more characters not shown)"
+  }
+ ],
+ "constants": {
+  "MAX_TABLE_COLUMNS": 12,
+  "MAX_CELL_CHARS": 120,
+  "MAX_IMAGE_WIDTH": 720,
+  "MAX_RESULT_TABS": 10,
+  "LINK_SECTIONS": [
+   "Chemotion",
+   "JupyterLab",
+   "Exchange folder"
+  ]
+ }
+}

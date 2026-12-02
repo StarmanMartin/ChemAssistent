@@ -1,6 +1,8 @@
 # The Go port (dev/go-migration.md, CLAUDE.md "Go port"): format, vet and tests
-# of go/ on Linux and Windows. GTK-free packages only (CGO_ENABLED=0); builds
-# nothing for users and publishes nothing.
+# of go/ on Linux and Windows. The GTK-free packages with CGO_ENABLED=0 on both;
+# the GTK part (internal/ui with its cgo helpers, cmd/) on Linux with cgo and its
+# widget tests under Xvfb (the Windows GTK build comes with the packaging, G7).
+# Builds nothing for users and publishes nothing.
 name: Go
 
 on:
@@ -24,6 +26,8 @@ concurrency:
 
 env:
   CGO_ENABLED: "0"
+  # The packages that need cgo and GTK; every other package must build without cgo.
+  GTK_PACKAGES: "/internal/ui$|/internal/ui/gtkx$|/internal/ui/gtksource$|/cmd/"
 
 jobs:
   linux:
@@ -39,18 +43,48 @@ jobs:
           cache-dependency-path: go/go.sum
       - name: gofmt
         run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - name: GTK-free package list
+        run: echo "PKGS=$(go list ./... | grep -Ev "$GTK_PACKAGES" | tr '\n' ' ')" >> "$GITHUB_ENV"
       - name: vet
-        run: go vet ./... && GOOS=windows go vet ./... && GOARCH=386 go vet ./...
+        run: go vet $PKGS && GOOS=windows go vet $PKGS && GOARCH=386 go vet $PKGS
+      - name: the GTK-free packages do not import gotk3
+        run: "! go list -deps $PKGS | grep gotk3"
       - name: Go never starts a program from the app packages
         run: "! grep -rln --include='*.go' --exclude='*_test.go' 'os/exec' ."
       - name: test
-        run: go test -count=1 ./...
+        run: go test -count=1 $PKGS
       # The real Secret Service, in a private session bus with its own gnome-keyring-daemon.
       - name: Secret Service (private bus)
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q gnome-keyring dbus
           sh internal/keystore/run-private.sh test
+
+  gtk:
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: "1"
+      # gotk3 uses GTK APIs that GTK 3.24 has deprecated; keep the log readable.
+      CGO_CFLAGS: -Wno-deprecated-declarations
+    defaults:
+      run:
+        working-directory: go
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - name: GTK 3 and GtkSourceView 4
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libgtk-3-dev libgtksourceview-4-dev xvfb
+      - name: build and vet
+        run: go build ./... && go vet ./internal/ui/... ./cmd/...
+      - name: widget tests under Xvfb
+        env:
+          CHEMASSISTENT_GTK_TESTS: "1"
+        run: xvfb-run -a go test -count=1 ./internal/ui/... ./cmd/...
 
   windows:
     runs-on: windows-latest
@@ -66,4 +100,5 @@ jobs:
         working-directory: go
         env:
           CHEMASSISTENT_REAL_KEYRING_TEST: "1"
-        run: go test -count=1 ./...
+        shell: bash
+        run: go test -count=1 $(go list ./... | grep -Ev "$GTK_PACKAGES")

@@ -33,6 +33,12 @@ type kernelAdapter struct {
 
 var _ kernel.Kernel = (*kernelAdapter)(nil)
 
+// NewKernel is the Jupyter kernel with the given id as a kernel.Kernel. notebook is the session's
+// notebook (Shutdown closes that session too; "" = only the kernel).
+func NewKernel(c *jupyter.Client, kernelID, notebook string) kernel.Kernel {
+	return &kernelAdapter{client: c, id: kernelID, notebook: notebook}
+}
+
 // Execute runs code and maps the outcome to a kernel.Reply.
 func (a *kernelAdapter) Execute(ctx context.Context, code string, opts kernel.ExecOptions) (kernel.Reply, error) {
 	out, err := a.client.Execute(ctx, a.id, code, jupyter.ExecuteOptions{

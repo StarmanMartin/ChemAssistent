@@ -13,6 +13,8 @@ require (
 
 require github.com/coder/websocket v1.8.15
 
+require github.com/gotk3/gotk3 v0.6.5-0.20251124190141-e7a9e823ca35
+
 require (
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/jolestar/go-commons-pool/v2 v2.1.2 // indirect
