@@ -25,10 +25,12 @@ def _ca_provision(root, tag, version, timeout=900):
         proc = subprocess.run(command, capture_output=True, text=True, timeout=int(timeout))
     except subprocess.TimeoutExpired:
         shutil.rmtree(work, ignore_errors=True)
-        return {"ok": False, "error": f"pip timed out after {int(timeout)} s", "seconds": time.monotonic() - started}
+        return {"ok": False, "error": f"pip timed out after {int(timeout)} s", "seconds": time.monotonic() - started,
+                "python": sys.version.split()[0]}
     if proc.returncode != 0 or not (work / wanted).is_dir():
         shutil.rmtree(work, ignore_errors=True)
-        return {"ok": False, "error": (proc.stderr or proc.stdout)[-1500:], "seconds": time.monotonic() - started}
+        return {"ok": False, "error": (proc.stderr or proc.stdout)[-1500:], "seconds": time.monotonic() - started,
+                "python": sys.version.split()[0]}
     (work / ".ca-complete").write_text(version, encoding="utf-8")
     shutil.rmtree(target, ignore_errors=True)
     os.replace(work, target)
