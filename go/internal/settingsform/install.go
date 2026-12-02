@@ -8,6 +8,7 @@ import (
 
 	"github.com/StarmanMartin/ChemAssistent/go/internal/apiversions"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/config"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/executor"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/jupyter"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/kernel"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/paths"
@@ -129,52 +130,10 @@ func openJupyterKernel(ctx context.Context, cfg config.Config, name string) (ker
 	if err != nil {
 		return nil, nil, err
 	}
-	a := &jupyterKernel{client: client, id: id, notebook: notebook}
+	a := executor.NewKernel(client, id, notebook)
 	return a, func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		_ = a.Shutdown(ctx)
 	}, nil
-}
-
-// jupyterKernel is a Jupyter session as a kernel.Kernel (the executor has the same for conversations).
-type jupyterKernel struct {
-	client   *jupyter.Client
-	id       string
-	notebook string
-}
-
-func (a *jupyterKernel) Execute(ctx context.Context, code string, opts kernel.ExecOptions) (kernel.Reply, error) {
-	out, err := a.client.Execute(ctx, a.id, code, jupyter.ExecuteOptions{
-		Grace: time.Second, Silent: opts.Silent, NoHistory: !opts.StoreHistory, UserExpressions: opts.UserExpressions})
-	if err != nil {
-		return kernel.Reply{}, err
-	}
-	reply := kernel.Reply{Status: "ok", Text: out.Stdout, Outputs: out.Outputs, ExecutionCount: out.ExecutionCount}
-	if !out.OK {
-		reply.Status = "error"
-		name, value := out.ErrName, out.ErrValue
-		if name == "" && value == "" {
-			value = out.Error
-		}
-		reply.Error = &kernel.ExecError{Name: name, Value: value, Traceback: out.Error}
-	}
-	if len(out.UserExpressions) > 0 {
-		reply.UserExpressions = map[string]kernel.Expression{}
-		for name, e := range out.UserExpressions {
-			reply.UserExpressions[name] = kernel.Expression{Status: e.Status, Data: e.Data, ErrName: e.EName, ErrValue: e.EValue}
-		}
-	}
-	return reply, nil
-}
-
-func (a *jupyterKernel) Interrupt(ctx context.Context) error { return a.client.Interrupt(ctx, a.id) }
-func (a *jupyterKernel) Restart(ctx context.Context) error   { return a.client.Restart(ctx, a.id) }
-
-func (a *jupyterKernel) Shutdown(ctx context.Context) error {
-	first := a.client.CloseSession(ctx, a.notebook)
-	if err := a.client.Shutdown(ctx, a.id); err != nil && first == nil {
-		first = err
-	}
-	return first
 }

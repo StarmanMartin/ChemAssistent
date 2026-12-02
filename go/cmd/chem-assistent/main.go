@@ -24,6 +24,7 @@ import (
 	"github.com/StarmanMartin/ChemAssistent/go/internal/app"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/config"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/eln"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/settingsform"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/ui"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/uilogic"
 )
@@ -78,6 +79,7 @@ func (s *shell) options() ui.Options {
 	return ui.Options{
 		NewResults:        s.results,
 		Source:            s.source,
+		Install:           settingsform.ExplorerInstall(),
 		OnNewConversation: s.showPrompt,
 		OpenSettings:      func() { openSettings(nil) },
 		OnResume: func(id string) {
