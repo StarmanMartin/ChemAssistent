@@ -93,8 +93,15 @@ func size(value any, def float64) float64 {
 }
 
 func asMap(value any) map[string]any {
-	if m, ok := value.(map[string]any); ok {
+	switch m := value.(type) {
+	case map[string]any:
 		return m
+	case map[string]string: // ConfigValue's "current", handed on in Go before it is saved
+		out := make(map[string]any, len(m))
+		for k, v := range m {
+			out[k] = v
+		}
+		return out
 	}
 	return map[string]any{}
 }

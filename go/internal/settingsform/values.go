@@ -1,6 +1,7 @@
 package settingsform
 
 import (
+	"encoding/json"
 	"math"
 	"strconv"
 	"strings"
@@ -126,6 +127,15 @@ func toInt(v any) (int, bool) {
 		return t, true
 	case int64:
 		return int(t), true
+	case json.Number: // what config.Map holds for every number read from config.json
+		if n, err := t.Int64(); err == nil {
+			return int(n), true
+		}
+		f, err := t.Float64()
+		if err != nil {
+			return 0, false
+		}
+		return toInt(f)
 	case float64:
 		if math.IsNaN(t) || math.IsInf(t, 0) {
 			return 0, false

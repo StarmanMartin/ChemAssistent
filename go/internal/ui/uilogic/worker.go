@@ -50,14 +50,14 @@ func (w *Worker) Request(work func(ctx context.Context) (any, error), done func(
 	w.cond.Signal()
 }
 
-// Reset forgets queued requests and drops late answers; the running request is cancelled.
+// Reset forgets queued requests and drops late answers. The running request finishes (its answer is
+// dropped): it may be a download the Details panel started, which an Explorer refresh must not cut
+// off — the Python app's helper finished it too. Only Close cancels it; a hung request ends by the
+// eln client's own timeouts.
 func (w *Worker) Reset() {
 	w.mu.Lock()
 	w.generation++
 	w.queue = nil
-	if w.cancel != nil {
-		w.cancel()
-	}
 	w.mu.Unlock()
 }
 

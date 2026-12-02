@@ -56,11 +56,11 @@ func main() {
 	})
 	a.StartJobs()
 	source := eln.NewSource(eln.Options{})
-	defer source.Close()
 	s := &shell{app: a, source: source, results: func() ui.ResultsSink { return ui.NewResultsView() }}
 	s.showPrompt()
 	gtk.Main()
 	a.Close(5 * time.Second)
+	source.Close()                            // not deferred: os.Exit below skips deferred calls
 	ui.LayoutSaver.Flush(ui.SaveFlushSeconds) // its goroutine dies with the process
 	os.Exit(0)
 }

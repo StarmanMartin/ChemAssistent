@@ -378,3 +378,26 @@ func TestImageHelpers(t *testing.T) {
 		}
 	}
 }
+
+// Reset must not cancel the running request (a download from the Details panel); Close does.
+func TestResetLetsTheRunningRequestFinish(t *testing.T) {
+	w := NewWorker(func(f func()) { f() })
+	defer w.Close()
+	started, release, finished := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	w.Request(func(ctx context.Context) (any, error) {
+		close(started)
+		select {
+		case <-release:
+			finished <- nil
+		case <-ctx.Done():
+			finished <- ctx.Err()
+		}
+		return nil, nil
+	}, func(any) {}, func(error) {})
+	<-started
+	w.Reset()
+	close(release)
+	if err := <-finished; err != nil {
+		t.Fatalf("Reset cancelled the running request: %v", err)
+	}
+}

@@ -531,6 +531,11 @@ func scalarText(raw json.RawMessage) string {
 	switch x := v.(type) {
 	case string:
 		return x
+	case bool:
+		if x {
+			return "True"
+		}
+		return ""
 	case float64:
 		if x == 0 {
 			return ""

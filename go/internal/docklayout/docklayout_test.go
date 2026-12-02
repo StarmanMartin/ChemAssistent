@@ -326,4 +326,10 @@ func TestNormalizeTakesStringLists(t *testing.T) {
 	if len(got.Hidden) != 1 || got.Hidden[0] != "right" {
 		t.Errorf("hidden %v", got.Hidden)
 	}
+	// ConfigValue (what the dock's saver hands the next window) keeps the shown tab per zone.
+	saved["current"] = map[string]any{"left": "explorer"}
+	again := Normalize(Normalize(saved, panels).ConfigValue(), panels)
+	if again.Current["left"] != "explorer" {
+		t.Errorf("current %v", again.Current)
+	}
 }

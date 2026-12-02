@@ -77,7 +77,8 @@ type View struct{ *gtk.TextView }
 // NewBuffer creates an empty buffer.
 func NewBuffer() *Buffer {
 	c := C.ca_buffer_new()
-	obj := glib.Take(unsafe.Pointer(c))
+	// gtk_source_buffer_new returns a full, non-floating reference: Take would add a second one (a leak).
+	obj := glib.AssumeOwnership(unsafe.Pointer(c))
 	return &Buffer{&gtk.TextBuffer{Object: obj}}
 }
 

@@ -486,3 +486,19 @@ func TestNotesAndPlurals(t *testing.T) {
 	}
 	_ = os.Getenv
 }
+
+// Numbers read from config.json are json.Number in a config.Map: the form shows the saved value, not the
+// default (a Save would otherwise write the default back).
+func TestIntValueReadsSavedNumbers(t *testing.T) {
+	v, err := config.ParseJSON([]byte(`{"execution_timeout": 777, "restart_wait": 40.0, "prompt_width": 99999}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := v.(*config.Map)
+	want := map[string]int{"execution_timeout": 777, "restart_wait": 40, "prompt_width": 4000}
+	for _, f := range NumberFields {
+		if got := IntValue(m, f.Key, f.Lower, f.Upper); got != want[f.Key] {
+			t.Errorf("%s: %d, want %d", f.Key, got, want[f.Key])
+		}
+	}
+}
