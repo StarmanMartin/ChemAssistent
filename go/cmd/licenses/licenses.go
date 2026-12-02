@@ -71,10 +71,14 @@ var notes = map[string]string{
 }
 
 // reviewedCopyleft lists packages whose strong-copyleft license (GPL/AGPL without an exception) was
-// looked at and accepted; only hicolor-icon-theme so far: every new one fails the build until the owner decides.
+// looked at and accepted: every new one fails the build until the owner decides.
 var reviewedCopyleft = map[string]bool{
 	// Only its index.theme is shipped (as in the Python bundle); the license is GPL-2.0-only.
 	"hicolor-icon-theme": true,
+	// libjbig-0.dll, a dependency of libtiff (linked by MSYS2's gdk-pixbuf; the app never uses TIFF or
+	// JBIG). GPL-2.0-or-later, combinable with the app's AGPL-3.0; its text and the source offer are
+	// in License.md. Accepted by the owner on 2026-12-02 (G7).
+	"jbigkit": true,
 }
 
 var strongGPL = regexp.MustCompile(`(^|[^A-Za-z])A?GPL`)
