@@ -6,6 +6,8 @@ __pycache__/
 workspace/
 # Windows build (windows/build.py)
 build/
+# ...but not the Go app's build scripts (go/build)
+!/go/build/
 dist/
 *.egg-info/
 # Eval output (evals/run_eval.py)
