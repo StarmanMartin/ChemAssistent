@@ -117,7 +117,7 @@ func WriteText(text string) error {
 	if err := os.Chmod(tmp, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, file)
+	return paths.Replace(tmp, file)
 }
 
 // Parse splits the text into what stands before the first entry and the

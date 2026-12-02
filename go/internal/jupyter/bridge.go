@@ -16,6 +16,7 @@ import (
 
 	"github.com/StarmanMartin/ChemAssistent/go/internal/config"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/jobs"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/paths"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/pyfmt"
 )
 
@@ -659,7 +660,7 @@ func writePrivateJSON(path string, v any) error {
 		return err
 	}
 	_ = os.Chmod(tmp, 0o600)
-	if err := os.Rename(tmp, path); err != nil {
+	if err := paths.Replace(tmp, path); err != nil {
 		os.Remove(tmp)
 		return err
 	}

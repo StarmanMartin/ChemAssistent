@@ -373,7 +373,7 @@ func writePrivateJSON(path string, value any) error {
 		return errors.Join(werr, cerr)
 	}
 	_ = os.Chmod(name, 0o600)
-	if err := os.Rename(name, path); err != nil {
+	if err := paths.Replace(name, path); err != nil {
 		os.Remove(name)
 		return err
 	}

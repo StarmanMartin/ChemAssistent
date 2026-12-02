@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 
 	"github.com/StarmanMartin/ChemAssistent/go/internal/config"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/paths"
 )
 
 // PreviewKind says what Preview's id is.
@@ -178,7 +179,7 @@ func (s *Source) Download(ctx context.Context, attachmentID int64, target string
 			}
 			return nil, errf("Could not write %s: %v", target, err)
 		}
-		if err := os.Rename(partial, target); err != nil {
+		if err := paths.Replace(partial, target); err != nil {
 			return nil, errf("Could not write %s: %v", target, err)
 		}
 		return &DownloadResult{Path: target, Size: size}, nil
