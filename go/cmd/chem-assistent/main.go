@@ -7,6 +7,8 @@
 //	chem-assistent hotkey        # what the GNOME shortcut runs: tell the running app (hotkey.py)
 //	chem-assistent hotkey --unregister   # (also --unregister-hotkey) remove the GNOME shortcut
 //	chem-assistent mcp-bridge    # the MCP server the CLI agents start (mcp_bridge.py)
+//	chem-assistent self-test     # the installers' check of GTK, SourceView, keyring, pdfium, ipc ([--json])
+//	chem-assistent setup-ai      # the installers' AI endpoint setup (setup_ai.py)
 //
 // A second start of the app asks the running one to show the prompt (ipc "show") and exits. The running
 // app has the ipc server, the top-bar icon (StatusNotifierItem), notifications for ended jobs and the
@@ -54,6 +56,13 @@ func runSubcommand(args []string) (code int, ok bool) {
 		return unregisterHotkey(), true
 	case "mcp-bridge":
 		return runMCPBridge(args[1:]), true
+	case "self-test": // selftest.go
+		return runSelfTest(args[1:]), true
+	case "setup-ai": // setupai.go
+		return runSetupAI(), true
+	case "version", "--version":
+		fmt.Println("ChemAssistent", Version)
+		return 0, true
 	}
 	return 0, false
 }

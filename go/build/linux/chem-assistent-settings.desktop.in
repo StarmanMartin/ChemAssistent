@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=ChemAssistent Settings
+Comment=Configure the Chemotion server and AI model of ChemAssistent
+Exec=@APP_DIR@/chem-assistent --settings
+Icon=chem-assistent
+Categories=Settings;Utility;
+Terminal=false
+StartupWMClass=chem-assistent-settings
