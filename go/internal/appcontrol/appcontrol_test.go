@@ -179,6 +179,8 @@ func TestGUIProgramAndImageNames(t *testing.T) {
 		`C:\x\chem-assistent.exe`:                            true,
 		`C:\x\chem-assistent-console.exe`:                    false, // the settings or a self-test, not the app
 		`C:\Windows\explorer.exe`:                            false,
+		`C:\Python314\pythonw.exe`:                           true, // the Python app from source
+		`C:\Python314\python3.14.exe`:                        true,
 	} {
 		if IsAppImage(image) != want {
 			t.Errorf("IsAppImage(%q) != %v", image, want)

@@ -31,7 +31,8 @@ const (
 )
 
 // AppProcessNames are the image names (lower case) whose process may be the app: the Windows bundles of
-// the Go app (GUIExe, or a plain `go build`) and of the Python app (app_control.APP_PROCESS_NAMES).
+// the Go app (GUIExe, or a plain `go build`) and of the Python app (app_control.APP_PROCESS_NAMES; its
+// "python" from source is IsAppImage's substring rule).
 var AppProcessNames = []string{"chemassistentgo.exe", "chemassistent.exe", "chem-assistent.exe"}
 
 // SystemctlTimeout is how long systemctl may take (app_control: 30 s; a start waits for the unit).
@@ -89,7 +90,9 @@ func IsAppImage(image string) bool {
 			return true
 		}
 	}
-	return false
+	// The Python app run from source (python.exe, pythonw.exe, python3.14.exe): app_control.py matches
+	// "python" as a substring of the image name.
+	return strings.Contains(name, "python")
 }
 
 func (c *Controller) windows() bool { return c.OS == "windows" }
