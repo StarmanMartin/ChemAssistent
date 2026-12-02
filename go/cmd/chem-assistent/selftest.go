@@ -139,9 +139,12 @@ func runSelfTest(args []string) int {
 	for _, name := range []string{config.PasswordEnv, config.AITokenEnv, config.GeminiTokenEnv, "CHEMASSISTENT_WORKSPACE"} {
 		os.Unsetenv(name)
 	}
-	if !*real {
-		defer keystore.UseBackend(&memoryKeyring{secrets: map[string]string{}})()
-	}
+	// The config checks always use an in-memory keyring: they save every secret key (empty = delete)
+	// and switch use_keyring off (which deletes all of them), so against the system keyring they would
+	// wipe the user's real secrets (the items are shared by key, whatever the config folder).
+	useMemory := func() func() { return keystore.UseBackend(&memoryKeyring{secrets: map[string]string{}}) }
+	restoreKeyring := useMemory()
+	defer func() { restoreKeyring() }()
 	config.ResetForTest()
 
 	t := &selfTest{out: os.Stdout, json: *asJSON}
@@ -149,11 +152,18 @@ func runSelfTest(args []string) int {
 	t.run("save lock", checkSaveLock)
 	t.run("ipc", func() (string, error) { return checkIPC(root) })
 	t.run("pdfium", func() (string, error) { return checkPDF(root) })
+	if *real { // only the throwaway-key checks below see the system keyring
+		restoreKeyring()
+		restoreKeyring = func() {}
+		config.ResetForTest()
+	}
 	for _, p := range platformChecks() {
 		t.run(p.name, func() (string, error) { return p.fn(*real) })
 	}
 	if *real {
 		t.run("system keyring", checkRealKeyring)
+		restoreKeyring = useMemory()
+		config.ResetForTest()
 	}
 	if *noGTK {
 		t.run("gtk", func() (string, error) { return "", skipError("--no-gtk") })

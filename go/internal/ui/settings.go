@@ -134,6 +134,9 @@ func NewSettingsWindow(opts SettingsOptions) (*SettingsWindow, error) {
 	if err != nil {
 		return nil, err
 	}
+	if opts.App == nil { // here, not lazily: the button's goroutines would race on it
+		opts.App = appcontrol.New()
+	}
 	s := &SettingsWindow{win: win, opts: opts, agentRows: map[settingsform.AgentField][]gtk.IWidget{}, spins: map[string]*gtk.SpinButton{}}
 	if s.opts.OpenURL == nil {
 		s.opts.OpenURL = func(u string) {
@@ -292,12 +295,7 @@ func (s *SettingsWindow) onMain(fn func()) {
 
 // --- Start/Stop app (settings._update_service_button, _on_service_toggle) ---------------------------
 
-func (s *SettingsWindow) appControl() AppControl {
-	if s.opts.App == nil {
-		s.opts.App = appcontrol.New()
-	}
-	return s.opts.App
-}
+func (s *SettingsWindow) appControl() AppControl { return s.opts.App }
 
 // updateServiceButton sets "Stop app"/"Start app" from the app's state; systemctl may take a moment,
 // so it is asked off the main loop (the label says "Start app" until the answer is there).

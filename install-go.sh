@@ -8,8 +8,9 @@
 #   install-go.sh [--package TARBALL] [--no-apt] [--no-start] [--with-jupyter]
 #
 # CHEM_ASSISTENT_REF   release to install: the GitHub release "go-<ref>" (default main; a "/" in a
-#                      branch name becomes "-"); CHEM_ASSISTENT_REPO = owner/name of the repository
-#                      (default StarmanMartin/ChemAssistent); CHEM_ASSISTENT_BASE_URL replaces
+#                      branch name becomes "-"); CHEM_ASSISTENT_REPO = the repository, as owner/name or
+#                      as its GitHub URL like for install.sh (default StarmanMartin/ChemAssistent);
+#                      CHEM_ASSISTENT_BASE_URL replaces
 #                      https://github.com/<repo>/releases/download/go-<ref> (a mirror, or a test server)
 # --package TARBALL    install this chem-assistent-go-linux-<arch>.tar.gz instead of downloading (its
 #                      .sha256 next to it is checked when there is one)
@@ -35,6 +36,8 @@ DESKTOP_DIR="${DATA_DIR}/applications"
 DESKTOP_FILES=("${APP_NAME}.desktop" "${APP_NAME}-settings.desktop")
 ICON_DIR="${DATA_DIR}/icons/hicolor/scalable/apps"
 REPO="${CHEM_ASSISTENT_REPO:-StarmanMartin/ChemAssistent}"
+# install.sh and the .ps1 installers take the repository's URL: accept that form too.
+REPO="${REPO%/}"; REPO="${REPO%.git}"; REPO="${REPO#https://github.com/}"; REPO="${REPO#http://github.com/}"
 REF="${CHEM_ASSISTENT_REF:-main}"
 
 # Runs a command with the terminal as stdin: under "curl ... | bash" stdin is the script, and prompts
@@ -61,7 +64,7 @@ main() {
       --no-apt) use_apt=0; shift ;;
       --no-start) start=0; shift ;;
       --with-jupyter) with_jupyter=1; shift ;;
-      -h|--help) sed -n '2,22p' "${BASH_SOURCE[0]:-$0}" | sed 's/^# \{0,1\}//'; return 0 ;;
+      -h|--help) sed -n '2,25p' "${BASH_SOURCE[0]:-$0}" | sed 's/^# \{0,1\}//'; return 0 ;;
       *) echo "unknown option: $1" >&2; return 2 ;;
     esac
   done
@@ -117,7 +120,8 @@ main() {
     local name="chem-assistent-go-linux-$arch.tar.gz"
     local base="${CHEM_ASSISTENT_BASE_URL:-https://github.com/$REPO/releases/download/go-${REF//\//-}}"
     echo "Downloading $base/$name ..."
-    curl -fL --retry 3 --progress-bar -o "$work/$name" "$base/$name"
+    curl -fL --retry 3 --progress-bar -o "$work/$name" "$base/$name" \
+      || { echo "Error: could not download $base/$name (is there a published build for linux-$arch? Only amd64 is built so far; otherwise build one with go/build/linux.sh and use --package)." >&2; return 1; }
     curl -fsSL --retry 3 -o "$work/$name.sha256" "$base/$name.sha256"
     (cd "$work" && sha256sum -c --status "$name.sha256") \
       || { echo "Error: the downloaded file does not match its checksum." >&2; return 1; }

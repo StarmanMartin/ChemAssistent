@@ -142,7 +142,7 @@ func opts(e *fakeEngine, name string) (Options, *bytes.Buffer) {
 func TestRunArgsPerOS(t *testing.T) {
 	linux := strings.Join(RunArgs("linux", "img", 8899), " ")
 	want := "run -d --name chem-assistent-jupyter --restart unless-stopped -v chem-assistent-jupyter:/home/jovyan/work -e JUPYTER_TOKEN --network host img start-notebook.py " +
-		"--ServerApp.root_dir=/home/jovyan/work --ServerApp.allow_remote_access=False --ServerApp.ip=127.0.0.1 --ServerApp.port=8899"
+		"--ServerApp.root_dir=/home/jovyan/work --ServerApp.allow_remote_access=False --ServerApp.ip=127.0.0.1 --ServerApp.port=8899 --ServerApp.port_retries=0"
 	if linux != want {
 		t.Errorf("linux:\n got %s\nwant %s", linux, want)
 	}

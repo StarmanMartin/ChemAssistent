@@ -10,12 +10,15 @@ package main
 import "C"
 
 import (
+	"bytes"
 	"log"
 	"os"
 	"path/filepath"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/StarmanMartin/ChemAssistent/go/internal/paths"
 )
 
 // init points GTK at the data of the bundle folder before main calls gtk.Init (package
@@ -50,11 +53,35 @@ func init() {
 		return
 	}
 	rebased := loaderCachePath(root)
-	if err := os.WriteFile(rebased, []byte(rebaseLoaderCache(root, string(data))), 0o600); err != nil {
+	if err := writeLoaderCache(rebased, []byte(rebaseLoaderCache(root, string(data)))); err != nil {
 		log.Printf("bundle: %v", err)
 		return
 	}
 	gsetenv("GDK_PIXBUF_MODULE_FILE", rebased)
+}
+
+// writeLoaderCache writes the shared rebased cache only when it changed, and then atomically: every exe
+// of the bundle (app, settings, console subcommands, the CLI agents' mcp-bridge) runs init, and an
+// in-place rewrite could hand a GTK process that is reading it at that moment a truncated file.
+func writeLoaderCache(file string, content []byte) error {
+	if old, err := os.ReadFile(file); err == nil && bytes.Equal(old, content) {
+		return nil
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(file), filepath.Base(file)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	_, werr := tmp.Write(content)
+	if cerr := tmp.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr == nil {
+		werr = paths.Replace(tmp.Name(), file)
+	}
+	if werr != nil {
+		_ = os.Remove(tmp.Name())
+	}
+	return werr
 }
 
 func gsetenv(k, v string) {

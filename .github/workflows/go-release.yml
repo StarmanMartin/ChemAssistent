@@ -133,7 +133,7 @@ jobs:
 
       - name: Build the bundle
         shell: msys2 {0}
-        run: go/build/windows/build.sh "$OUT"
+        run: VERSION="${GITHUB_REF_NAME}-${GITHUB_SHA::7}" go/build/windows/build.sh "$OUT"
 
       # The crux: the folder outside MSYS2 (only Windows' folders on the PATH, no gcc), relocated, with
       # the bundle's own data. Missing files or DLLs show here (exit code 0xC0000135 = DLL not found).

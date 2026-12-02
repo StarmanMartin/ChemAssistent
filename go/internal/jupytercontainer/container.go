@@ -256,7 +256,9 @@ func RunArgs(goos, image string, port int) []string {
 		// The host network keeps a localhost ELN reachable from the kernel; the server listens on
 		// localhost only.
 		args = append(args, "--network", "host")
-		server = append(server, "--ServerApp.ip=127.0.0.1", portArg+strconv.Itoa(port))
+		// port_retries=0: on the host network a busy port (a JupyterLab of the user's own) must fail
+		// the start, not move the server to the next free port while the config names this one.
+		server = append(server, "--ServerApp.ip=127.0.0.1", portArg+strconv.Itoa(port), "--ServerApp.port_retries=0")
 	} else {
 		args = append(args, "-p", fmt.Sprintf("127.0.0.1:%d:%d", port, ContainerPort))
 	}

@@ -21,6 +21,8 @@ REPO="$(cd "$HERE/../../.." && pwd)"
 P="${MINGW_PREFIX:?run this in an MSYS2 UCRT64 shell}"
 B="$OUT/ChemAssistentGo"
 LIC="$OUT/licenses-input"
+# what `version` and the self-test report (VERSION from the workflow, like linux.sh --version)
+VERSION="${VERSION:-$(git -C "$REPO" describe --tags --always 2>/dev/null || echo dev)}"
 GUI_EXE="ChemAssistentGo.exe"
 CONSOLE_EXE="chem-assistent-console.exe"
 
@@ -51,8 +53,8 @@ if windres -O coff -o "$SYSO" "$ICONS/app.rc"; then echo "icon resource: ok"; el
 pkg-config --modversion gtk+-3.0 gtksourceview-4
 ( cd "$REPO/go"
   go version
-  go build -trimpath -ldflags "-s -w -H=windowsgui" -o "$B/$GUI_EXE" ./cmd/chem-assistent
-  go build -trimpath -ldflags "-s -w" -o "$B/$CONSOLE_EXE" ./cmd/chem-assistent )
+  go build -trimpath -ldflags "-s -w -H=windowsgui -X main.Version=$VERSION" -o "$B/$GUI_EXE" ./cmd/chem-assistent
+  go build -trimpath -ldflags "-s -w -X main.Version=$VERSION" -o "$B/$CONSOLE_EXE" ./cmd/chem-assistent )
 
 # own <bundle-relative path> <package owner of the source file>: one line of owners.tsv
 own() { printf '%s\t%s\n' "$1" "$2" >> "$LIC/owners.tsv"; }
@@ -134,6 +136,7 @@ cp "$REPO/LICENSE" "$B/LICENSE.txt"
 cp "$REPO/uninstall-go.ps1" "$B/uninstall-go.ps1"
 cat > "$B/build.json" <<JSON
 {"app_commit": "$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo unknown)",
+ "version": "$VERSION",
  "built": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
  "go": "$(go version | cut -d' ' -f3)",
  "gtk": "$(pkg-config --modversion gtk+-3.0)",

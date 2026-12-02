@@ -508,12 +508,14 @@ with `uninstall-go.sh` / `uninstall-go.ps1`; settings and secrets stay.
 a Python 3.14 kernel, or let the app run its own JupyterLab in a container:
 
 ```bash
-chem-assistent jupyter-container start    # stop | status | remove [--volume]
+~/.local/share/chem-assistent-go/chem-assistent jupyter-container start    # stop | status | remove [--volume]
 ```
+
+(Windows: `& "$env:LOCALAPPDATA\ChemAssistentGo\chem-assistent-console.exe" jupyter-container start`.)
 
 It builds a small image once (the official Jupyter image plus a Python 3.14 kernel; about 1.5 GB
 download), listens on `127.0.0.1:8899` only, and writes the URL and a fresh token into the settings.
-`chem-assistent self-test` checks the installation.
+`chem-assistent self-test` (same program) checks the installation.
 
 ## Configuration
 

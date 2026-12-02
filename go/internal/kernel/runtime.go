@@ -638,6 +638,8 @@ func PythonTooOld(tag, kernelPython, pipError string) string {
 	}
 	return fmt.Sprintf("chemotion_api %s needs Python %s or newer, but the kernel of your JupyterLab runs Python %s. "+
 		"Give that JupyterLab a Python %s kernel (as its default kernel \"python3\"), or use the app's own "+
-		"JupyterLab container: `chem-assistent jupyter-container start` (needs Docker or Podman; it sets the "+
-		"JupyterLab URL and token in the settings).", tag, m[1], have, m[1])
+		"JupyterLab container: run the app's program with `jupyter-container start` (Linux: "+
+		"`~/.local/share/chem-assistent-go/chem-assistent jupyter-container start`, Windows: "+
+		"`%%LOCALAPPDATA%%\\ChemAssistentGo\\chem-assistent-console.exe jupyter-container start`; needs Docker "+
+		"or Podman; it sets the JupyterLab URL and token in the settings).", tag, m[1], have, m[1])
 }
