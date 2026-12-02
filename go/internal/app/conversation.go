@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"github.com/StarmanMartin/ChemAssistent/go/internal/issues"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/jobs"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/jupyter"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/mcp"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/prompts"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/tools"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/training"
@@ -33,7 +35,8 @@ type Conversation struct {
 	sink     Sink
 	cfg      config.Config
 	id       string
-	agent    *agent.Agent
+	agent    Agent
+	hub      Hub // the conversation's MCP servers (never nil)
 	runner   Runner
 	// runnerErr is why there is no runner (JupyterLab off or unusable).
 	runnerErr string
@@ -105,24 +108,25 @@ func newConversation(app *App, cfg config.Config, o StartOptions, saved *history
 		c.exchange = "" // no JupyterLab: no exchange folder in the prompt or the agent
 	}
 
-	prompt := prompts.SystemPrompt(prompts.Options{Workspace: c.workspace, Jupyter: c.runner != nil, Exchange: c.exchange,
-		SkillsDir: app.deps.SkillsDir, Developer: cfg.DeveloperMode, History: cfg.HistoryAccess})
-	c.agent = agent.New(agent.Options{
-		URL: cfg.AIURL, Token: cfg.AIToken, Model: cfg.AIModel, SystemPrompt: prompt, Execute: c,
-		OnEvent: c.onAgentEvent, AutoRun: cfg.AutoRun, Exchange: c.exchange, Vision: app.Vision(cfg, cfg.AIModel),
-		Workspace: c.workspace, SkillsDir: app.deps.SkillsDir, HistoryAccess: cfg.HistoryAccess, Developer: cfg.DeveloperMode,
-		Jobs: func() string { return app.Jobs.Info(c.id) },
-		Lessons: func(args map[string]any) string {
-			return tools.SaveLesson(args, c.workspace, nil)
-		},
-		ReportAPIBug: func(args map[string]any, origin string) string {
-			fresh, err := app.loadConfig()
-			if err != nil {
-				fresh = cfg
+	c.hub = app.newHub(cfg.MCPServers)
+	if isCLI(cfg.Agent) {
+		// A CLI agent reaches the code only through the bridge's execute_python (no JupyterLab tools).
+		cli, err := c.newCLIAgent()
+		if err != nil {
+			go c.hub.Close()
+			if c.runner != nil {
+				go func() {
+					ctx, cancel := context.WithTimeout(context.Background(), CloseWait)
+					defer cancel()
+					_ = c.runner.CloseChemotion(ctx)
+				}()
 			}
-			return tools.ReportAPIBug(args, fresh, issues.Options{Workspace: c.workspace, Origin: origin}, nil)
-		},
-	})
+			return nil, &ProblemError{err.Error() + SettingsHint}
+		}
+		c.agent = cli
+	} else {
+		c.agent = c.newBuiltinAgent()
+	}
 
 	if c.recording && saved != nil {
 		if record := training.Load(c.id); record != nil {
@@ -154,11 +158,57 @@ func newConversation(app *App, cfg config.Config, o StartOptions, saved *history
 				messages = append(messages, m)
 			}
 		}
-		c.agent.Restore(messages, saved.Roots)
+		if sa, ok := c.agent.(SessionAgent); ok {
+			// The CLI's session only continues in the same CLI; otherwise it gets a transcript.
+			session := ""
+			if saved.Agent == cfg.Agent {
+				session = saved.Session
+			}
+			sa.RestoreSession(messages, saved.Roots, session)
+		} else {
+			c.agent.Restore(messages, saved.Roots)
+		}
 		c.savedMessages = len(c.agent.Messages()) - 1
 		c.loading = true
 	}
 	return c, nil
+}
+
+// newBuiltinAgent is the built-in agent (OpenAI-compatible API) with the conversation's tools.
+func (c *Conversation) newBuiltinAgent() Agent {
+	app, cfg := c.app, c.cfg
+	prompt := prompts.SystemPrompt(prompts.Options{Workspace: c.workspace, Jupyter: c.runner != nil, Exchange: c.exchange,
+		SkillsDir: app.deps.SkillsDir, Developer: cfg.DeveloperMode, History: cfg.HistoryAccess})
+	return agent.New(agent.Options{
+		URL: cfg.AIURL, Token: cfg.AIToken, Model: cfg.AIModel, SystemPrompt: prompt, Execute: c,
+		OnEvent: c.onAgentEvent, AutoRun: cfg.AutoRun, Exchange: c.exchange, Vision: app.Vision(cfg, cfg.AIModel), MCP: c.hub,
+		Workspace: c.workspace, SkillsDir: app.deps.SkillsDir, HistoryAccess: cfg.HistoryAccess, Developer: cfg.DeveloperMode,
+		Jobs: func() string { return app.Jobs.Info(c.id) },
+		Lessons: func(args map[string]any) string {
+			return tools.SaveLesson(args, c.workspace, nil)
+		},
+		ReportAPIBug: func(args map[string]any, origin string) string {
+			fresh, err := app.loadConfig()
+			if err != nil {
+				fresh = cfg
+			}
+			return tools.ReportAPIBug(args, fresh, issues.Options{Workspace: c.workspace, Origin: origin}, nil)
+		},
+	})
+}
+
+// newCLIAgent is a command-line agent (Claude Code, Codex): its code goes through the bridge.
+func (c *Conversation) newCLIAgent() (Agent, error) {
+	app, cfg := c.app, c.cfg
+	if app.deps.NewCLIAgent == nil {
+		return nil, errors.New(CLIAgentText)
+	}
+	prompt := prompts.SystemPrompt(prompts.Options{Workspace: c.workspace, Developer: cfg.DeveloperMode, History: cfg.HistoryAccess})
+	spec := CLISpec{Config: cfg, SystemPrompt: prompt, OnEvent: c.onAgentEvent, AutoRun: cfg.AutoRun, Workspace: c.workspace}
+	if app.deps.Endpoint != nil {
+		spec.Address, spec.Token = app.deps.Endpoint()
+	}
+	return app.deps.NewCLIAgent(spec)
 }
 
 // --- accessors for the UI ---------------------------------------------------------------------
@@ -627,7 +677,11 @@ func (c *Conversation) saveHistory() {
 		return
 	}
 	roots := c.agent.Attachments()
-	if err := history.Save(c.id, title, config.ModelName(c.agent.Model()), messages, roots, c.cfg.Agent, ""); err != nil {
+	session := ""
+	if sa, ok := c.agent.(SessionAgent); ok {
+		session = sa.Session()
+	}
+	if err := history.Save(c.id, title, config.ModelName(c.agent.Model()), messages, roots, c.cfg.Agent, session); err != nil {
 		c.app.log.Warn("Could not save the conversation", "error", err)
 		return
 	}
@@ -729,16 +783,23 @@ func (c *Conversation) Execute(ctx context.Context, purpose, code, target, tool 
 	if c.closed.Load() {
 		return "ChemAssistent has no open conversation; the code did not run."
 	}
-	if isMCPTarget(target) { // the MCP hub comes in G6
-		return "This conversation has no MCP servers; nothing ran."
-	}
-	if c.runner == nil {
-		if c.runnerErr != "" && c.cfg.Jupyter() {
-			return "Not run: " + c.runnerErr
+	var readOnly ReadOnlyFunc
+	mcpReadOnly := false
+	if isMCPTarget(target) {
+		if c.hub == nil {
+			return "This conversation has no MCP servers; nothing ran."
 		}
-		return executor.JupyterRequired
+		mcpReadOnly = target == executor.TargetMCP && c.hub.ReadOnly(tool)
+	} else {
+		if c.runner == nil {
+			if c.runnerErr != "" && c.cfg.Jupyter() {
+				return "Not run: " + c.runnerErr
+			}
+			return executor.JupyterRequired
+		}
+		readOnly = c.runner.ReadOnly
 	}
-	auto, reason := DecideAuto(ctx, c.AutoRun(), target, code, false, c.runner.ReadOnly)
+	auto, reason := DecideAuto(ctx, c.AutoRun(), target, code, mcpReadOnly, readOnly)
 	card := &Card{conv: c, req: executor.Request{Purpose: purpose, Code: code, Target: target, Tool: tool},
 		when: time.Now(), auto: auto, reason: reason, state: StateWaiting, done: make(chan struct{})}
 	card.status = card.waitingStatus()
@@ -860,10 +921,34 @@ func (c *Conversation) ForgetCard(n int) {
 
 // run runs a decided request in the runner.
 func (c *Conversation) run(ctx context.Context, req executor.Request) executor.Result {
+	if isMCPTarget(req.Target) {
+		return c.runMCP(ctx, req)
+	}
 	if c.runner == nil {
 		return executor.Failure(executor.JupyterRequired)
 	}
 	return c.runner.Run(ctx, req)
+}
+
+// MCPTimeout is the timeout of an MCP tool call when the settings cannot be read.
+const MCPTimeout = 300 * time.Second
+
+// runMCP is McpExecution: a tool call, adding or removing a server, through the conversation's hub.
+func (c *Conversation) runMCP(ctx context.Context, req executor.Request) executor.Result {
+	var out mcp.Outcome
+	switch req.Target {
+	case executor.TargetMCP:
+		timeout := MCPTimeout
+		if cfg, err := c.app.loadConfig(); err == nil && cfg.ExecutionTimeout > 0 {
+			timeout = time.Duration(cfg.ExecutionTimeout) * time.Second
+		}
+		out = c.hub.Call(ctx, req.Tool, req.Code, timeout)
+	case executor.TargetMCPAdd:
+		out = c.hub.Add(ctx, req.Code)
+	default:
+		out = c.hub.Remove(req.Code)
+	}
+	return executor.Result{OK: out.OK, Stdout: out.Stdout, Result: out.Result, Error: out.Error}
 }
 
 func (c *Conversation) cardResult(target string, res executor.Result) *CardResult {
@@ -1063,16 +1148,28 @@ func (c *Conversation) Close() {
 	}
 	c.emit(Closed{})
 	c.app.windowClosed(c)
+	var closing sync.WaitGroup
+	if c.hub != nil { // the servers are stopped in the background (killing a tree can take a few seconds)
+		closing.Add(1)
+		go func() {
+			defer closing.Done()
+			c.hub.Close()
+		}()
+	}
+	if c.runner != nil {
+		closing.Add(1)
+		go func() {
+			defer closing.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), CloseWait)
+			defer cancel()
+			if err := c.runner.CloseChemotion(ctx); err != nil {
+				c.app.log.Info("The Chemotion kernel did not shut down cleanly", slog.String("error", err.Error()))
+			}
+		}()
+	}
 	go func() {
-		defer close(c.shutdown)
-		if c.runner == nil {
-			return
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), CloseWait)
-		defer cancel()
-		if err := c.runner.CloseChemotion(ctx); err != nil {
-			c.app.log.Info("The Chemotion kernel did not shut down cleanly", slog.String("error", err.Error()))
-		}
+		closing.Wait()
+		close(c.shutdown)
 	}()
 }
 

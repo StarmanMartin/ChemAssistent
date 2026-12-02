@@ -30,10 +30,6 @@ var AgentNotes = map[string]string{
 		"through the result panel. Empty model: Codex's default.",
 }
 
-// CLINotAvailable is added to the notes of the CLI agents: the Go app has no CLI agents yet (G6), the
-// same text the app gives when one is chosen.
-const CLINotAvailable = "The command-line agents (Claude Code, Codex) are not available in this version yet."
-
 // AgentWarnings are shown (and kept, unlike AgentNotes) while the agent is chosen; Pango markup.
 var AgentWarnings = map[string]string{
 	"gemini": "<b>⚠ Gemini API keys can be free of charge (without billing).</b> According to " +
@@ -79,7 +75,6 @@ const (
 	HistoryTip    = "On: when you ask about earlier conversations, the assistant may search and read the saved ones (all of them, also those held with another model); what it reads goes to the AI model. It never reads them on its own."
 	KeyringTip    = "Off: all passwords and tokens are saved in plain text in %s (readable only by you), and removed from the keyring."
 	MCPNote       = "Changes apply to the next conversation after Save. Values of environment variables and headers (e.g. API keys) are saved in %s (readable only by you), not in the keyring. Commands like npx or uvx download the server on its first start."
-	MCPTestTip    = "Testing a server starts it: this comes with the MCP support of a later version."
 	InstallTip    = "Install the chemotionapi release for this Chemotion version on your JupyterLab server (in developer mode: any release) and rebuild the API reference for the assistant. Applies to the next snippet and the next conversation."
 	ServiceTip    = "Stops or starts the installed top-bar app. A copy started by hand is not affected."
 	ServiceStub   = "Not available in this version yet: the installed app comes with the installers."

@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"context"
+
 	"github.com/gotk3/gotk3/glib"
 	"github.com/gotk3/gotk3/gtk"
 	"github.com/gotk3/gotk3/pango"
@@ -11,8 +13,7 @@ import (
 )
 
 // The MCP servers tab: the list in config.json (enable switch, Add…, Edit…, Add from JSON…, remove). The
-// dialogs only edit the entries; starting and testing a server is the MCP client's job (a later
-// milestone), so the Test button is greyed out.
+// dialogs edit the entries; their Test button starts the server once (mcp.TestServer, in a goroutine).
 
 func (s *SettingsWindow) buildMCP() {
 	grid := s.page("MCP servers", settingsform.MCPIntro)
@@ -216,9 +217,8 @@ func (s *SettingsWindow) editMCPServer(server *config.MCPServer) {
 		row, label = addRow(grid, row, r.text, r.w)
 		rows[r.kind] = append(rows[r.kind], label, r.w)
 	}
-	test := newButton("Test", settingsform.MCPTestTip, nil)
+	test := newButton("Test", "", nil)
 	test.SetHAlign(gtk.ALIGN_START)
-	test.SetSensitive(false) // the MCP client comes with G6
 	grid.Attach(test, 1, row, 1, 1)
 	note := newLabel("", "", true, true)
 	note.SetMaxWidthChars(60)
@@ -251,6 +251,26 @@ func (s *SettingsWindow) editMCPServer(server *config.MCPServer) {
 		}
 		return e.Collect(others)
 	}
+	dialogClosed := false
+	test.Connect("clicked", func() {
+		server, problem := collect()
+		if problem != "" {
+			note.SetText(problem)
+			return
+		}
+		test.SetSensitive(false)
+		note.SetText(settingsform.MCPTestStarting(server.Name))
+		s.goBackground(func() {
+			text := settingsform.TestMCPServer(context.Background(), server)
+			Run(func() {
+				if !dialogClosed {
+					test.SetSensitive(true)
+					note.SetText(text)
+				}
+			})
+		})
+	})
+	defer func() { dialogClosed = true }()
 	for dialog.Run() == gtk.RESPONSE_OK {
 		server, problem := collect()
 		if problem != "" {

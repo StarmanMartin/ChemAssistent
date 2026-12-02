@@ -1,21 +1,27 @@
-// Command chem-assistent is the Go port's desktop app (G5 round 2: the assistant window).
+// Command chem-assistent is the Go port's desktop app.
 //
-//	chem-assistent --show        # open the prompt at start (without a tray icon it always does)
+//	chem-assistent --show        # open the prompt at start (without a top-bar icon it always does)
+//	chem-assistent --settings    # the settings window only
 //	chem-assistent -shot DIR     # fake app (scripted AI, fake runner, throwaway state): write PNGs of
 //	                             # the prompt, the grown window and the model menu into DIR, then exit
+//	chem-assistent hotkey        # what the GNOME shortcut runs: tell the running app (hotkey.py)
+//	chem-assistent hotkey --unregister   # (also --unregister-hotkey) remove the GNOME shortcut
+//	chem-assistent mcp-bridge    # the MCP server the CLI agents start (mcp_bridge.py)
 //
-// TODO (later milestones): settings window (G5 round 3), the second start that sends "show" to the
-// running instance (IPC), the tray icon (T8, G6), the global hotkey, libnotify notices for AppEvent
-// JobNotice, the real Results panel and the dock (round 3).
+// A second start of the app asks the running one to show the prompt (ipc "show") and exits. The running
+// app has the ipc server, the top-bar icon (StatusNotifierItem), notifications for ended jobs and the
+// global hotkey (app.Desktop).
 //
 // GTK runs on the main thread only. Under no desktop run it with `xvfb-run -a -s "-screen 0 1600x1000x24"`.
 package main
 
 import (
 	"flag"
+	"fmt"
 	"log"
 	"os"
 	"runtime"
+	"sync/atomic"
 	"time"
 
 	"github.com/gotk3/gotk3/glib"
@@ -24,16 +30,59 @@ import (
 	"github.com/StarmanMartin/ChemAssistent/go/internal/app"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/config"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/eln"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/hotkey"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/hotkey/gnome"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/ipc"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/paths"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/settingsform"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/ui"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/uilogic"
 )
 
+// runSubcommand runs the subcommands that need no window (and no GTK): ok is false for a normal start.
+func runSubcommand(args []string) (code int, ok bool) {
+	if len(args) == 0 {
+		return 0, false
+	}
+	switch args[0] {
+	case hotkey.Subcommand:
+		if len(args) > 1 && args[1] == "--unregister" {
+			return unregisterHotkey(), true
+		}
+		return hotkey.Notify(ipc.DefaultConfig()), true
+	case "--unregister-hotkey":
+		return unregisterHotkey(), true
+	case "mcp-bridge":
+		return runMCPBridge(args[1:]), true
+	}
+	return 0, false
+}
+
+// unregisterHotkey removes the GNOME shortcut (the uninstaller runs it).
+func unregisterHotkey() int {
+	problem, err := gnome.Unregister()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	if problem != "" {
+		fmt.Fprintln(os.Stderr, problem)
+	}
+	return 0
+}
+
 func main() {
+	if code, ok := runSubcommand(os.Args[1:]); ok {
+		os.Exit(code)
+	}
 	show := flag.Bool("show", false, "open the prompt at start")
 	shot := flag.String("shot", "", "fake app: write PNGs of the prompt and the grown window into this directory and exit")
 	flag.Parse()
-	_ = show // without a tray icon the prompt always opens (TODO: tray, IPC "show")
+
+	if *shot == "" && !*settingsFlag && app.SignalRunning(ipc.DefaultConfig()) {
+		fmt.Println("ChemAssistent is already running; it opens the prompt.")
+		return
+	}
 
 	forceX11()
 	gtk.Init(nil)
@@ -51,14 +100,42 @@ func main() {
 		return
 	}
 
-	a := app.NewApp(app.Deps{LoadOptions: config.Options{MainThread: true}}, func(e app.AppEvent) {
-		// TODO: JobNotice -> notification, JobItems -> tray menu.
+	s := &shell{}
+	deps := app.Deps{LoadOptions: config.Options{MainThread: true}}
+	installCLIAgents(&deps)
+	deps.Endpoint = func() (string, string) {
+		if d := s.desktop.Load(); d != nil {
+			return d.Endpoint()
+		}
+		return "", ""
+	}
+	a := app.NewApp(deps, func(e app.AppEvent) {
+		if d := s.desktop.Load(); d != nil {
+			d.HandleAppEvent(e) // JobItems -> the tray menu, JobNotice -> a notification
+		}
 	})
-	a.StartJobs()
 	source := eln.NewSource(eln.Options{})
-	s := &shell{app: a, source: source, results: func() ui.ResultsSink { return ui.NewResultsView() }}
-	s.showPrompt()
+	s.app, s.source = a, source
+	s.results = func() ui.ResultsSink { return ui.NewResultsView() }
+	d := s.newDesktop(a)
+	s.desktop.Store(d)
+	if err := d.StartIPC(); err != nil {
+		// No second start, hotkey or CLI agent bridge then; the program ends with its window.
+		logProblem("ipc", err)
+		s.quitOnClose = true
+	}
+	a.StartJobs()
+	trayShown := d.StartTray()
+	if exe, err := os.Executable(); err == nil {
+		d.RegisterHotkey(app.ConfiguredHotkey(), exe)
+	}
+	s.handleSignals()
+	if *show || !trayShown { // without a top-bar icon the prompt is the only way in
+		glib.IdleAdd(func() bool { s.showPrompt(); return false })
+	}
+	log.Printf("ChemAssistent running; config %s", paths.ConfigFile())
 	gtk.Main()
+	d.Close()
 	a.Close(5 * time.Second)
 	source.Close()                            // not deferred: os.Exit below skips deferred calls
 	ui.LayoutSaver.Flush(ui.SaveFlushSeconds) // its goroutine dies with the process
@@ -69,6 +146,10 @@ func main() {
 type shell struct {
 	app *app.App
 	win *ui.Window
+	// desktop is the ipc server, top-bar icon, notifications and hotkey (set once at start).
+	desktop atomic.Pointer[app.Desktop]
+	// quitOnClose: the program ends with its window (no ipc server: nothing could show it again).
+	quitOnClose bool
 	// results makes the Results panel (nil = the window's placeholder).
 	results func() ui.ResultsSink
 	// source is the ELN for the Explorer and the Details panel (nil = "not set up").
@@ -90,13 +171,16 @@ func (s *shell) options() ui.Options {
 			if s.win == w {
 				s.win = nil
 			}
-			// No tray icon yet: the program ends with its window (unless a new one opens right away).
-			glib.IdleAdd(func() bool {
-				if s.win == nil {
-					gtk.MainQuit()
-				}
-				return false
-			})
+			// Like app.py the program stays (top-bar icon, hotkey, second start) unless nothing could
+			// show it again.
+			if s.quitOnClose {
+				glib.IdleAdd(func() bool {
+					if s.win == nil {
+						gtk.MainQuit()
+					}
+					return false
+				})
+			}
 		},
 	}
 }

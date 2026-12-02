@@ -563,15 +563,15 @@ func TestModelsAndVision(t *testing.T) {
 	if strings.Join(view.Models, ",") != "model-a,model-b,model-c" || view.Current != "model-a" || view.Status != "" || view.Reload {
 		t.Fatalf("view = %+v", view)
 	}
-	if v := conv.agent.Vision(); v == nil || *v {
+	if v := conv.agent.(*agent.Agent).Vision(); v == nil || *v {
 		t.Fatalf("vision = %v", v)
 	}
 	conv.SetModel("model-b")
-	if v := conv.agent.Vision(); v == nil || !*v || conv.Model() != "model-b" {
+	if v := conv.agent.(*agent.Agent).Vision(); v == nil || !*v || conv.Model() != "model-b" {
 		t.Fatalf("vision = %v", v)
 	}
 	conv.SetModel("model-c")
-	if v := conv.agent.Vision(); v != nil {
+	if v := conv.agent.(*agent.Agent).Vision(); v != nil {
 		t.Fatalf("vision = %v, want unknown", v)
 	}
 	ev, _ = e.col.waitFor(func(ev Event) bool { s, ok := ev.(ModelSwitched); return ok && s.Model == "model-c" }, 0)

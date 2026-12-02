@@ -189,28 +189,49 @@ func (s *SettingsWindow) showAgent() {
 	s.aiModel.SetModels(models)
 	s.modelsButton.SetVisible(!cli)
 	note := settingsform.AgentNotes[agent]
-	if cli {
+	if cli && settingsform.CheckCLI == nil {
 		note = settingsform.CLINotAvailable + " " + note
 	}
 	s.aiNote.SetText(note)
 	warning := settingsform.AgentWarnings[agent]
 	s.aiWarn.SetMarkup(warning)
 	s.aiWarn.SetVisible(warning != "")
-	s.checkButton.SetSensitive(!cli)
-	if cli {
+	s.checkButton.SetSensitive(!s.checkingCommand && (!cli || settingsform.CheckCLI != nil))
+	if cli && settingsform.CheckCLI == nil {
 		s.checkButton.SetTooltipText("Not available in this version yet")
 	} else {
 		s.checkButton.SetTooltipText("Run the program with --version")
 	}
 }
 
-// checkCommand: the Go app starts no programs, and its CLI agents are not there yet (G6).
+// checkCommand is _check_command: `<command> --version` in a goroutine, the result into the note.
 func (s *SettingsWindow) checkCommand() {
 	agent := s.vals.Agent
-	if !isCLIAgent(agent) {
+	if !isCLIAgent(agent) || s.checkingCommand {
 		return
 	}
-	s.aiNote.SetText(settingsform.CLINotAvailable + " " + settingsform.AgentNotes[agent])
+	if settingsform.CheckCLI == nil {
+		s.aiNote.SetText(settingsform.CheckCommand(agent, ""))
+		return
+	}
+	command := trimSpace(entryText(s.command))
+	if command == "" {
+		s.aiNote.SetText(settingsform.CLICommandMissing(agent))
+		return
+	}
+	s.checkingCommand = true
+	s.checkButton.SetSensitive(false)
+	s.aiNote.SetText(settingsform.CLIChecking(command))
+	s.goBackground(func() {
+		text := settingsform.CheckCommand(agent, command)
+		s.onMain(func() {
+			s.checkingCommand = false
+			s.checkButton.SetSensitive(true)
+			if agent == s.vals.Agent { // not another agent's note after a switch
+				s.aiNote.SetText(text)
+			}
+		})
+	})
 }
 
 func (s *SettingsWindow) loadModels() {
