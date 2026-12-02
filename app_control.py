@@ -17,9 +17,10 @@ from config import STATE_DIR, WINDOWS
 
 SERVICE = "chem-assistent.service"
 PID_FILE = STATE_DIR / "app.pid"
-# Image names of the app's process: the Windows build, Python from source, or the Go app's build
-# (ChemAssistentGo.exe, install-go.ps1; it writes the same PID file).
-APP_PROCESS_NAMES = ("chemassistent.exe", "python", "chemassistentgo.exe")
+# Image names of the app's process: the Windows build, Python from source, or the Go app
+# (ChemAssistentGo.exe of its Windows bundle, chem-assistent.exe of a plain `go build`; it writes
+# the same PID file; go/internal/appcontrol's AppProcessNames).
+APP_PROCESS_NAMES = ("chemassistent.exe", "python", "chemassistentgo.exe", "chem-assistent.exe")
 
 
 class ControlError(RuntimeError):
