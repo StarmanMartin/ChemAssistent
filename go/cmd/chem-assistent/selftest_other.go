@@ -2,6 +2,6 @@
 
 package main
 
-// platformChecks: the Windows bundle has its own checks (selftest_windows.go); Linux has none beyond
-// the cross-platform ones.
+// platformChecks are the checks of this platform's own parts (selftest_windows.go has the Windows ones).
+// Linux has none besides the common ones: the keyring (Secret Service) is checked with --real-keyring.
 func platformChecks() []platformCheck { return nil }

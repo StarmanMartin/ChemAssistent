@@ -1,0 +1,15 @@
+[Unit]
+Description=ChemAssistent: Chemotion assistant in the top bar
+# Start with the desktop session so DISPLAY/WAYLAND_DISPLAY and the
+# top-bar host (StatusNotifierWatcher) are available, and stop when it ends.
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/share/chem-assistent-go/chem-assistent
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=graphical-session.target
