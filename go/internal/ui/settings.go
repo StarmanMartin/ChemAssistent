@@ -82,6 +82,7 @@ type SettingsWindow struct {
 	modelsButton    *gtk.Button
 	aiNote, aiWarn  *gtk.Label
 	loadingModels   bool
+	checkingCommand bool
 	agentFilling    bool
 	modelsRequestID int
 

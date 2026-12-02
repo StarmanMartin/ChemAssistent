@@ -1,121 +1,22 @@
 package settingsform
 
 import (
-	"encoding/json"
-	"errors"
+	"context"
 	"fmt"
-	"regexp"
-	"sort"
 	"strings"
+	"time"
 
 	"github.com/StarmanMartin/ChemAssistent/go/internal/config"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/mcp"
 )
 
-// MCP servers: the settings edit the list in config.json only; starting and testing them is the MCP
-// client's job (a later milestone). Ports of mcp_client.parse_servers / server_from_json / summary and of
-// the dialogs' collect().
+// MCP servers: the settings edit the list in config.json; parsing and summaries are the MCP client's
+// (package mcp), the dialogs' collect() is MCPEdit.Collect, and the Test button starts a server through
+// mcp.TestServer (see TestMCPServer).
 
-var (
-	nameBad   = regexp.MustCompile(`[^A-Za-z0-9_-]+`)
-	nameRuns  = regexp.MustCompile(`_{2,}`)
-	needQuote = regexp.MustCompile(`[\s"']`)
-)
-
-// ParseMCPServers reads servers from JSON as READMEs give it: {"mcpServers": {name: {...}}} (Claude
-// Desktop, Cursor), {"servers": {...}} (VS Code), {name: {...}}, one {"name", "command"/"url", ...} or a
-// list of those. The error text is for the user.
-func ParseMCPServers(text string) ([]config.MCPServer, error) {
-	parsed, err := config.ParseJSON([]byte(text))
-	if err != nil {
-		return nil, fmt.Errorf("Not valid JSON: %v", err)
-	}
-	if m, ok := parsed.(*config.Map); ok {
-		for _, key := range []string{"mcpServers", "servers", "mcp_servers", "mcp"} {
-			switch m.Value(key).(type) {
-			case *config.Map, []any:
-				parsed = m.Value(key)
-			default:
-				continue
-			}
-			break
-		}
-	}
-	var list []any
-	switch t := parsed.(type) {
-	case *config.Map:
-		single := false
-		for _, key := range []string{"command", "url", "serverUrl", "httpUrl"} {
-			single = single || t.Has(key)
-		}
-		if single {
-			list = []any{t}
-		} else {
-			for _, name := range t.Keys() {
-				spec := t.Value(name)
-				if sm, ok := spec.(*config.Map); ok {
-					c := sm.Clone()
-					if !c.Truthy("name") {
-						c.Set("name", name)
-					}
-					spec = c
-				}
-				list = append(list, spec)
-			}
-		}
-	case []any:
-		list = t
-	}
-	if len(list) == 0 {
-		return nil, errors.New("No MCP server found in the JSON.")
-	}
-	var out []config.MCPServer
-	for _, spec := range list {
-		s, err := serverFromJSON(spec)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, s)
-	}
-	return out, nil
-}
-
-func serverFromJSON(spec any) (config.MCPServer, error) {
-	m, ok := spec.(*config.Map)
-	if !ok {
-		return config.MCPServer{}, errors.New("An MCP server must be a JSON object.")
-	}
-	c := m.Clone()
-	name := strings.Trim(nameBad.ReplaceAllString(c.Str("name"), "-"), "-_")
-	name = nameRuns.ReplaceAllString(name, "_")
-	if r := []rune(name); len(r) > 32 {
-		name = string(r[:32])
-	}
-	c.Set("name", name)
-	if name == "" {
-		return config.MCPServer{}, errors.New("The MCP server needs a name.")
-	}
-	kind := strings.ToLower(c.Str("type"))
-	if kind == "" {
-		kind = strings.ToLower(c.Str("transport"))
-	}
-	if kind == "sse" {
-		return config.MCPServer{}, fmt.Errorf("MCP server %s: the old SSE transport is not supported; use the server's Streamable HTTP URL (often ending in /mcp).", name)
-	}
-	url := c.Str("url")
-	for _, key := range []string{"serverUrl", "httpUrl"} {
-		if url == "" {
-			url = c.Str(key)
-		}
-	}
-	c.Set("url", url)
-	if d, ok := c.Value("disabled").(bool); ok && d {
-		c.Set("enabled", false)
-	}
-	if problem := config.MCPServerProblem(c); problem != "" {
-		return config.MCPServer{}, errors.New(upperFirst(problem) + ".")
-	}
-	return config.NormalizeMCPServer(c), nil
-}
+// ParseMCPServers reads servers from JSON as READMEs give it ({"mcpServers": {...}} of Claude Desktop and
+// Cursor, VS Code's {"servers": {...}}, one entry, a list): mcp.ParseServers. The error text is for the user.
+func ParseMCPServers(text string) ([]config.MCPServer, error) { return mcp.ParseServers(text) }
 
 func upperFirst(s string) string {
 	r := []rune(s)
@@ -125,39 +26,8 @@ func upperFirst(s string) string {
 	return strings.ToUpper(string(r[:1])) + string(r[1:])
 }
 
-// MCPSummary is the command line or URL of a server for lists (no env/header values).
-func MCPSummary(s config.MCPServer) string {
-	if s.URL != "" {
-		keys := sortedKeys(s.Headers)
-		if len(keys) > 0 {
-			return s.URL + " (headers: " + strings.Join(keys, ", ") + ")"
-		}
-		return s.URL
-	}
-	parts := []string{s.Command}
-	for _, a := range s.Args {
-		if a == "" || needQuote.MatchString(a) {
-			b, _ := json.Marshal(a)
-			a = string(b)
-		}
-		parts = append(parts, a)
-	}
-	text := strings.Join(parts, " ")
-	if keys := sortedKeys(s.Env); len(keys) > 0 {
-		text += " (env: " + strings.Join(keys, ", ") + ")"
-	}
-	return text
-}
-
-// sortedKeys are the keys sorted (a Go map has no order; Python's dict kept the file's).
-func sortedKeys(m map[string]string) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
-}
+// MCPSummary is the command line or URL of a server for lists (no env/header values): mcp.Summary.
+func MCPSummary(s config.MCPServer) string { return mcp.Summary(s) }
 
 // MCPEdit is the MCP dialog's fields as the user typed them.
 type MCPEdit struct {
@@ -179,11 +49,11 @@ func MCPEditOf(s config.MCPServer, isNew bool) MCPEdit {
 	}
 	e.Args = strings.Join(s.Args, "\n")
 	var env, headers []string
-	for _, k := range sortedKeys(s.Env) {
-		env = append(env, k+"="+s.Env[k])
+	for _, kv := range s.EnvPairs() { // the order of config.json: Collect keeps it
+		env = append(env, kv.Key+"="+kv.Value)
 	}
-	for _, k := range sortedKeys(s.Headers) {
-		headers = append(headers, k+": "+s.Headers[k])
+	for _, kv := range s.HeaderPairs() {
+		headers = append(headers, kv.Key+": "+kv.Value)
 	}
 	e.Env, e.Headers = strings.Join(env, "\n"), strings.Join(headers, "\n")
 	return e
@@ -316,4 +186,24 @@ func (l *MCPList) MergeSaved(saved []config.MCPServer) bool {
 		}
 	}
 	return changed
+}
+
+// MCPTestTimeout bounds the Test button (a first start with npx or uvx downloads the server).
+const MCPTestTimeout = mcp.StartTimeout
+
+// MCPTestStarting is the note while the server starts.
+func MCPTestStarting(name string) string {
+	return fmt.Sprintf("Starting %s… (a first start with npx or uvx downloads the server)", name)
+}
+
+// TestMCPServer is the dialog's Test button: starts the server, lists its tools and ends it again. The
+// text is "Works: <info>: n tools (a, b)." or "Did not start: <why>". Call it in a goroutine.
+func TestMCPServer(ctx context.Context, spec config.MCPServer) string {
+	ctx, cancel := context.WithTimeout(ctx, MCPTestTimeout+10*time.Second)
+	defer cancel()
+	text, err := mcp.TestServer(ctx, spec, MCPTestTimeout)
+	if err != nil {
+		return "Did not start: " + err.Error()
+	}
+	return "Works: " + text
 }

@@ -1,8 +1,11 @@
 package config
 
 import (
+	"os"
 	"strings"
 	"testing"
+
+	"github.com/StarmanMartin/ChemAssistent/go/internal/paths"
 )
 
 func parse(t *testing.T, s string) *Map {
@@ -57,7 +60,7 @@ func TestMCPServersAreNormalized(t *testing.T) {
 	}
 	files := got[0]
 	eq(t, files, MCPServer{Name: "files", Command: "npx", Args: []string{"-y", "3", "True"}, Env: map[string]string{"A": "1"},
-		Headers: map[string]string{}, Enabled: true}, "files")
+		EnvOrder: []string{"A"}, Headers: map[string]string{}, HeaderOrder: []string{}, Enabled: true}, "files")
 	web := got[1]
 	if web.URL != "https://h.test/mcp" || web.Enabled || web.Command != "" || web.Headers["X"] != "y" || len(web.Args) != 0 {
 		t.Fatalf("%+v", web)
@@ -71,16 +74,49 @@ func TestMCPServersAreNormalized(t *testing.T) {
 }
 
 func TestMCPServerEntryRoundTrips(t *testing.T) {
-	spec := parse(t, `{"name": "files", "command": "npx", "args": ["-y"], "env": {"B": "2", "A": "1"}}`)
+	spec := parse(t, `{"name": "files", "command": "npx", "args": ["-y"], "env": {"B": "2", "A": "1"}, "url": "", "headers": {}}`)
 	entry := NormalizeMCPServer(spec).Entry()
 	eq(t, entry.Keys(), []string{"name", "command", "args", "env", "url", "headers", "enabled"}, "entry keys")
 	out, err := Encode(entry, false)
 	must(t, err)
-	if string(out) != `{"name": "files", "command": "npx", "args": ["-y"], "env": {"A": "1", "B": "2"}, "url": "", "headers": {}, "enabled": true}` {
+	if string(out) != `{"name": "files", "command": "npx", "args": ["-y"], "env": {"B": "2", "A": "1"}, "url": "", "headers": {}, "enabled": true}` {
 		t.Fatalf("%s", out)
 	}
 	back := parse(t, string(out))
 	if MCPServerProblem(back) != "" {
 		t.Fatal("entry is not valid")
 	}
+}
+
+func TestMCPEnvAndHeaderOrderSurvivesASave(t *testing.T) {
+	setup(t)
+	cfg := parse(t, `{"url": "https://eln.test", "user": "u", "password": "p", "mcp_servers": [
+	  {"name": "a", "command": "x", "env": {"ZED": "1", "ALPHA": "2", "MID": "3"}},
+	  {"name": "w", "url": "https://h.test/mcp", "headers": {"X-Two": "2", "Authorization": "t", "A-One": "1"}}]}`)
+	must(t, SaveRawConfig(cfg))
+
+	data := raw()
+	servers := MCPServers(data.Map)
+	eq(t, servers[0].EnvPairs(), []KV{{"ZED", "1"}, {"ALPHA", "2"}, {"MID", "3"}}, "env pairs")
+	eq(t, servers[1].HeaderPairs(), []KV{{"X-Two", "2"}, {"Authorization", "t"}, {"A-One", "1"}}, "header pairs")
+
+	// read -> Entry -> save -> read: the order stays.
+	var entries []any
+	for _, s := range servers {
+		entries = append(entries, s.Entry())
+	}
+	data.Set("mcp_servers", entries)
+	must(t, SaveRawConfig(data.Map))
+	text, err := os.ReadFile(paths.ConfigFile())
+	must(t, err)
+	i := func(key string) int { return strings.Index(string(text), `"`+key+`"`) }
+	if !(i("ZED") < i("ALPHA") && i("ALPHA") < i("MID") && i("X-Two") < i("Authorization") && i("Authorization") < i("A-One")) {
+		t.Fatalf("order lost in the file:\n%s", text)
+	}
+	eq(t, load(t).MCPServers[1].HeaderPairs(), []KV{{"X-Two", "2"}, {"Authorization", "t"}, {"A-One", "1"}}, "after load")
+}
+
+func TestMCPPairsWithoutAnOrderAreSorted(t *testing.T) {
+	s := MCPServer{Name: "a", Command: "x", Env: map[string]string{"B": "2", "A": "1", "C": "3"}, EnvOrder: []string{"C", "gone"}}
+	eq(t, s.EnvPairs(), []KV{{"C", "3"}, {"A", "1"}, {"B", "2"}}, "partial order")
 }

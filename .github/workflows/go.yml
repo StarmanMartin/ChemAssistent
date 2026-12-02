@@ -49,8 +49,13 @@ jobs:
         run: go vet $PKGS && GOOS=windows go vet $PKGS && GOARCH=386 go vet $PKGS
       - name: the GTK-free packages do not import gotk3
         run: "! go list -deps $PKGS | grep gotk3"
-      - name: Go never starts a program from the app packages
-        run: "! grep -rln --include='*.go' --exclude='*_test.go' 'os/exec' ."
+      # Starting programs is allowed only where the user asked for one: a configured MCP server (and
+      # taskkill for its process tree on Windows) and the CLI agents. Never Python of the app's own.
+      - name: os/exec only in the allowed files
+        run: |
+          allowed='^\./internal/(mcp/(server|proc_unix|proc_windows|doc)|cliagent/(cliagent|command|doc|proc_unix|proc_windows)|progs/progs)\.go$'
+          found=$(grep -rln --include='*.go' --exclude='*_test.go' 'os/exec' . | grep -Ev "$allowed" || true)
+          if [ -n "$found" ]; then echo "os/exec outside the allowlist:"; echo "$found"; exit 1; fi
       - name: test
         run: go test -count=1 $PKGS
       # The real Secret Service, in a private session bus with its own gnome-keyring-daemon.

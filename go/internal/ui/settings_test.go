@@ -606,3 +606,108 @@ func TestSettingsMCPDialogAndGeminiScreenshots(t *testing.T) {
 		t.Fatal(lab(e.mcpNote))
 	}
 }
+
+// allWidgets lists every widget below w (as its concrete type).
+func allWidgets(w any) []any {
+	out := []any{w}
+	if c, ok := w.(interface{ GetChildren() *glib.List }); ok {
+		c.GetChildren().Foreach(func(item any) {
+			if child, ok := item.(*gtk.Widget); ok {
+				if cast, err := child.Cast(); err == nil {
+					out = append(out, allWidgets(cast)...)
+				}
+			}
+		})
+	}
+	return out
+}
+
+func TestSettingsMCPTestButtonStartsTheServer(t *testing.T) {
+	settingsIsolate(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if len(req.ID) == 0 {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		var result any = map[string]any{}
+		switch req.Method {
+		case "initialize":
+			result = map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{"tools": map[string]any{}},
+				"serverInfo": map[string]any{"name": "fake-server", "version": "1"}}
+		case "tools/list":
+			result = map[string]any{"tools": []any{map[string]any{"name": "echo", "inputSchema": map[string]any{"type": "object"}}}}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(req.ID), "result": result})
+	}))
+	defer srv.Close()
+	seedSettings(t, "mcp_servers", []any{config.MCPServer{Name: "web", URL: srv.URL, Args: []string{}, Env: map[string]string{},
+		Headers: map[string]string{}, Enabled: true}.Entry()})
+	e := newSettingsEnv(t, func(o *SettingsOptions) { o.NoStartup = true })
+	var seen []string
+	e.dialogHook = func(d *gtk.Dialog, kind *gtk.ComboBoxText) {
+		var test *gtk.Button
+		for _, w := range allWidgets(d) {
+			if button, ok := w.(*gtk.Button); ok && blab(button) == "Test" {
+				test = button
+			}
+		}
+		if test == nil {
+			t.Error("no Test button")
+			d.Response(gtk.RESPONSE_CANCEL)
+			return
+		}
+		glib.TimeoutAdd(100, func() bool { test.Clicked(); return false }) // the dialog is running then
+		var poll func() bool
+		poll = func() bool {
+			if !test.GetSensitive() { // still running
+				return true
+			}
+			for _, w := range allWidgets(d) {
+				if l, ok := w.(*gtk.Label); ok && strings.HasPrefix(lab(l), "Works") {
+					seen = append(seen, lab(l))
+				}
+			}
+			d.Response(gtk.RESPONSE_CANCEL)
+			return false
+		}
+		glib.TimeoutAdd(300, poll)
+	}
+	server := e.MCPServers()[0]
+	e.editMCPServer(&server)
+	e.Wait()
+	if len(seen) != 1 || seen[0] != "Works: fake-server 1: 1 tools (echo)." {
+		t.Fatalf("note = %v", seen)
+	}
+}
+
+func TestSettingsCLICheckUsesTheHook(t *testing.T) {
+	settingsIsolate(t)
+	seedSettings(t, "agent", "claude", "claude_command", "claude")
+	old := settingsform.CheckCLI
+	t.Cleanup(func() { settingsform.CheckCLI = old })
+	settingsform.CheckCLI = func(agent, command string) (string, error) { return "/usr/bin/" + command + ": 2.1.0", nil }
+	e := newSettingsEnv(t, func(o *SettingsOptions) { o.NoStartup = true })
+	if !e.checkButton.GetSensitive() || strings.Contains(lab(e.aiNote), "not available") {
+		t.Fatalf("check button %v, note %q", e.checkButton.GetSensitive(), lab(e.aiNote))
+	}
+	e.checkCommand()
+	if !strings.HasPrefix(lab(e.aiNote), "Checking claude") {
+		t.Fatal(lab(e.aiNote))
+	}
+	pumpUntil(t, "the check", func() bool { return strings.HasPrefix(lab(e.aiNote), "Found /usr/bin/claude: 2.1.0. ") })
+	e.command.SetText("")
+	e.checkCommand()
+	if lab(e.aiNote) != "Set the command of "+config.AgentLabels["claude"]+"." {
+		t.Fatal(lab(e.aiNote))
+	}
+	settingsform.CheckCLI = func(string, string) (string, error) { return "", fmt.Errorf("nope") }
+	e.command.SetText("x")
+	e.checkCommand()
+	pumpUntil(t, "the failure", func() bool { return lab(e.aiNote) == "nope" })
+}

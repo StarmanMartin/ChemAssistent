@@ -17,6 +17,7 @@ import (
 	"github.com/StarmanMartin/ChemAssistent/go/internal/history"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/jobs"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/jupyter"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/mcp"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/paths"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/prompts"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/tools"
@@ -35,7 +36,8 @@ const (
 	// ReferenceMissing is _ready_config's text when the Chemotion API reference is missing. Python names
 	// install.sh; Go's workspace comes from the settings (Chemotion version), see the report.
 	ReferenceMissing = "The Chemotion API reference is missing in %s. Choose the Chemotion version in the settings (Chemotion tab) to install it."
-	// CLIAgentText: the command-line agents are not ported yet.
+	// CLIAgentText is the problem while the command-line agents are not built into the program
+	// (Deps.NewCLIAgent is nil).
 	CLIAgentText = "The command-line agents (Claude Code, Codex) are not available in this version yet."
 	// CannotReadText is shown when a saved conversation is gone or broken.
 	CannotReadText = "This conversation cannot be read any more."
@@ -93,6 +95,18 @@ type Deps struct {
 	Jobs *jobs.Jobs
 	// Logger gets what is not part of the conversation (default slog.Default()).
 	Logger *slog.Logger
+	// NewHub makes a conversation's MCP hub from the settings' servers (default mcp.NewHub).
+	NewHub func(servers []config.MCPServer) Hub
+	// NewCLIAgent makes the conversation's agent when the settings choose Claude Code or Codex
+	// (nil = those agents are not available: ReadyConfig says so).
+	NewCLIAgent func(spec CLISpec) (Agent, error)
+	// CommandProblem says why the chosen CLI cannot start ("" = fine; default: no check).
+	CommandProblem func(cfg config.Config) string
+	// CLIModels lists a CLI agent's models for the header menu (default config.CLIModels).
+	CLIModels func(agent string) []string
+	// Endpoint is the address and token of the app's ipc server, where a CLI agent's bridge sends its
+	// calls (nil = no server).
+	Endpoint func() (address, token string)
 }
 
 // Checker is the one read-only checker of the App (*executor.Checker).
@@ -259,6 +273,13 @@ func (a *App) rawConfig() *config.RawConfig {
 	return config.ReadRawConfig(a.deps.LoadOptions)
 }
 
+func (a *App) newHub(servers []config.MCPServer) Hub {
+	if a.deps.NewHub != nil {
+		return a.deps.NewHub(servers)
+	}
+	return mcp.NewHub(servers)
+}
+
 func isCLI(agent string) bool {
 	for _, cli := range config.CLIAgents {
 		if cli == agent {
@@ -274,10 +295,14 @@ func (a *App) ReadyConfig() (config.Config, error) {
 	if err != nil {
 		return config.Config{}, &ProblemError{err.Error() + SettingsHint}
 	}
-	if isCLI(cfg.Agent) {
+	if isCLI(cfg.Agent) && a.deps.NewCLIAgent == nil {
 		return config.Config{}, &ProblemError{CLIAgentText + SettingsHint}
 	}
-	if problem := config.AIProblem(a.rawConfig().Map); problem != "" {
+	problem := config.AIProblem(a.rawConfig().Map)
+	if problem == "" && isCLI(cfg.Agent) && a.deps.CommandProblem != nil {
+		problem = a.deps.CommandProblem(cfg)
+	}
+	if problem != "" {
 		return config.Config{}, &ProblemError{problem + SettingsHint}
 	}
 	if !prompts.ReferenceReady(a.deps.Workspace) {
@@ -425,6 +450,14 @@ func (a *App) modelsStateLocked(current string) ModelsView {
 // LoadModels loads the model list in a goroutine (the KI-Toolbox needs ~15 s), once per
 // (ai_url, ai_token); again = "Load again" after an error.
 func (a *App) LoadModels(cfg config.Config, again bool) {
+	if isCLI(cfg.Agent) { // a CLI agent has a local list (cli_models)
+		a.mu.Lock()
+		a.modelsKey, a.modelsKeyOK = [2]string{cfg.Agent, ""}, true
+		a.models, a.modelsErr, a.vision = append([]string{}, a.cliModelsFor(cfg.Agent)...), "", map[string]*bool{}
+		a.mu.Unlock()
+		a.modelsChanged()
+		return
+	}
 	key := [2]string{cfg.AIURL, cfg.AIToken}
 	a.mu.Lock()
 	if a.modelsKeyOK && key == a.modelsKey && !(again && a.modelsErr != "") {

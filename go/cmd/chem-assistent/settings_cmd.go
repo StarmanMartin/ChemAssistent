@@ -2,10 +2,18 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"log"
+	"os"
+	"runtime"
+	"strings"
 
 	"github.com/gotk3/gotk3/gtk"
 
+	"github.com/StarmanMartin/ChemAssistent/go/internal/cliagent"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/hotkey"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/hotkey/gnome"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/settingsform"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/ui"
 )
 
@@ -28,7 +36,7 @@ func openSettings(onClosed func()) {
 		if onClosed != nil {
 			onClosed()
 		}
-	}})
+	}, OnSaved: func(v *settingsform.Values) string { return registerSavedHotkey(v.Hotkey) }})
 	if err != nil {
 		log.Printf("settings: %v", err)
 		return
@@ -37,8 +45,28 @@ func openSettings(onClosed func()) {
 	w.Show()
 }
 
+// registerSavedHotkey is settings._save_done's register_gnome: the GNOME shortcut follows the saved
+// hotkey at once, the app needs no restart (Windows: RegisterHotKey at the app's start only). It
+// returns the problem to show ("" = fine).
+func registerSavedHotkey(accelerator string) string {
+	if runtime.GOOS == "windows" {
+		return ""
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	problem, err := gnome.Register(strings.TrimSpace(accelerator), hotkey.Command(exe))
+	if err != nil {
+		return fmt.Sprintf("Could not set the GNOME shortcut: %v", err)
+	}
+	return problem
+}
+
 // runSettings is the standalone settings: GTK is initialised, the process ends with the window.
 func runSettings() {
+	// The Check button of Claude Code / Codex (main installs it with the agents; this path returns earlier).
+	settingsform.CheckCLI = cliagent.CheckCommand
 	openSettings(gtk.MainQuit)
 	if settingsWindow != nil {
 		gtk.Main()
