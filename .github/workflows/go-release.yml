@@ -83,10 +83,26 @@ jobs:
       - run: git config --global core.autocrlf false
         shell: bash
       - uses: actions/checkout@v5
+      # Own build cache for the cgo (gotk3) build: setup-go's cache key is shared with go.yml's cgo-free
+      # Windows job, which saves first, so the gotk3 objects were never cached (the build took ~24 min).
       - uses: actions/setup-go@v6
         with:
           go-version-file: go/go.mod
-          cache-dependency-path: go/go.sum
+          cache: false
+      - name: Go cache folders
+        shell: pwsh
+        run: |
+          "GOCACHE=$env:LOCALAPPDATA\go-build-cgo" >> $env:GITHUB_ENV
+          "GOMODCACHE=$env:USERPROFILE\go\pkg\mod" >> $env:GITHUB_ENV
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~\AppData\Local\go-build-cgo
+            ~\go\pkg\mod
+          key: go-release-windows-cgo-${{ hashFiles('go/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-release-windows-cgo-${{ hashFiles('go/go.sum') }}-
+            go-release-windows-cgo-
 
       # UCRT64: the Universal C Runtime ships with Windows 10/11, so the bundle needs no C runtime of its own.
       # path-type inherit keeps setup-go's Go on the PATH inside the MSYS2 shell.
@@ -94,6 +110,7 @@ jobs:
         with:
           msystem: UCRT64
           update: false
+          cache: true
           path-type: inherit
           install: >-
             mingw-w64-ucrt-x86_64-gcc

@@ -53,7 +53,7 @@ jobs:
       # taskkill for its process tree on Windows) and the CLI agents. Never Python of the app's own.
       - name: os/exec only in the allowed files
         run: |
-          allowed='^\./internal/(mcp/(server|proc_unix|proc_windows|doc)|cliagent/(cliagent|command|doc|proc_unix|proc_windows)|progs/progs)\.go$'
+          allowed='^\./internal/(mcp/(server|proc_unix|proc_windows|doc)|cliagent/(cliagent|command|doc|proc_unix|proc_windows)|progs/progs|jupytercontainer/container)\.go$'
           found=$(grep -rln --include='*.go' --exclude='*_test.go' 'os/exec' . | grep -Ev "$allowed" || true)
           if [ -n "$found" ]; then echo "os/exec outside the allowlist:"; echo "$found"; exit 1; fi
       - name: test
