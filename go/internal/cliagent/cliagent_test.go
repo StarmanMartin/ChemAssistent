@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -642,7 +643,8 @@ func TestSessionFileRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "s.json")
 	want := SessionFile{Address: "a", Token: "t", Session: "s", AutoRun: "off", Roots: []string{"/r"}, MCPAdmin: true, Model: "m"}
 	must(t, WriteSession(path, want))
-	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
+	// Windows has no POSIX modes (the user profile's ACLs protect the file there).
+	if info, _ := os.Stat(path); runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("mode %v", info.Mode())
 	}
 	got, err := ReadSession(path)

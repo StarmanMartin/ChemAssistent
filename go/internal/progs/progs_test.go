@@ -2,11 +2,16 @@ package progs
 
 import (
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
 
 func TestFind(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the Unix install dirs (~/.local/bin, asdf, nvm with shell scripts); Windows lookup is G7's installer work")
+	}
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("USERPROFILE", dir)
@@ -49,7 +54,7 @@ func TestChildEnv(t *testing.T) {
 	for _, kv := range env {
 		if strings.HasPrefix(kv, "PATH=") {
 			count++
-			if !strings.HasPrefix(kv, "PATH=/opt/x/bin"+string(os.PathListSeparator)+"/usr/bin") {
+			if !strings.HasPrefix(kv, "PATH="+filepath.Dir("/opt/x/bin/tool")+string(os.PathListSeparator)+"/usr/bin") {
 				t.Fatalf("%q", kv)
 			}
 		}

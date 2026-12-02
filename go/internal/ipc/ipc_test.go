@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -85,7 +86,7 @@ func TestShowHotkeyExecute(t *testing.T) {
 			}
 			defer srv.Close()
 			if !cfg.TCP {
-				if info, _ := os.Stat(cfg.Socket); info.Mode().Perm() != 0o600 {
+				if info, _ := os.Stat(cfg.Socket); runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 					t.Errorf("socket mode %v", info.Mode())
 				}
 				if srv.Token() != "" {
@@ -95,7 +96,7 @@ func TestShowHotkeyExecute(t *testing.T) {
 				if srv.Token() == "" || !strings.HasPrefix(srv.Address(), "127.0.0.1:") {
 					t.Errorf("tcp endpoint %q %q", srv.Address(), srv.Token())
 				}
-				if info, _ := os.Stat(cfg.EndpointFile); info.Mode().Perm() != 0o600 {
+				if info, _ := os.Stat(cfg.EndpointFile); runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 					t.Errorf("endpoint mode %v", info.Mode())
 				}
 			}

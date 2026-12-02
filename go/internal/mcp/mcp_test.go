@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -590,6 +591,9 @@ func TestCloseOfACooperativeServerIsQuick(t *testing.T) {
 }
 
 func TestFindCommand(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the Unix install dirs (~/.local/bin with shell scripts); Windows lookup is G7's installer work")
+	}
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("PATH", "")
