@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -62,7 +63,13 @@ func TestTokenFromEnvironmentGoesIntoTheKeyring(t *testing.T) {
 	fake := setup(t)
 	writeConfig(t, "")
 	out := run(t, map[string]string{config.AITokenEnv: " tok-1 "}, false, "")
-	if !strings.Contains(out, "Took the AI token from KI_TOOLBOX_API_KEY.") || !strings.Contains(out, "saved in: system keyring") {
+	// The storage note names the platform's keyring ("Windows Credential Manager" there); the secret
+	// itself goes into the test's fake keyring on every platform (checked below).
+	keyringName := "system keyring"
+	if runtime.GOOS == "windows" {
+		keyringName = "Windows Credential Manager"
+	}
+	if !strings.Contains(out, "Took the AI token from KI_TOOLBOX_API_KEY.") || !strings.Contains(out, "saved in: "+keyringName) {
 		t.Fatalf("output: %q", out)
 	}
 	if fake.Secrets()["ai_token"] != "tok-1" {

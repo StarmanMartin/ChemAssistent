@@ -116,6 +116,7 @@ func runSelfTest(args []string) int {
 	noGTK := fs.Bool("no-gtk", false, "skip the checks that need a display")
 	real := fs.Bool("real-keyring", false, "also store, read and delete one throwaway secret in the system keyring")
 	data := fs.Bool("check-data", false, "report what the app finds in the user's own config, history and lessons (read only)")
+	reportFile := fs.String("report", "", "also write the JSON report to this file (the windowed exe has no console)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -163,6 +164,11 @@ func runSelfTest(args []string) int {
 	report := selfReport{Version: Version, OS: runtime.GOOS, Arch: runtime.GOARCH, OK: true, Checks: t.checks}
 	for _, c := range t.checks {
 		report.OK = report.OK && c.OK
+	}
+	if *reportFile != "" {
+		if data, err := json.MarshalIndent(report, "", "  "); err == nil {
+			_ = os.WriteFile(*reportFile, append(data, '\n'), 0o600)
+		}
 	}
 	if *asJSON {
 		enc := json.NewEncoder(os.Stdout)

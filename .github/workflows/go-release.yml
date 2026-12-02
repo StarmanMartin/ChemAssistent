@@ -137,7 +137,9 @@ jobs:
           & "$app\chem-assistent-console.exe" self-test --json --real-keyring | Tee-Object -FilePath "$env:RUNNER_TEMP\selftest-console.json"
           if ($LASTEXITCODE -ne 0) { throw "console self-test exit code $LASTEXITCODE" }
           Write-Host "--- GUI exe (windowsgui: no console; the exit code decides)"
-          $p = Start-Process -FilePath "$app\ChemAssistentGo.exe" -ArgumentList "self-test" -Wait -PassThru
+          $report = "$env:RUNNER_TEMP\selftest-gui.json"
+          $p = Start-Process -FilePath "$app\ChemAssistentGo.exe" -ArgumentList "self-test --report `"$report`"" -Wait -PassThru
+          if (Test-Path $report) { Get-Content $report } else { Write-Host "(no report written)" }
           if ($p.ExitCode -ne 0) { throw "GUI self-test exit code $($p.ExitCode)" }
           Write-Host "--- setup-ai with a dummy key in a throwaway profile"
           $profileDir = Join-Path $env:RUNNER_TEMP "profile"
