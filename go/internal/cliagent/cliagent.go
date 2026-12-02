@@ -155,6 +155,14 @@ func (a *CliAgent) emit(kind string, data any) {
 // SessionToken is what the app's execute handler checks (ipc "session").
 func (a *CliAgent) SessionToken() string { return a.sessionToken }
 
+// MCPAdmin says whether the current turn is a "/mcp" turn: only then may the bridge add or remove MCP
+// servers (app.execute_for_bridge).
+func (a *CliAgent) MCPAdmin() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.mcpAdmin
+}
+
 // Session is the CLI's own session id (saved with the conversation; it
 // resumes only with the same CLI).
 func (a *CliAgent) Session() string {
