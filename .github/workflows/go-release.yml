@@ -1,6 +1,6 @@
 # Builds the release bundles of the Go app (dev/go-migration.md G7) and, only when asked, publishes them.
 #
-#   linux:   go/build/linux.sh (tarball dist/ChemAssistentGo-linux-x64.tar.gz)
+#   linux:   go/build/linux.sh --docker (tarball dist/chem-assistent-go-linux-amd64.tar.gz, self-test under Xvfb)
 #   windows: MSYS2 UCRT64 + go/build/windows/build.sh -> a folder with the exes, the GTK DLLs and data,
 #            self-tests of the folder outside MSYS2, License.md (fails on a missing license), zip
 #   release: the GitHub release "go-<branch>" with both assets (and their SHA-256), the tag moved to the
@@ -54,21 +54,25 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache-dependency-path: go/go.sum
-      - name: Packages for the build and the self-test
+      - name: Packages for the self-test
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends build-essential pkg-config libgtk-3-dev libgtksourceview-4-dev xvfb xauth adwaita-icon-theme
+          sudo apt-get install -y -q --no-install-recommends libgtk-3-0t64 libgtksourceview-4-0 librsvg2-common xvfb xauth adwaita-icon-theme
+      # Built inside ubuntu:24.04 (--docker): the binary links that glibc and GTK, so it runs on 24.04 and
+      # newer; a build on the runner would link its newer glibc.
       - name: Build the tarball
-        run: go/build/linux.sh
-      - name: Checksum
-        working-directory: dist
-        run: sha256sum ChemAssistentGo-linux-x64.tar.gz | tee ChemAssistentGo-linux-x64.tar.gz.sha256
+        run: go/build/linux.sh --docker --out dist --version "${GITHUB_REF_NAME}-${GITHUB_SHA::7}"
+      - name: Self-test of the unpacked tarball
+        run: |
+          mkdir -p "$RUNNER_TEMP/app" && tar -xzf dist/chem-assistent-go-linux-amd64.tar.gz -C "$RUNNER_TEMP/app"
+          bin=$(find "$RUNNER_TEMP/app" -name chem-assistent -type f -perm -u+x | head -1)
+          env -u WAYLAND_DISPLAY GDK_BACKEND=x11 xvfb-run -a "$bin" self-test --json
       - uses: actions/upload-artifact@v4
         with:
-          name: ChemAssistentGo-linux-x64
+          name: chem-assistent-go-linux-amd64
           path: |
-            dist/ChemAssistentGo-linux-x64.tar.gz
-            dist/ChemAssistentGo-linux-x64.tar.gz.sha256
+            dist/chem-assistent-go-linux-amd64.tar.gz
+            dist/chem-assistent-go-linux-amd64.tar.gz.sha256
 
   windows:
     runs-on: windows-latest
@@ -129,7 +133,8 @@ jobs:
           New-Item -ItemType Directory -Force -Path (Split-Path $app) | Out-Null
           Copy-Item -Recurse "$env:OUT\ChemAssistentGo" $app
           Write-Host "--- console exe"
-          & "$app\chem-assistent-console.exe" self-test --json | Tee-Object -FilePath "$env:RUNNER_TEMP\selftest-console.json"
+          # --real-keyring: the throwaway runner's Credential Manager may be used (never on a user's machine).
+          & "$app\chem-assistent-console.exe" self-test --json --real-keyring | Tee-Object -FilePath "$env:RUNNER_TEMP\selftest-console.json"
           if ($LASTEXITCODE -ne 0) { throw "console self-test exit code $LASTEXITCODE" }
           Write-Host "--- GUI exe (windowsgui: no console; the exit code decides)"
           $p = Start-Process -FilePath "$app\ChemAssistentGo.exe" -ArgumentList "self-test" -Wait -PassThru
@@ -206,9 +211,9 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v5
+      # Every artifact of this run: the Windows zip and the Linux tarball, each with its .sha256.
       - uses: actions/download-artifact@v5
         with:
-          pattern: ChemAssistentGo-*
           path: assets
           merge-multiple: true
       - name: Publish the release go-<branch>
@@ -221,7 +226,7 @@ jobs:
           git tag -f "$tag" "$GITHUB_SHA"
           git push -f origin "refs/tags/$tag"
           assets=(assets/ChemAssistentGo-windows-x64.zip assets/ChemAssistentGo-windows-x64.zip.sha256
-                  assets/ChemAssistentGo-linux-x64.tar.gz assets/ChemAssistentGo-linux-x64.tar.gz.sha256)
+                  assets/chem-assistent-go-linux-amd64.tar.gz assets/chem-assistent-go-linux-amd64.tar.gz.sha256)
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" "${assets[@]}" --clobber
           else

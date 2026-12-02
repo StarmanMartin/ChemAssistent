@@ -23,11 +23,23 @@ const requireBundleEnv = "CHEMASSISTENT_REQUIRE_BUNDLE"
 // the pixbuf loader DLL, which the module check after it then sees.
 func platformChecks() []platformCheck {
 	return []platformCheck{
-		{"bundle files", checkBundleFiles},
-		{"pixbuf svg loader", checkPixbufSVG},
-		{"loaded modules", checkLoadedModules},
-		{"credential manager", checkCredentialManager},
+		{"bundle files", plain(checkBundleFiles)},
+		{"pixbuf svg loader", plain(checkPixbufSVG)},
+		{"loaded modules", plain(checkLoadedModules)},
+		// The real Credential Manager only with --real-keyring (CI's throwaway runner): a user's
+		// self-test never writes into their keyring.
+		{"credential manager", func(real bool) (string, error) {
+			if !real {
+				return "skipped (only with --real-keyring)", nil
+			}
+			return "", checkCredentialManager()
+		}},
 	}
+}
+
+// plain adapts a check without the --real-keyring flag.
+func plain(check func() error) func(bool) (string, error) {
+	return func(bool) (string, error) { return "", check() }
 }
 
 func bundleOrSkip() (string, error) {
