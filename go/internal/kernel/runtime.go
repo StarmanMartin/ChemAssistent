@@ -363,6 +363,9 @@ func (r *Runtime) provision(ctx context.Context) (ProvisionInfo, error) {
 		return ProvisionInfo{}, err
 	}
 	if !isOK(m) {
+		if text := PythonTooOld(r.opts.Tag, str(m, "python"), str(m, "error")); text != "" {
+			return ProvisionInfo{}, errors.New(text)
+		}
 		return ProvisionInfo{}, fmt.Errorf("Installing chemotion_api %s in JupyterLab failed: %s", r.opts.Tag, str(m, "error"))
 	}
 	r.provisioned = true
@@ -617,4 +620,26 @@ func (r *Runtime) APIReference(ctx context.Context, docs map[string]string) (str
 		return "", fmt.Errorf("building the API reference failed: %s", str(m, "error"))
 	}
 	return str(m, "markdown"), nil
+}
+
+var requiresPython = regexp.MustCompile(`Requires-Python >=\s*(\d+\.\d+)`)
+
+// PythonTooOld turns pip's "Requires-Python" refusal into what the user can do about it: the kernel
+// of their JupyterLab runs an older Python than the chemotion_api release needs (found with a real
+// server on Python 3.13 while every release needs 3.14). "" when pip failed for another reason.
+func PythonTooOld(tag, kernelPython, pipError string) string {
+	m := requiresPython.FindStringSubmatch(pipError)
+	if m == nil || !strings.Contains(pipError, "No matching distribution") {
+		return ""
+	}
+	have := kernelPython
+	if have == "" {
+		have = "an older version"
+	}
+	return fmt.Sprintf("chemotion_api %s needs Python %s or newer, but the kernel of your JupyterLab runs Python %s. "+
+		"Give that JupyterLab a Python %s kernel (as its default kernel \"python3\"), or use the app's own "+
+		"JupyterLab container: run the app's program with `jupyter-container start` (Linux: "+
+		"`~/.local/share/chem-assistent-go/chem-assistent jupyter-container start`, Windows: "+
+		"`%%LOCALAPPDATA%%\\ChemAssistentGo\\chem-assistent-console.exe jupyter-container start`; needs Docker "+
+		"or Podman; it sets the JupyterLab URL and token in the settings).", tag, m[1], have, m[1])
 }

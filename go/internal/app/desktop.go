@@ -63,6 +63,10 @@ type DesktopOptions struct {
 	// WindowActive says whether the conversation window has the focus (a notification for the open
 	// conversation is then not needed).
 	WindowActive func() bool
+	// StatusIcon shows the Windows notification-area icon (Gtk.StatusIcon, package ui; GTK is not
+	// imported here): it is called once on the UI thread with the menu and the left click (Ask) and
+	// returns the functions that replace the menu (any goroutine) and remove the icon. nil: no icon.
+	StatusIcon func(menu []tray.Item, onActivate func()) (setMenu func([]tray.Item), closeIcon func(), err error)
 	// Bus connects to the session bus (default dbus.ConnectSessionBus).
 	Bus func() (*dbus.Conn, error)
 	// IconDir receives the icon files (the tray's icon theme path, the notifications' icon);
@@ -78,14 +82,16 @@ type Desktop struct {
 	log    *slog.Logger
 	double hotkey.Double
 
-	mu       sync.Mutex
-	server   *ipc.Server
-	tray     *tray.Tray
-	notifier *notify.Notifier
-	appIcon  string
-	items    []MenuItem
-	stopKey  func()
-	closed   bool
+	mu          sync.Mutex
+	server      *ipc.Server
+	tray        *tray.Tray
+	statusSet   func([]tray.Item)
+	statusClose func()
+	notifier    *notify.Notifier
+	appIcon     string
+	items       []MenuItem
+	stopKey     func()
+	closed      bool
 }
 
 // NewDesktop makes the integration (nothing runs before Start*).
@@ -197,14 +203,37 @@ func (d *Desktop) OpenConversation(id string) {
 	d.main(func() { d.o.OpenConversation(id) }, d.o.OpenConversation != nil)
 }
 
+// goos is runtime.GOOS (tests switch the platform).
+var goos = runtime.GOOS
+
+// startStatusIcon is the Windows tray (app._build_status_icon): the same menu as the top-bar item, a
+// left click opens the prompt. Call it on the UI thread.
+func (d *Desktop) startStatusIcon() bool {
+	if d.o.StatusIcon == nil {
+		return false
+	}
+	d.mu.Lock()
+	jobs := d.items
+	d.mu.Unlock()
+	set, closeIcon, err := d.o.StatusIcon(d.trayMenu(jobs), func() { d.main(d.o.ShowPrompt, true) })
+	if err != nil {
+		d.log.Warn("Could not make the tray icon", "error", err)
+		return false
+	}
+	d.mu.Lock()
+	d.statusSet, d.statusClose = set, closeIcon
+	d.mu.Unlock()
+	return true
+}
+
 // StartTray shows the icon (_build_indicator): the item with the menu "Ask Chemotion…" (also the
 // middle click), "New conversation", the job entries, "Settings…" and "Quit". It reports whether the
 // top bar took the icon within TrayWait; false (no bus, no StatusNotifierWatcher, e.g. no AppIndicator
 // extension) means the app should open the prompt, as Python does without the AppIndicator library.
 // The item registers later if the watcher appears.
 func (d *Desktop) StartTray() bool {
-	if runtime.GOOS == "windows" {
-		return false // the Windows tray is a Gtk.StatusIcon in the UI (not ported yet)
+	if goos == "windows" {
+		return d.startStatusIcon() // a Gtk.StatusIcon (package ui), not a StatusNotifierItem
 	}
 	themePath, err := tray.WriteIcon(d.o.IconDir, PanelIconName, d.o.PanelSVG)
 	if err != nil {
@@ -251,10 +280,13 @@ func (d *Desktop) HandleAppEvent(e AppEvent) {
 	case JobItems:
 		d.mu.Lock()
 		d.items = e.Items
-		t := d.tray
+		t, set := d.tray, d.statusSet
 		d.mu.Unlock()
 		if t != nil {
 			t.SetMenu(d.trayMenu(e.Items))
+		}
+		if set != nil {
+			set(d.trayMenu(e.Items))
 		}
 	case JobNotice:
 		d.main(func() { d.notifyJob(e) }, true)
@@ -355,8 +387,8 @@ func ConfiguredHotkey() string {
 func (d *Desktop) Close() {
 	d.mu.Lock()
 	d.closed = true
-	srv, t, n, stop := d.server, d.tray, d.notifier, d.stopKey
-	d.server, d.tray, d.notifier, d.stopKey = nil, nil, nil, nil
+	srv, t, n, stop, status := d.server, d.tray, d.notifier, d.stopKey, d.statusClose
+	d.server, d.tray, d.notifier, d.stopKey, d.statusSet, d.statusClose = nil, nil, nil, nil, nil, nil
 	d.mu.Unlock()
 	if srv != nil {
 		srv.Close()
@@ -369,5 +401,8 @@ func (d *Desktop) Close() {
 	}
 	if stop != nil {
 		stop()
+	}
+	if status != nil {
+		status()
 	}
 }

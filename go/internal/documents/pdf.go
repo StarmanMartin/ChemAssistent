@@ -6,6 +6,7 @@ import (
 	"github.com/StarmanMartin/ChemAssistent/go/internal/pyfmt"
 	"image"
 	"image/draw"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -53,7 +54,10 @@ func startEngine() error {
 		return nil
 	}
 	begin := time.Now()
-	config := webassembly.Config{MinIdle: 1, MaxIdle: 1, MaxTotal: 1}
+	// Stdout/Stderr discarded: go-pdfium defaults to os.Stdout, and a windowed Windows exe has no
+	// console handles, so the WebAssembly runtime refused to start ("GetFileType /dev/stdout: The
+	// handle is invalid"). pdfium writes nothing we use.
+	config := webassembly.Config{MinIdle: 1, MaxIdle: 1, MaxTotal: 1, Stdout: io.Discard, Stderr: io.Discard}
 	dir := CacheDir()
 	if err := os.MkdirAll(dir, 0o700); err == nil {
 		if cache, err := wazero.NewCompilationCacheWithDir(dir); err == nil {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/gotk3/gotk3/gtk"
 
+	"github.com/StarmanMartin/ChemAssistent/go/internal/appcontrol"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/config"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/paths"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/settingsform"
@@ -39,8 +40,18 @@ type SettingsOptions struct {
 	ServerVersion func(ctx context.Context, url string, verifyTLS bool) (string, string)
 	// ListTags lists the released chemotionapi versions (nil: the GitHub API through apiversions).
 	ListTags func(ctx context.Context, githubToken string) ([]string, error)
+	// App starts, stops and checks the installed app (nil: appcontrol.New(): systemd on Linux, the PID
+	// file on Windows). Tests pass a fake: nothing real is started then.
+	App AppControl
 	// NoStartup skips the model loading and the release listing at open (tests).
 	NoStartup bool
+}
+
+// AppControl is what the "Start app"/"Stop app" button needs (package appcontrol).
+type AppControl interface {
+	IsRunning() bool
+	Start() error
+	Stop() error
 }
 
 // SettingsWindow is the settings.
@@ -123,6 +134,9 @@ func NewSettingsWindow(opts SettingsOptions) (*SettingsWindow, error) {
 	if err != nil {
 		return nil, err
 	}
+	if opts.App == nil { // here, not lazily: the button's goroutines would race on it
+		opts.App = appcontrol.New()
+	}
 	s := &SettingsWindow{win: win, opts: opts, agentRows: map[settingsform.AgentField][]gtk.IWidget{}, spins: map[string]*gtk.SpinButton{}}
 	if s.opts.OpenURL == nil {
 		s.opts.OpenURL = func(u string) {
@@ -176,8 +190,8 @@ func NewSettingsWindow(opts SettingsOptions) (*SettingsWindow, error) {
 	addClass(s.saveButton, "suggested-action")
 	s.saveButton.Connect("clicked", func() { s.onSave() })
 	s.svcButton, _ = gtk.ButtonNewWithLabel("Start app")
-	s.svcButton.SetTooltipText(settingsform.ServiceTip + " " + settingsform.ServiceStub)
-	s.svcButton.SetSensitive(false) // G7: the installed app (service) comes with the installers
+	s.svcButton.SetTooltipText(settingsform.ServiceTip)
+	s.svcButton.Connect("clicked", func() { s.onServiceToggle() })
 
 	buttons := newBox(gtk.ORIENTATION_HORIZONTAL, 8)
 	buttons.PackStart(s.svcButton, false, false, 0)
@@ -189,6 +203,7 @@ func NewSettingsWindow(opts SettingsOptions) (*SettingsWindow, error) {
 	box.PackStart(buttons, false, false, 0)
 	win.Add(box)
 
+	s.updateServiceButton()
 	if !s.opts.NoStartup {
 		s.startup()
 	}
@@ -275,6 +290,57 @@ func (s *SettingsWindow) onMain(fn func()) {
 		if !s.closed {
 			fn()
 		}
+	})
+}
+
+// --- Start/Stop app (settings._update_service_button, _on_service_toggle) ---------------------------
+
+func (s *SettingsWindow) appControl() AppControl { return s.opts.App }
+
+// updateServiceButton sets "Stop app"/"Start app" from the app's state; systemctl may take a moment,
+// so it is asked off the main loop (the label says "Start app" until the answer is there).
+func (s *SettingsWindow) updateServiceButton() {
+	s.goBackground(func() {
+		running := s.appControl().IsRunning()
+		s.onMain(func() { s.setServiceLabel(running) })
+	})
+}
+
+func (s *SettingsWindow) setServiceLabel(running bool) {
+	if running {
+		s.svcButton.SetLabel("Stop app")
+	} else {
+		s.svcButton.SetLabel("Start app")
+	}
+	s.svcButton.SetSensitive(true)
+}
+
+// onServiceToggle stops the running app or starts it (in the background: a start waits for the unit).
+func (s *SettingsWindow) onServiceToggle() {
+	s.svcButton.SetSensitive(false)
+	s.goBackground(func() {
+		control := s.appControl()
+		stop := control.IsRunning()
+		var err error
+		if stop {
+			err = control.Stop()
+		} else {
+			err = control.Start()
+		}
+		running := control.IsRunning()
+		s.onMain(func() {
+			switch {
+			case err != nil && stop:
+				s.setStatus(fmt.Sprintf("Could not stop the app: %v", err))
+			case err != nil:
+				s.setStatus(fmt.Sprintf("Could not start the app: %v", err))
+			case stop:
+				s.setStatus("App stopped (it starts again at next login).")
+			default:
+				s.setStatus("App started.")
+			}
+			s.setServiceLabel(running)
+		})
 	})
 }
 

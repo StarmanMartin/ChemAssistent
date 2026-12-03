@@ -207,7 +207,7 @@ func writePrivateJSON(file string, data any) error {
 	if err := os.Chmod(tmp, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, file)
+	return paths.Replace(tmp, file)
 }
 
 // Add records a job (silent: no OnChange).

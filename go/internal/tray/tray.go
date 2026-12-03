@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/StarmanMartin/ChemAssistent/go/internal/paths"
 	"github.com/godbus/dbus/v5"
 	"github.com/godbus/dbus/v5/prop"
 )
@@ -78,7 +79,7 @@ func WriteIcon(dir, name string, svg []byte) (string, error) {
 	if err := os.WriteFile(tmp, svg, 0o644); err != nil {
 		return "", err
 	}
-	return dir, os.Rename(tmp, path)
+	return dir, paths.Replace(tmp, path)
 }
 
 type layout struct {

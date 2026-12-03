@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/paths"
 	"io"
 	"os"
 	"path/filepath"
@@ -47,7 +48,7 @@ func writePrivateJSON(file string, data any) error {
 	if err := os.Chmod(tmp, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, file)
+	return paths.Replace(tmp, file)
 }
 
 // pyIsSpace is Python's str.isspace for one character.

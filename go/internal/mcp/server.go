@@ -18,6 +18,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/StarmanMartin/ChemAssistent/go/internal/config"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/progs"
 )
 
 // Timeouts of mcp_client.py.
@@ -317,7 +318,7 @@ func TestServer(ctx context.Context, spec config.MCPServer, timeout time.Duratio
 // process group.
 func (s *Server) stdioTransport() (sdk.Transport, error) {
 	program := findProgram(s.Spec.Command)
-	cmd := exec.Command(program, s.Spec.Args...)
+	cmd := progs.Command(program, s.Spec.Args...)
 	env := os.Environ()
 	if filepath.IsAbs(program) {
 		env = append(env, "PATH="+filepath.Dir(program)+string(os.PathListSeparator)+os.Getenv("PATH"))

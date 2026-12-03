@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/StarmanMartin/ChemAssistent/go/internal/apiversions"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/paths"
 )
 
 // TarballURL is where a release tag's archive comes from (%s = the tag).
@@ -147,7 +148,7 @@ func writeAtomic(file, text string) error {
 	if err := os.WriteFile(tmp, []byte(text), 0o644); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, file); err != nil {
+	if err := paths.Replace(tmp, file); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}

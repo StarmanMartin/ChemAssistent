@@ -1,0 +1,257 @@
+# Builds the release bundles of the Go app (dev/go-migration.md G7) and, only when asked, publishes them.
+#
+#   linux:   go/build/linux.sh --docker (tarball dist/chem-assistent-go-linux-amd64.tar.gz, self-test under Xvfb)
+#   windows: MSYS2 UCRT64 + go/build/windows/build.sh -> a folder with the exes, the GTK DLLs and data,
+#            self-tests of the folder outside MSYS2, License.md (fails on a missing license), zip
+#   release: the GitHub release "go-<branch>" with both assets (and their SHA-256), the tag moved to the
+#            built commit - what install-go.sh / install-go.ps1 download (CHEM_ASSISTENT_REF, default main)
+#
+# Nothing reaches users by accident: a push to a go/** branch only makes artifacts of the run. The
+# release job runs only for a push to main, or when started by hand with "publish" ticked (then for the
+# branch it was started on: tag go-<branch>, marked as a pre-release unless that branch is main).
+# The Python app's installers, workflow (windows.yml) and release (windows-<branch>) are not touched.
+name: Go release
+
+on:
+  push:
+    branches: ["go/**", main]
+    paths:
+      - "go/**"
+      - "install-go.ps1"
+      - "uninstall-go.ps1"
+      - "install-go.sh"
+      - "uninstall-go.sh"
+      - "skills/**"
+      - "chem-assistent*.svg"
+      - "chem-assistent*.desktop.in"
+      - "LICENSE"
+      - ".github/workflows/go-release.yml"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish the release go-<this branch> (replaces what is there)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: go-release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # gotk3 uses GTK APIs that GTK 3.24 has deprecated; keep the log readable.
+  CGO_CFLAGS: -Wno-deprecated-declarations
+  CGO_ENABLED: "1"
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - name: Packages for the self-test
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends libgtk-3-0t64 libgtksourceview-4-0 librsvg2-common xvfb xauth adwaita-icon-theme
+      # Built inside ubuntu:24.04 (--docker): the binary links that glibc and GTK, so it runs on 24.04 and
+      # newer; a build on the runner would link its newer glibc.
+      - name: Build the tarball
+        run: go/build/linux.sh --docker --out dist --version "${GITHUB_REF_NAME}-${GITHUB_SHA::7}"
+      - name: Self-test of the unpacked tarball
+        run: |
+          mkdir -p "$RUNNER_TEMP/app" && tar -xzf dist/chem-assistent-go-linux-amd64.tar.gz -C "$RUNNER_TEMP/app"
+          bin=$(find "$RUNNER_TEMP/app" -name chem-assistent -type f -perm -u+x | head -1)
+          env -u WAYLAND_DISPLAY GDK_BACKEND=x11 xvfb-run -a "$bin" self-test --json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chem-assistent-go-linux-amd64
+          path: |
+            dist/chem-assistent-go-linux-amd64.tar.gz
+            dist/chem-assistent-go-linux-amd64.tar.gz.sha256
+
+  windows:
+    runs-on: windows-latest
+    env:
+      OUT: ${{ github.workspace }}/out
+    steps:
+      # The compat fixtures are compared byte by byte: no CRLF conversion.
+      - run: git config --global core.autocrlf false
+        shell: bash
+      - uses: actions/checkout@v5
+      # Own build cache for the cgo (gotk3) build: setup-go's cache key is shared with go.yml's cgo-free
+      # Windows job, which saves first, so the gotk3 objects were never cached (the build took ~24 min).
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Go cache folders
+        shell: pwsh
+        run: |
+          "GOCACHE=$env:LOCALAPPDATA\go-build-cgo" >> $env:GITHUB_ENV
+          "GOMODCACHE=$env:USERPROFILE\go\pkg\mod" >> $env:GITHUB_ENV
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~\AppData\Local\go-build-cgo
+            ~\go\pkg\mod
+          key: go-release-windows-cgo-${{ hashFiles('go/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-release-windows-cgo-${{ hashFiles('go/go.sum') }}-
+            go-release-windows-cgo-
+
+      # UCRT64: the Universal C Runtime ships with Windows 10/11, so the bundle needs no C runtime of its own.
+      # path-type inherit keeps setup-go's Go on the PATH inside the MSYS2 shell.
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          cache: true
+          path-type: inherit
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-binutils
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-gtk3
+            mingw-w64-ucrt-x86_64-gtksourceview4
+            mingw-w64-ucrt-x86_64-gdk-pixbuf2
+            mingw-w64-ucrt-x86_64-adwaita-icon-theme
+            mingw-w64-ucrt-x86_64-librsvg
+            mingw-w64-ucrt-x86_64-ntldd
+
+      - name: Tests of the build tools (licenses, ico, bundle paths)
+        shell: msys2 {0}
+        working-directory: go
+        run: |
+          set -euo pipefail
+          go test -count=1 ./cmd/licenses ./cmd/mkico
+          go test -count=1 -run 'TestRebaseLoaderCache|TestBundleRoot' ./cmd/chem-assistent
+
+      - name: Build the bundle
+        shell: msys2 {0}
+        run: VERSION="${GITHUB_REF_NAME}-${GITHUB_SHA::7}" go/build/windows/build.sh "$OUT"
+
+      # The crux: the folder outside MSYS2 (only Windows' folders on the PATH, no gcc), relocated, with
+      # the bundle's own data. Missing files or DLLs show here (exit code 0xC0000135 = DLL not found).
+      - name: Self-test of the bundle (relocated, no MSYS2 on the PATH)
+        shell: pwsh
+        timeout-minutes: 10
+        env:
+          CHEMASSISTENT_REQUIRE_BUNDLE: "1"
+        run: |
+          $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot"
+          Remove-Item Env:MSYSTEM, Env:MINGW_PREFIX, Env:XDG_DATA_DIRS, Env:GSETTINGS_SCHEMA_DIR, Env:GDK_PIXBUF_MODULE_FILE -ErrorAction SilentlyContinue
+          if (Get-Command gcc -ErrorAction SilentlyContinue) { throw "gcc is still on the PATH" }
+          $app = Join-Path $env:RUNNER_TEMP "relocated\ChemAssistentGo"
+          New-Item -ItemType Directory -Force -Path (Split-Path $app) | Out-Null
+          Copy-Item -Recurse "$env:OUT\ChemAssistentGo" $app
+          Write-Host "--- console exe"
+          # --real-keyring: the throwaway runner's Credential Manager may be used (never on a user's machine).
+          & "$app\chem-assistent-console.exe" self-test --json --real-keyring | Tee-Object -FilePath "$env:RUNNER_TEMP\selftest-console.json"
+          if ($LASTEXITCODE -ne 0) { throw "console self-test exit code $LASTEXITCODE" }
+          Write-Host "--- GUI exe (windowsgui: no console; the exit code decides)"
+          $report = "$env:RUNNER_TEMP\selftest-gui.json"
+          $p = Start-Process -FilePath "$app\ChemAssistentGo.exe" -ArgumentList "self-test --report `"$report`"" -Wait -PassThru
+          if (Test-Path $report) { Get-Content $report } else { Write-Host "(no report written)" }
+          if ($p.ExitCode -ne 0) { throw "GUI self-test exit code $($p.ExitCode)" }
+          Write-Host "--- setup-ai with a dummy key in a throwaway profile"
+          $profileDir = Join-Path $env:RUNNER_TEMP "profile"
+          New-Item -ItemType Directory -Force -Path "$profileDir\roaming", "$profileDir\local" | Out-Null
+          $env:APPDATA = "$profileDir\roaming"; $env:LOCALAPPDATA = "$profileDir\local"
+          $env:KI_TOOLBOX_API_KEY = "ci-dummy-key"
+          & "$app\chem-assistent-console.exe" setup-ai
+          if ($LASTEXITCODE -ne 0) { throw "setup-ai exit code $LASTEXITCODE" }
+          if (-not (Test-Path "$profileDir\roaming\chem-assistent\config.json")) { throw "setup-ai wrote no config.json" }
+
+      - name: License.md (fails on any missing license)
+        shell: msys2 {0}
+        run: go/build/windows/licenses.sh "$OUT"
+
+      - name: Zip
+        shell: pwsh
+        run: |
+          $bundle = "$env:OUT\ChemAssistentGo"
+          if (-not (Test-Path "$bundle\License.md")) { throw "License.md is missing" }
+          New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE\dist" | Out-Null
+          $zip = "$env:GITHUB_WORKSPACE\dist\ChemAssistentGo-windows-x64.zip"
+          Remove-Item $zip -ErrorAction SilentlyContinue
+          Compress-Archive -Path "$bundle\*" -DestinationPath $zip -CompressionLevel Optimal
+          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+          "$hash  ChemAssistentGo-windows-x64.zip" | Out-File -Encoding ascii "$zip.sha256"
+          $unpacked = (Get-ChildItem $bundle -Recurse -File | Measure-Object Length -Sum).Sum
+          "### Windows bundle`nzip: $([math]::Round((Get-Item $zip).Length/1MB,1)) MB, unpacked: $([math]::Round($unpacked/1MB,1)) MB, $((Get-ChildItem $bundle -Filter *.dll).Count) DLLs`nsha256: $hash" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChemAssistentGo-windows-x64
+          path: |
+            dist/ChemAssistentGo-windows-x64.zip
+            dist/ChemAssistentGo-windows-x64.zip.sha256
+
+      # Windows PowerShell 5.1 (what users have), the installers' rules (ASCII, no exit) and the
+      # switch-over, in a throwaway profile. The app is started by the installer and stopped by the uninstaller.
+      - name: Installer round trip (install-go.ps1 -Package, uninstall-go.ps1)
+        shell: powershell
+        timeout-minutes: 10
+        run: |
+          $ErrorActionPreference = "Stop"
+          foreach ($f in "install-go.ps1", "uninstall-go.ps1") {
+            if ([IO.File]::ReadAllBytes("$env:GITHUB_WORKSPACE\$f") | Where-Object { $_ -gt 127 }) { throw "$f is not ASCII" }
+          }
+          $profileDir = Join-Path $env:RUNNER_TEMP "installprofile"
+          New-Item -ItemType Directory -Force -Path "$profileDir\roaming", "$profileDir\local" | Out-Null
+          $env:APPDATA = "$profileDir\roaming"; $env:LOCALAPPDATA = "$profileDir\local"
+          $env:KI_TOOLBOX_API_KEY = "ci-dummy-key"
+          New-Item -ItemType Directory -Force -Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup" | Out-Null
+          & "$env:GITHUB_WORKSPACE\install-go.ps1" -Package "$env:GITHUB_WORKSPACE\dist\ChemAssistentGo-windows-x64.zip"
+          $app = "$env:LOCALAPPDATA\ChemAssistentGo"
+          foreach ($f in "ChemAssistentGo.exe", "chem-assistent-console.exe", "License.md", "uninstall-go.ps1") {
+            if (-not (Test-Path "$app\$f")) { throw "$f was not installed" }
+          }
+          foreach ($l in "ChemAssistent.lnk", "ChemAssistent Settings.lnk", "Startup\ChemAssistent.lnk") {
+            if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\$l")) { throw "shortcut $l missing" }
+          }
+          Start-Sleep -Seconds 5
+          if (-not (Get-Process -Name ChemAssistentGo -ErrorAction SilentlyContinue)) { throw "the app is not running after the install" }
+          & "$app\uninstall-go.ps1"
+          if (Test-Path $app) { throw "the app folder is still there after the uninstall" }
+          if (Get-Process -Name ChemAssistentGo -ErrorAction SilentlyContinue) { throw "the app still runs after the uninstall" }
+
+  release:
+    # Only a push to main, or a manual run with "publish": nothing else may publish.
+    if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.publish) }}
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      # Every artifact of this run: the Windows zip and the Linux tarball, each with its .sha256.
+      - uses: actions/download-artifact@v5
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Publish the release go-<branch>
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ls -l assets
+          tag="go-${GITHUB_REF_NAME//\//-}"
+          git tag -f "$tag" "$GITHUB_SHA"
+          git push -f origin "refs/tags/$tag"
+          assets=(assets/ChemAssistentGo-windows-x64.zip assets/ChemAssistentGo-windows-x64.zip.sha256
+                  assets/chem-assistent-go-linux-amd64.tar.gz assets/chem-assistent-go-linux-amd64.tar.gz.sha256)
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "${assets[@]}" --clobber
+          else
+            flags=(--latest=false)
+            [ "$GITHUB_REF_NAME" = main ] || flags+=(--prerelease)
+            gh release create "$tag" "${assets[@]}" "${flags[@]}" \
+              --title "ChemAssistent Go ($GITHUB_REF_NAME)" \
+              --notes "Built automatically from $GITHUB_REF_NAME at $GITHUB_SHA and replaced on every publish. Install with install-go.sh / install-go.ps1 (see the README)."
+          fi
