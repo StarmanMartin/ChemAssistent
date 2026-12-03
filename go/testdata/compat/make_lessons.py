@@ -17,7 +17,7 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
+PYTHON = HERE / "python"  # frozen copy of the Python modules these generators use
 FIXTURES = HERE / "lessons"
 
 HEAD = "My own notes {with braces} ä"
@@ -31,14 +31,25 @@ LESSONS = [
 def setup_env(state: Path) -> None:
     os.environ["XDG_STATE_HOME"] = str(state)
     os.environ["XDG_CONFIG_HOME"] = str(state / "config")
-    sys.path.insert(0, str(ROOT))
+    sys.path.insert(0, str(PYTHON))
 
 
 def generate() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         setup_env(Path(tmp) / "state")
+        import datetime
+
         import lessons
 
+        # The fixture's header line is pinned (date and chemotionapi commit of the first recording), so a
+        # regeneration reproduces the committed bytes.
+        class _Date(datetime.date):
+            @classmethod
+            def today(cls):
+                return cls(2026, 12, 1)
+
+        lessons.date = _Date
+        lessons.api_commit = lambda workspace=None: "65b38a2"
         lessons.LESSONS_FILE.parent.mkdir(parents=True)
         lessons.LESSONS_FILE.write_text(HEAD + "\n", encoding="utf-8")
         for key, topic, text in LESSONS:

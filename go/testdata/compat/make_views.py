@@ -26,12 +26,11 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
-FIXTURES = ROOT / "tests" / "fixtures" / "elements"
+PYTHON = HERE / "python"  # frozen copy of the Python modules these generators use
+FIXTURES = PYTHON / "fixtures" / "elements"
 OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / "views" / "cases.json.gz"
 FUZZ = int(__import__("os").environ.get("VIEWS_FUZZ", "1"))  # a bigger multiplier of mutations for a local stress run
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "tests"))
+sys.path.insert(0, str(PYTHON))
 
 import element_generic as eg  # noqa: E402
 import element_types as et  # noqa: E402

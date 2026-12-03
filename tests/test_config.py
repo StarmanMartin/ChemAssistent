@@ -71,18 +71,15 @@ def test_load_config_validates_and_clamps(tmp_path, monkeypatch):
     monkeypatch.delenv("KI_TOOLBOX_API_KEY", raising=False)
     save_raw_config({"url": "http://chemotion.test", "user": "u", "password": "p",
                      "ai_url": "http://ai.test/v1", "ai_model": "m", "ai_token": "t",
-                     "execution_timeout": 5, "prompt_width": 100, "auto_run": "bogus",
+                     "execution_timeout": 5,
                      "jupyter_url": "http://j.test", "jupyter_token": "t", "jupyter_folder": "/Lab/"})
 
     loaded = load_config()
     assert loaded.url == "http://chemotion.test"
     assert loaded.execution_timeout == 10  # minimum
-    assert loaded.prompt_width == 360      # minimum
-    assert loaded.auto_run == "off"        # unknown values are off
     assert loaded.jupyter_url == "http://j.test" and loaded.jupyter_folder == "Lab"
     assert loaded.jupyter is True
     assert loaded.ai_token == "t"
-    assert loaded.training_data is False   # opt-in
 
 
 def test_load_config_takes_the_chosen_agents_values(tmp_path, monkeypatch):
@@ -221,7 +218,6 @@ def test_secrets_stay_in_the_file_without_a_keyring(tmp_path, monkeypatch, no_ke
     on_disk = json.loads(path.read_text(encoding="utf-8"))
     assert "secret_store" not in on_disk and on_disk["password"] == "p"
     assert load_config().ai_token == "t"
-    assert "no system keyring" in app_config.storage_location(True)
     assert app_config.migrate_secrets() is False
 
 
@@ -292,85 +288,6 @@ def test_config_is_hashable():
     assert {("conversation", config): 1}[("conversation", config)] == 1
 
 
-def test_explorer_types(tmp_path, monkeypatch, keyring):
-    """The Explorer's type choice: absent = its defaults, saved without
-    touching the secrets, also while the keyring does not give them."""
-    use_config_file(tmp_path, monkeypatch)
-    save_raw_config(SETTINGS)
-    assert load_config().explorer_types is None
-    assert app_config.explorer_types({"explorer_types": ["sample", " wrk ", "sample", 3, ""]}) == ["sample", "wrk"]
-    assert app_config.explorer_types({"explorer_types": "sample"}) is None
-
-    app_config.save_setting("explorer_types", ["reaction", "wrk"])
-    loaded = load_config()
-    assert loaded.explorer_types == ("reaction", "wrk")
-    assert loaded.password == "p" and keyring.secrets["password"] == "p"
-    app_config.save_setting("explorer_types", [])
-    assert load_config().explorer_types == ()  # everything hidden is a choice too
-
-    path = app_config.CONFIG_FILE
-    write_private_json(path, {**json.loads(path.read_text()), "user": "v"})  # no cached secrets
-    keyring.fail = True  # the keyring is not needed: only the one key changes
-    app_config.save_setting("explorer_types", ["sample"])
-    keyring.fail = False
-    assert keyring.secrets["password"] == "p"
-    raw = json.loads(path.read_text())
-    assert raw["explorer_types"] == ["sample"] and raw["user"] == "v" and raw["password"] == ""
-    assert raw[app_config.SECRET_STORE_KEY] == app_config.KEYRING
-    assert load_config().password == "p"
-    with pytest.raises(ValueError):
-        app_config.save_setting("password", "x")
-
-
-def test_save_setting_keeps_the_cached_secrets(tmp_path, monkeypatch, keyring):
-    """A UI setting saved again and again does not read the keyring again."""
-    use_config_file(tmp_path, monkeypatch)
-    save_raw_config(SETTINGS)
-    assert load_config().password == "p"
-    reads = []
-    keyring.on_read = lambda: reads.append(1)
-    for n in range(3):
-        app_config.save_setting("dock_layout", {"n": n})
-        assert load_config().password == "p"
-    assert reads == []
-
-
-def test_setup_ai_moves_the_secrets_into_the_keyring(tmp_path, monkeypatch, keyring, capsys):
-    import setup_ai
-
-    path = use_config_file(tmp_path, monkeypatch)
-    write_private_json(path, {**SETTINGS, "ai_url": app_config.KI_TOOLBOX_URL})  # an older install
-    setup_ai.main()
-    assert "system keyring" in capsys.readouterr().out
-    on_disk = json.loads(path.read_text(encoding="utf-8"))
-    assert on_disk["secret_store"] == "keyring" and on_disk["ai_token"] == "" and on_disk["password"] == ""
-    assert keyring.secrets["ai_token"] == "t" and keyring.secrets["password"] == "p"
-
-
-def test_setup_ai_takes_the_token_from_the_environment(tmp_path, monkeypatch, keyring):
-    import setup_ai
-
-    use_config_file(tmp_path, monkeypatch)
-    save_raw_config({**SETTINGS, "ai_token": ""})
-    monkeypatch.setenv("KI_TOOLBOX_API_KEY", "from the environment")
-    setup_ai.main()
-    assert keyring.secrets["ai_token"] == "from the environment"
-
-
-def test_setup_ai_leaves_the_config_while_the_keyring_fails(tmp_path, monkeypatch, keyring, capsys):
-    import setup_ai
-
-    path = use_config_file(tmp_path, monkeypatch)
-    save_raw_config(SETTINGS)
-    before = path.read_text(encoding="utf-8")
-    monkeypatch.setattr(app_config, "_secrets_cache", None)
-    keyring.fail = True
-    setup_ai.main()
-    assert "could not read the system keyring" in capsys.readouterr().out
-    assert path.read_text(encoding="utf-8") == before
-    assert keyring.secrets["password"] == "p"
-
-
 def test_the_keyring_can_be_switched_off(tmp_path, monkeypatch, keyring):
     path = use_config_file(tmp_path, monkeypatch)
     save_raw_config(SETTINGS)
@@ -381,67 +298,11 @@ def test_the_keyring_can_be_switched_off(tmp_path, monkeypatch, keyring):
     assert "secret_store" not in on_disk and on_disk["password"] == "p" and on_disk["ai_token"] == "t"
     assert keyring.secrets == {}  # not left behind
     assert load_config().password == "p"
-    assert "switched off" in app_config.storage_location(app_config.uses_keyring(on_disk))
     assert app_config.migrate_secrets() is False  # plain text stays, as chosen
 
     save_raw_config({**read_raw_config(), "use_keyring": True})
     assert keyring.secrets["password"] == "p"
     assert json.loads(path.read_text(encoding="utf-8"))["password"] == ""
-
-
-def test_the_main_thread_does_not_wait_for_a_locked_keyring(tmp_path, monkeypatch, keyring):
-    use_config_file(tmp_path, monkeypatch)
-    save_raw_config(SETTINGS)
-    monkeypatch.setattr(app_config, "_secrets_cache", None)
-    unlocked = threading.Event()
-    keyring.on_read = unlocked.wait  # the keyring shows its unlock prompt
-    monkeypatch.setattr(app_config, "_main_thread_wait", 0.2)
-
-    started = time.monotonic()
-    data = read_raw_config()
-    assert time.monotonic() - started < 2
-    assert data["password"] == "" and "not answered yet" in data.keyring_problem
-    # load_config() says why instead of asking for a password that is stored.
-    with pytest.raises(ValueError, match="Could not read the passwords and tokens from the system keyring"):
-        load_config()
-    assert keyring.reads == 1  # still the one read, not a new one per call
-
-    unlocked.set()
-    app_config._reader.join(5)
-    assert load_config().password == "p"
-    assert read_raw_config().keyring_problem == ""
-
-
-def test_the_last_secrets_serve_on_while_the_keyring_is_read_again(tmp_path, monkeypatch, keyring):
-    """A read after SECRET_TTL_S is only a refresh: until it answers, the
-    main thread gets the secrets it had, not an error."""
-    use_config_file(tmp_path, monkeypatch)
-    save_raw_config(SETTINGS)
-    keyring.secrets["password"] = "changed in Seahorse"
-    unlocked = threading.Event()
-    keyring.on_read = unlocked.wait
-    monkeypatch.setattr(app_config, "_main_thread_wait", 0.2)
-    monkeypatch.setattr(app_config, "SECRET_TTL_S", 0)
-
-    data = read_raw_config()  # starts the refresh and waits 0.2 s for it
-    assert data["password"] == "p" and data.keyring_problem == ""
-    assert load_config().password == "p"  # a read it did not start: no wait
-    assert keyring.reads == 1
-    unlocked.set()
-    app_config._reader.join(5)
-    monkeypatch.setattr(app_config, "SECRET_TTL_S", 300)
-    assert read_raw_config()["password"] == "changed in Seahorse"
-
-    # After another program's save the old secrets may be wrong: none until the read is done.
-    keyring.on_read = unlocked.wait
-    unlocked.clear()
-    time.sleep(0.01)  # a new mtime
-    write_private_json(app_config.CONFIG_FILE, {**json.loads(app_config.CONFIG_FILE.read_text()), "user": "v"})
-    data = read_raw_config()
-    assert data["password"] == "" and "not answered yet" in data.keyring_problem
-    unlocked.set()
-    app_config._reader.join(5)
-    assert read_raw_config()["password"] == "changed in Seahorse"
 
 
 def test_a_read_that_began_before_a_save_does_not_bring_the_old_secrets_back(tmp_path, monkeypatch, keyring):
@@ -667,19 +528,6 @@ def test_a_dismissed_unlock_prompt_is_an_error(tmp_path, monkeypatch):
     monkeypatch.setattr(keystore, "_store", secret_service(locked))
     with pytest.raises(ValueError, match="system keyring: the keyring is still locked"):
         load_config()
-
-
-def test_training_data_default_and_parsing(tmp_path, monkeypatch):
-    monkeypatch.setattr(app_config, "CONFIG_FILE", config_file(tmp_path))
-    monkeypatch.setattr(app_config, "CONFIG_DIR", tmp_path)
-    monkeypatch.delenv("CHEMOTION_PASSWORD", raising=False)
-    monkeypatch.delenv("KI_TOOLBOX_API_KEY", raising=False)
-    base = {"url": "http://chemotion.test", "user": "u", "password": "p",
-            "ai_url": "http://ai.test/v1", "ai_model": "m", "ai_token": "t"}
-    save_raw_config(dict(base))
-    assert load_config().training_data is False
-    save_raw_config({**base, "training_data": True})
-    assert load_config().training_data is True
 
 
 def test_an_api_token_needs_no_user_and_password(tmp_path, monkeypatch, keyring):

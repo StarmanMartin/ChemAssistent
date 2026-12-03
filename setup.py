@@ -1,15 +1,11 @@
 """The pip package (pyproject.toml) maps the source tree to `chemassistent`;
-only the GTK-free modules of the headless interface go into it, not the
-desktop app (GTK, requests, websocket-client) next to them."""
+only the wrapper of the headless Go program goes into it (headless.py, the
+config reader it uses and its keyring access), not the evals and tests next to it."""
 from setuptools import setup
 from setuptools.command.build_py import build_py
 
-# headless.py and what it imports (directly or through agent/workspace),
-# plus the runner it starts. New imports of these modules must be added here.
-PACKAGE_MODULES = {
-    "__init__", "headless", "agent", "config", "documents", "keystore", "issues", "api_versions",
-    "lessons", "history", "workspace", "chemotion_runner", "jupyter",
-}
+# headless.py and what it imports. A new import there must be added here.
+PACKAGE_MODULES = {"__init__", "headless", "config", "keystore"}
 
 
 class BuildPy(build_py):

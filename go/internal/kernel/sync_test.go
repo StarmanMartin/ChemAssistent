@@ -20,7 +20,7 @@ import (
 
 func repoFile(t *testing.T, name string) string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "..", "..", name))
+	b, err := os.ReadFile(filepath.Join("..", "..", "testdata", "compat", "python", name)) // frozen copy of the Python app
 	if err != nil {
 		t.Skip(name + " is not next to the Go module: " + err.Error())
 	}

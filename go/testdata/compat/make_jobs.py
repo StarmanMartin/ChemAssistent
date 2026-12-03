@@ -20,14 +20,14 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
+PYTHON = HERE / "python"  # frozen copy of the Python modules these generators use
 FIXTURES = HERE / "jobs"
 
 
 def load(state: Path):
     os.environ["XDG_STATE_HOME"] = str(state)
     os.environ["XDG_CONFIG_HOME"] = str(state / "config")
-    sys.path.insert(0, str(ROOT))
+    sys.path.insert(0, str(PYTHON))
     import jobs
 
     jobs.JOBS_FILE = state / "chem-assistent" / "jobs.json"

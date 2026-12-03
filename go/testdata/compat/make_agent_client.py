@@ -14,12 +14,12 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
-ROOT = Path(__file__).resolve().parents[3]
+PYTHON = Path(__file__).resolve().parent / "python"
 TMP = tempfile.mkdtemp()
 for name in ("XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR"):
     os.environ[name] = str(Path(TMP, name.lower()))
     Path(os.environ[name]).mkdir(parents=True)
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(PYTHON))
 import agent  # noqa: E402
 
 SRC = {"path": "/a/x.pdf", "page": 3, "region": "top"}

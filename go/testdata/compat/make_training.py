@@ -24,7 +24,7 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
+PYTHON = HERE / "python"  # frozen copy of the Python modules these generators use
 FIXTURES = HERE / "training"
 
 FX = "/fx"  # the paths the exports scrub
@@ -44,7 +44,7 @@ def load_modules(tmp: Path):
     os.environ["XDG_STATE_HOME"] = str(tmp / "xdg-state")
     os.environ["XDG_CONFIG_HOME"] = str(tmp / "xdg-config")
     os.environ["HOME"] = f"{FX}/home"
-    sys.path.insert(0, str(ROOT))
+    sys.path.insert(0, str(PYTHON))
     import agent
     import training
 
