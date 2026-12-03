@@ -24,10 +24,10 @@ var AgentNotes = map[string]string{
 		"Pick one that supports tool calls.",
 	"claude": "Uses your Claude Code login (run claude once in a terminal to sign in). Its own tools " +
 		"are switched off: like the built-in agent it reads the workspace and the attachments, " +
-		"and its code runs only through the result panel. Empty model: Claude Code's default.",
+		"and its code runs only through a confirmation card in the chat. Empty model: Claude Code's default.",
 	"codex": "Uses your Codex login (codex login). Its shell and web tools are switched off: like the " +
 		"built-in agent it reads the workspace and the attachments, and its code runs only " +
-		"through the result panel. Empty model: Codex's default.",
+		"through a confirmation card in the chat. Empty model: Codex's default.",
 }
 
 // AgentWarnings are shown (and kept, unlike AgentNotes) while the agent is chosen; Pango markup.
@@ -65,7 +65,7 @@ const (
 	JupyterNote     = "Each conversation gets a folder with a notebook there; files the assistant " +
 		"exchanges between Chemotion and Jupyter go through it."
 	AIIntro       = "The built-in agent against an OpenAI-compatible API, Google Gemini or Ollama, or a CLI agent."
-	MCPIntro      = "Tools from other programs for the assistant (Model Context Protocol): files, databases, web search, other services. Every tool call shows up in the result panel like code. You can also let the assistant add a server: start a message with /mcp, e.g. “/mcp add a server for the files in my Documents folder”."
+	MCPIntro      = "Tools from other programs for the assistant (Model Context Protocol): files, databases, web search, other services. Every tool call shows up in the conversation like code. You can also let the assistant add a server: start a message with /mcp, e.g. “/mcp add a server for the files in my Documents folder”."
 	HotkeyNote    = "Press it twice quickly to open the prompt from anywhere. While it is set, a single press no longer reaches other programs (e.g. completion in editors). Empty turns it off."
 	HotkeyWindows = " Applies after restarting the app."
 	AutoRunNote   = "Auto-run starts a snippet without your confirmation; you can still stop it while it runs. “Read-only code” still asks for anything that creates, changes or deletes data, or writes files. New conversations start with this mode; the menu in a conversation's header can change it while it is open."

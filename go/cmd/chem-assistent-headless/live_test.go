@@ -123,7 +123,7 @@ func TestLiveProgramFakeAIJupyterELN(t *testing.T) {
 	}
 	first := p.str(execs[0], "answer")
 	if !strings.Contains(first, "The code ran successfully.") || !strings.Contains(first, "exchange is /") || !strings.Contains(first, "result = ") ||
-		strings.Contains(first, "result panel") {
+		strings.Contains(first, "under the code in the conversation") {
 		t.Errorf("first answer:\n%s", first)
 	}
 	second := p.str(execs[1], "answer")

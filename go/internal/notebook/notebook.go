@@ -20,6 +20,10 @@ import (
 	"github.com/StarmanMartin/ChemAssistent/go/internal/tools"
 )
 
+// MaxFigureBytes is the largest figure (decoded PNG) a notebook keeps; a larger one stays in the
+// exchange folder and the cell says so.
+const MaxFigureBytes = 2 << 20
+
 // FormatVersion is metadata.chemassistent.format.
 const FormatVersion = 1
 
@@ -71,7 +75,9 @@ type Card struct {
 	NotebookURL  string   `json:"notebook_url,omitempty"`
 	Job          string   `json:"job,omitempty"`
 	NewKernel    bool     `json:"new_kernel,omitempty"`
-	Files        []string `json:"files,omitempty"` // absolute paths of the run's exchanged files
+	Files        []string `json:"files,omitempty"` // the run's exchanged files, relative to the exchange folder
+	// Omitted are texts for figures that were too large to store (MaxFigureBytes), shown as outputs.
+	Omitted []string `json:"-"` // (kept as text outputs)
 	// Synthesized: made from the agent's messages (migration), not recorded by the app.
 	Synthesized bool `json:"synthesized,omitempty"`
 
@@ -381,12 +387,16 @@ func (b *builder) code(c Card) {
 		outputs = append(outputs, map[string]any{"output_type": "display_data", "metadata": map[string]any{},
 			"data": map[string]any{"image/png": image, "text/plain": "<figure>"}})
 	}
+	for _, text := range c.Omitted {
+		outputs = append(outputs, map[string]any{"output_type": "display_data", "metadata": map[string]any{"chemassistent": "omitted"},
+			"data": map[string]any{"text/plain": text}})
+	}
 	b.cells = append(b.cells, codeCell{"code", b.id(), map[string]any{"chemassistent": meta}, count, outputs, lines(c.Code)})
 }
 
 // Marshal is the notebook file of d (indent 1 like nbformat, ending in a newline).
 func Marshal(d *Doc) ([]byte, error) {
-	cards := Complete(d)
+	cards := capFigures(Complete(d))
 	byCall := map[string][]int{} // in order: a repeated id takes its cards one after the other
 	for i, c := range cards {
 		if c.CallID != "" {
@@ -580,7 +590,9 @@ func readOutputs(c *Card, outputs []rawOutput) {
 			c.HasValue = true
 			c.Value = joinSource(o.Data["text/plain"])
 		case "display_data":
-			if string(o.Metadata["chemassistent"]) == `"result"` {
+			if string(o.Metadata["chemassistent"]) == `"omitted"` {
+				c.Omitted = append(c.Omitted, joinSource(o.Data["text/plain"]))
+			} else if string(o.Metadata["chemassistent"]) == `"result"` {
 				var compact bytes.Buffer
 				if json.Compact(&compact, o.Data["application/json"]) == nil {
 					c.Result = json.RawMessage(compact.Bytes())
@@ -590,4 +602,28 @@ func readOutputs(c *Card, outputs []rawOutput) {
 			}
 		}
 	}
+}
+
+// capFigures moves the figures above MaxFigureBytes out of the cards (a copy): each leaves a text
+// "figure not stored (n MB)" in Omitted.
+func capFigures(cards []Card) []Card {
+	out := make([]Card, len(cards))
+	for i, c := range cards {
+		out[i] = c
+		var kept []string
+		changed := false
+		for _, image := range c.Images {
+			if size := len(image) / 4 * 3; size > MaxFigureBytes {
+				changed = true
+				out[i].Omitted = append(append([]string(nil), out[i].Omitted...),
+					fmt.Sprintf("figure not stored (%.1f MB); the file stays in the exchange folder", float64(size)/(1<<20)))
+				continue
+			}
+			kept = append(kept, image)
+		}
+		if changed {
+			out[i].Images = kept
+		}
+	}
+	return out
 }

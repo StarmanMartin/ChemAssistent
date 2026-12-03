@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/StarmanMartin/ChemAssistent/go/internal/agent"
@@ -17,9 +19,45 @@ const (
 	StateAbandoned = notebook.StateAbandoned
 )
 
+// relativeFiles are the exchanged files relative to the exchange folder (slash-separated), the way
+// the notebook keeps them: no absolute local path leaves the app in a notebook or its copy. A path
+// that is already relative stays; one outside the folder keeps only its name.
+func relativeFiles(exchange string, files []string) []string {
+	if len(files) == 0 {
+		return files
+	}
+	out := make([]string, 0, len(files))
+	for _, file := range files {
+		if !filepath.IsAbs(file) {
+			out = append(out, filepath.ToSlash(file))
+			continue
+		}
+		rel, err := filepath.Rel(exchange, file)
+		if exchange == "" || err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			rel = filepath.Base(file)
+		}
+		out = append(out, filepath.ToSlash(rel))
+	}
+	return out
+}
+
+// absoluteFiles is the reverse for a replayed card: relative to the exchange folder -> a local path.
+func absoluteFiles(exchange string, files []string) []string {
+	out := make([]string, len(files))
+	for i, file := range files {
+		if filepath.IsAbs(file) || exchange == "" {
+			out[i] = file
+		} else {
+			out[i] = filepath.Join(exchange, filepath.FromSlash(file))
+		}
+	}
+	return out
+}
+
 // ViewOf is a recorded card as the UI shows it in a replayed conversation: read-only (Editable and
-// Actions false, never Running), Code = the code that ran, Result as for a live card.
-func ViewOf(rec notebook.Card) CardView {
+// Actions false, never Running), Code = the code that ran, Result as for a live card. exchange is the
+// conversation's exchange folder (the record's files are relative to it; "" = leave them).
+func ViewOf(rec notebook.Card, exchange string) CardView {
 	info := TargetOf(rec.Target)
 	language := rec.Language
 	if language == "" {
@@ -40,7 +78,7 @@ func ViewOf(rec notebook.Card) CardView {
 	}
 	if rec.State == notebook.StateDone || rec.State == notebook.StateFailed {
 		result := &CardResult{OK: rec.State == notebook.StateDone, Stdout: rec.Stdout, Error: rec.Error, Value: rec.Value,
-			HasValue: rec.HasValue, Images: rec.Images, ExchangedFiles: rec.Files, Notes: rec.Notes, NotebookURL: rec.NotebookURL,
+			HasValue: rec.HasValue, Images: rec.Images, ExchangedFiles: absoluteFiles(exchange, rec.Files), Notes: append(append([]string(nil), rec.Notes...), rec.Omitted...), NotebookURL: rec.NotebookURL,
 			Job: rec.Job, NewKernel: rec.NewKernel}
 		if rec.OK != nil {
 			result.OK = *rec.OK
@@ -90,6 +128,7 @@ func (c *Conversation) recordCard(card *Card) {
 	card.mu.Lock()
 	rec := card.record()
 	card.mu.Unlock()
+	rec.Files = relativeFiles(c.exchange, rec.Files)
 	c.mu.Lock()
 	c.putRecord(rec)
 	c.mu.Unlock()
@@ -113,6 +152,9 @@ func (c *Conversation) putRecord(rec notebook.Card) {
 func (c *Conversation) cardRecords() []notebook.Card {
 	c.mu.Lock()
 	out := append([]notebook.Card(nil), c.records...)
+	for i := range out { // records of an older notebook may still hold absolute paths
+		out[i].Files = relativeFiles(c.exchange, out[i].Files)
+	}
 	cards := append([]*Card(nil), c.cards...)
 	c.mu.Unlock()
 	if !c.closed.Load() {

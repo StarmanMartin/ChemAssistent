@@ -218,7 +218,7 @@ func TestModelNoteSurvivesTheHistory(t *testing.T) {
 	if len(saved.Notes) != 1 || saved.Notes[0].Text != "Model: model-b" || saved.Notes[0].After != 2 {
 		t.Fatalf("%+v", saved.Notes)
 	}
-	items := ReplayItemsWith(messagesOf(t, conv.ID()), saved.Cards, saved.Notes)
+	items := ReplayItemsWith(messagesOf(t, conv.ID()), saved.Cards, saved.Notes, "")
 	var texts []string
 	for _, it := range items {
 		texts = append(texts, it.Kind+":"+it.Text)
@@ -268,4 +268,49 @@ func waitUntil(t *testing.T, ok func() bool) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatal("timed out")
+}
+
+// Exchanged files go into the notebook (and so into its JupyterLab copy) relative to the exchange
+// folder; a replay makes them absolute again.
+func TestNotebookKeepsNoAbsolutePaths(t *testing.T) {
+	e := newEnv(t, toolTurn("Plot", "x = 1"), fakeai.Turn{Content: "ok"})
+	up := withUploads(e)
+	e.runner.run = func(ctx context.Context, req executor.Request) executor.Result {
+		return executor.Result{OK: true, Exchange: history.ExchangeDir("placeholder"), Saved: []string{"out.csv"}}
+	}
+	conv := e.start(StartOptions{Text: "go"})
+	e.runner.run = func(ctx context.Context, req executor.Request) executor.Result {
+		return executor.Result{OK: true, Exchange: conv.ExchangeDir(), Saved: []string{"sub/out.csv"}, Figures: []string{"fig_1.png"}}
+	}
+	conv.Begin()
+	_, pos := e.col.waitFor(isCardAdded, 0)
+	conv.cardList()[0].Run("x = 1")
+	e.col.waitFor(isTurnEnded("done"), pos)
+	waitUntil(t, func() bool { return up.count() >= 1 })
+	conv.Close()
+	conv.Wait()
+
+	saved := history.Load(conv.ID())
+	if len(saved.Cards) != 1 || len(saved.Cards[0].Files) != 2 {
+		t.Fatalf("%+v", saved.Cards)
+	}
+	for _, f := range saved.Cards[0].Files {
+		if strings.HasPrefix(f, "/") || strings.Contains(f, conv.ExchangeDir()) {
+			t.Errorf("absolute path %q", f)
+		}
+	}
+	raw, _ := os.ReadFile(history.Path(conv.ID()))
+	home := os.Getenv("XDG_STATE_HOME")
+	for _, data := range append([][]byte{raw}, up.uploads...) {
+		if bytes.Contains(data, []byte(home)) {
+			t.Error("the state directory is in the notebook or its copy")
+		}
+	}
+	view := ViewOf(saved.Cards[0], conv.ExchangeDir())
+	if got := view.Result.ExchangedFiles; len(got) != 2 || !strings.HasPrefix(got[0], conv.ExchangeDir()) {
+		t.Errorf("replayed files %v", got)
+	}
+	if got := relativeFiles("/ex/dir", []string{"/ex/dir/a/b.png", "/other/c.png", "d.csv"}); strings.Join(got, ",") != "a/b.png,c.png,d.csv" {
+		t.Errorf("relativeFiles = %v", got)
+	}
 }

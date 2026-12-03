@@ -19,8 +19,8 @@ import (
 	"github.com/StarmanMartin/ChemAssistent/go/internal/tools"
 )
 
-// PanelSentence ends the app's answer text; a headless run has no result panel.
-const PanelSentence = "\n\nThe user sees this output in the result panel."
+// PanelSentence ends the app's answer text; a headless run has no card.
+const PanelSentence = "\n\nThe user sees this output under the code in the conversation."
 
 // readOnlyTimeout bounds the read-only check that goes into an approve event.
 const readOnlyTimeout = 60 * time.Second
@@ -235,7 +235,7 @@ func (c *conversation) Execute(ctx context.Context, purpose, code, target, tool 
 	return answer
 }
 
-// HeadlessAnswer is the app's answer text without its last sentence: there is no result panel.
+// HeadlessAnswer is the app's answer text without its last sentence: there is no card.
 func HeadlessAnswer(req executor.Request, res executor.Result) string {
 	return strings.TrimSuffix(executor.AnswerText(req, res), PanelSentence)
 }
