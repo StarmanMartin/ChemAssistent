@@ -28,7 +28,9 @@ func relativeFiles(exchange string, files []string) []string {
 	}
 	out := make([]string, 0, len(files))
 	for _, file := range files {
-		if !filepath.IsAbs(file) {
+		// A path rooted at / or \ counts as absolute too: on Windows filepath.IsAbs needs a volume, and
+		// a rooted path without one must not reach the notebook either.
+		if !filepath.IsAbs(file) && !strings.HasPrefix(filepath.ToSlash(file), "/") {
 			out = append(out, filepath.ToSlash(file))
 			continue
 		}
