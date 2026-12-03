@@ -19,6 +19,7 @@ import (
 	"github.com/StarmanMartin/ChemAssistent/go/internal/jobs"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/jupyter"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/mcp"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/notebook"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/prompts"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/tools"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/training"
@@ -74,6 +75,19 @@ type Conversation struct {
 	turns         []training.Turn
 	trainModels   []string
 	dirty         bool
+
+	// The notebook's records (records.go): cards that ran, chat lines that are no messages.
+	records      []notebook.Card
+	notes        []notebook.Note
+	recordsDirty bool
+
+	// The copy in JupyterLab: the newest notebook, the upload in progress.
+	copyMu     sync.Mutex
+	uploadMu   sync.Mutex
+	copyLatest []byte
+	copySeq    int
+	copyDone   int
+	copyWG     sync.WaitGroup
 }
 
 var _ agent.Executor = (*Conversation)(nil)
@@ -169,6 +183,11 @@ func newConversation(app *App, cfg config.Config, o StartOptions, saved *history
 			c.agent.Restore(messages, saved.Roots)
 		}
 		c.savedMessages = len(c.agent.Messages()) - 1
+		c.records = append(c.records, saved.Cards...)
+		c.notes = append(c.notes, saved.Notes...)
+		for _, rec := range c.records {
+			c.cardCount = max(c.cardCount, rec.Number)
+		}
 		c.loading = true
 	}
 	return c, nil
@@ -368,8 +387,11 @@ func (c *Conversation) ShowSaved() {
 		return
 	}
 	c.setBusy(false, "")
-	c.emit(Replay{NewReplayer(c.agent.Messages()[1:])})
-	c.note(Note{Text: "Continued from the history. Earlier results are not shown in the Results panel.", Icon: IconHistory, CSS: CSSDim})
+	c.mu.Lock()
+	cards, notes := append([]notebook.Card(nil), c.records...), append([]notebook.Note(nil), c.notes...)
+	c.mu.Unlock()
+	c.emit(Replay{NewReplayerWith(c.agent.Messages()[1:], cards, notes)})
+	c.note(Note{Text: "Continued from the history.", Icon: IconHistory, CSS: CSSDim})
 	if c.runner != nil && c.hasJupyterCall() {
 		c.addLink(Link{Section: "JupyterLab", Text: "Notebook of this conversation", URL: c.NotebookURL()})
 	}
@@ -451,7 +473,9 @@ func (c *Conversation) SetModel(model string) {
 	}
 	c.mu.Unlock()
 	c.emit(ModelSwitched{Model: model, Label: c.ModelLabel(model)})
-	c.note(Note{Text: "Model: " + config.ModelName(model), Icon: IconModel, CSS: CSSDim})
+	modelNote := Note{Text: "Model: " + config.ModelName(model), Icon: IconModel, CSS: CSSDim}
+	c.addNote(modelNote)
+	c.note(modelNote)
 	c.modelsChanged()
 }
 
@@ -668,12 +692,17 @@ func (c *Conversation) saveHistory() {
 		return
 	}
 	c.mu.Lock()
-	recording, dirty, saved, title := c.recording, c.dirty, c.savedMessages, c.title
+	recording, dirty, saved, title, recordsDirty := c.recording, c.dirty, c.savedMessages, c.title, c.recordsDirty
+	notes := append([]notebook.Note(nil), c.notes...)
 	c.mu.Unlock()
 	if recording && (len(messages) != saved || dirty) {
 		c.saveTraining()
 	}
-	if len(messages) == saved {
+	cards := c.cardRecords()
+	if c.closed.Load() && len(cards) > 0 {
+		recordsDirty = true // cards still waiting are saved as not run
+	}
+	if len(messages) == saved && !recordsDirty {
 		return
 	}
 	roots := c.agent.Attachments()
@@ -681,13 +710,17 @@ func (c *Conversation) saveHistory() {
 	if sa, ok := c.agent.(SessionAgent); ok {
 		session = sa.Session()
 	}
-	if err := history.Save(c.id, title, config.ModelName(c.agent.Model()), messages, roots, c.cfg.Agent, session); err != nil {
+	data, err := history.SaveWith(c.id, title, config.ModelName(c.agent.Model()), messages, roots, c.cfg.Agent, session,
+		history.Extras{Cards: cards, Notes: notes})
+	if err != nil {
 		c.app.log.Warn("Could not save the conversation", "error", err)
 		return
 	}
 	c.mu.Lock()
 	c.savedMessages = len(messages)
+	c.recordsDirty = false
 	c.mu.Unlock()
+	c.copyToJupyter(data)
 }
 
 // saveTraining writes the teaching-data record (a small local file, like the history); failures are
@@ -804,6 +837,8 @@ func (c *Conversation) Execute(ctx context.Context, purpose, code, target, tool 
 		when: time.Now(), auto: auto, reason: reason, state: StateWaiting, done: make(chan struct{})}
 	card.status = card.waitingStatus()
 	callID := c.agent.CurrentCallID()
+	card.callID = callID
+	card.turn = c.turnCount()
 	c.mu.Lock()
 	c.cardCount++
 	card.number = c.cardCount
@@ -822,11 +857,7 @@ func (c *Conversation) Execute(ctx context.Context, purpose, code, target, tool 
 	c.cards = append(c.cards, card)
 	c.mu.Unlock()
 
-	removed := c.prune()
 	c.emit(CardAdded{Card: card.View(), Present: auto == "", Handle: card})
-	for _, number := range removed {
-		c.emit(CardRemoved{number})
-	}
 	info := TargetOf(target)
 	text := fmt.Sprintf("#%d %s", card.number, firstNonEmpty(purpose, "Code"))
 	switch target {
@@ -864,37 +895,6 @@ func (c *Conversation) Execute(ctx context.Context, purpose, code, target, tool 
 		return executor.StoppedText
 	}
 	return r.text
-}
-
-// prune drops the oldest finished cards above MaxResultTabs; waiting or running ones stay. Only when a
-// card is added, never on a state change: the tab that just finished stays for the user to read.
-func (c *Conversation) prune() []int {
-	c.mu.Lock()
-	cards := append([]*Card(nil), c.cards...)
-	c.mu.Unlock()
-	var finished []*Card
-	for _, card := range cards {
-		if card.Finished() {
-			finished = append(finished, card)
-		}
-	}
-	var removed []int
-	count := len(cards)
-	for count > MaxResultTabs && len(finished) > 0 {
-		oldest := finished[0]
-		finished = finished[1:]
-		c.mu.Lock()
-		for i, card := range c.cards {
-			if card == oldest {
-				c.cards = append(c.cards[:i:i], c.cards[i+1:]...)
-				break
-			}
-		}
-		c.mu.Unlock()
-		removed = append(removed, oldest.number)
-		count--
-	}
-	return removed
 }
 
 // ForgetCard drops card n from the pruning count: the user closed its tab (Python counted the pages on
@@ -1156,6 +1156,11 @@ func (c *Conversation) Close() {
 			c.hub.Close()
 		}()
 	}
+	closing.Add(1)
+	go func() { // the last copy of the notebook in JupyterLab
+		defer closing.Done()
+		c.copyWG.Wait()
+	}()
 	if c.runner != nil {
 		closing.Add(1)
 		go func() {

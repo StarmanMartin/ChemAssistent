@@ -335,7 +335,7 @@ func (b *Bridge) SyncDown(ctx context.Context) (SyncResult, error) {
 	sortStrings(names)
 	for _, rel := range names {
 		model := files[rel]
-		if rel == Notebook || strings.HasPrefix(rel, JobsFolder+"/") || m.Remote[rel] == model.LastModified {
+		if rel == Notebook || rel == ConversationCopy || strings.HasPrefix(rel, JobsFolder+"/") || m.Remote[rel] == model.LastModified {
 			continue
 		}
 		// Skipped files are not recorded: their note comes again with every sync.

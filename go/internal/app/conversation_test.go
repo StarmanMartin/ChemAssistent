@@ -391,7 +391,8 @@ func TestCardCancelButton(t *testing.T) {
 	}
 }
 
-func TestPruneKeepsWaitingCards(t *testing.T) {
+// G10: there is no tab limit any more: every card stays and CardRemoved is never sent.
+func TestNoCardIsPruned(t *testing.T) {
 	var script []fakeai.Turn
 	for i := 0; i < MaxResultTabs+3; i++ {
 		script = append(script, toolTurn("p", "x"))
@@ -402,47 +403,13 @@ func TestPruneKeepsWaitingCards(t *testing.T) {
 	conv := e.start(StartOptions{Text: "go"})
 	conv.Begin()
 	e.col.waitFor(isTurnEnded("done"), 0)
-	removed := 0
 	for _, ev := range e.col.all() {
-		if r, ok := ev.(CardRemoved); ok {
-			removed++
-			if r.Number != removed {
-				t.Fatalf("removed %d, want the oldest (%d)", r.Number, removed)
-			}
+		if _, ok := ev.(CardRemoved); ok {
+			t.Fatal("CardRemoved was sent")
 		}
 	}
-	if removed != 3 || len(conv.cardList()) != MaxResultTabs {
-		t.Fatalf("removed %d, %d cards left", removed, len(conv.cardList()))
-	}
-}
-
-// A tab the user closes no longer counts for the pruning (Python counted the pages on screen); a card
-// that still waits cannot be forgotten.
-func TestForgetCardDropsAFinishedCardFromThePruningCount(t *testing.T) {
-	var script []fakeai.Turn
-	for i := 0; i < MaxResultTabs+1; i++ {
-		script = append(script, toolTurn("p", "x"))
-	}
-	script = append(script, fakeai.Turn{Content: "end"})
-	e := newEnv(t, script...)
-	e.cfg.AutoRun = "always"
-	conv := e.start(StartOptions{Text: "go"})
-	conv.Begin()
-	e.col.waitFor(isTurnEnded("done"), 0)
-	// MaxResultTabs+1 cards ran: the oldest was pruned, the rest stay
-	if n := len(conv.cardList()); n != MaxResultTabs {
-		t.Fatalf("%d cards", n)
-	}
-	first := conv.cardList()[0].Number()
-	conv.ForgetCard(first)
-	conv.ForgetCard(9999) // unknown: ignored
-	if n := len(conv.cardList()); n != MaxResultTabs-1 {
-		t.Fatalf("%d cards after forgetting one", n)
-	}
-	for _, c := range conv.cardList() {
-		if c.Number() == first {
-			t.Fatal("the forgotten card is still counted")
-		}
+	if len(conv.cardList()) != MaxResultTabs+3 {
+		t.Fatalf("%d cards", len(conv.cardList()))
 	}
 }
 

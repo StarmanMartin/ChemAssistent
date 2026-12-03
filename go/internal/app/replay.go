@@ -2,13 +2,13 @@ package app
 
 import (
 	"encoding/json"
+	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/StarmanMartin/ChemAssistent/go/internal/agent"
-	"github.com/StarmanMartin/ChemAssistent/go/internal/jobs"
-	"github.com/StarmanMartin/ChemAssistent/go/internal/prompts"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/notebook"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/tools"
 )
 
@@ -22,17 +22,20 @@ const (
 )
 
 // ReportSeparator joins several job reports in one message to the agent.
-const ReportSeparator = "\n\n---\n\n"
+const ReportSeparator = notebook.ReportSeparator
 
 // Replay item kinds.
 const (
 	KindUser      = "user"
 	KindAssistant = "assistant"
 	KindNote      = "note"
+	KindCard      = "card"
 )
 
 // ReplayItem is one thing ChatPanel.replay shows: a user message (Text, Paths = its attachments,
-// Selected = the Explorer selection sent with it), an answer (Text) or a note (Text, Icon, CSS).
+// Selected = the Explorer selection sent with it), an answer (Text), a note (Text, Icon, CSS) or a
+// finished card (Card: read-only, State done/failed/rejected/abandoned, Result with the output, as
+// the notebook recorded it).
 type ReplayItem struct {
 	Kind     string
 	Text     string
@@ -40,6 +43,7 @@ type ReplayItem struct {
 	Selected []string
 	Icon     string
 	CSS      string
+	Card     *CardView
 }
 
 func note(text, icon, css string) ReplayItem {
@@ -48,53 +52,79 @@ func note(text, icon, css string) ReplayItem {
 
 // ReplayItems is replay_items(): what the chat shows again for Agent.messages (without the system
 // prompt), oldest first.
-func ReplayItems(messages []agent.Message) []ReplayItem {
+func ReplayItems(messages []agent.Message) []ReplayItem { return ReplayItemsWith(messages, nil, nil) }
+
+// ReplayItemsWith is ReplayItems with what the notebook recorded: an execute_* call that has a card
+// record shows the card (code and output) instead of its note, a card without a call id (a CLI
+// agent's) follows the user message of its turn, and the notes come where they were.
+func ReplayItemsWith(messages []agent.Message, cards []notebook.Card, notes []notebook.Note) []ReplayItem {
+	byCall := map[string][]int{} // a repeated call id takes its cards one after the other
+	for i, card := range cards {
+		if card.CallID != "" {
+			byCall[card.CallID] = append(byCall[card.CallID], i)
+		}
+	}
+	used := make([]bool, len(cards))
 	var items []ReplayItem
-	for _, message := range messages {
+	addCard := func(i int) {
+		if !used[i] {
+			used[i] = true
+			view := ViewOf(cards[i])
+			items = append(items, ReplayItem{Kind: KindCard, Card: &view})
+		}
+	}
+	sorted := append([]notebook.Note(nil), notes...)
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].After < sorted[j].After })
+	nextNote := 0
+	addNotes := func(upTo int) {
+		for nextNote < len(sorted) && sorted[nextNote].After <= upTo {
+			n := sorted[nextNote]
+			nextNote++
+			items = append(items, note(n.Text, n.Icon, n.CSS))
+		}
+	}
+	turns := 0
+	for index, message := range messages {
+		addNotes(index)
 		role, _ := message["role"].(string)
 		content := message["content"]
 		if list := listOf(content); list != nil && role == "user" {
 			content = agent.MessageText(content)
 		}
 		if text, ok := content.(string); ok && role == "user" {
-			if strings.HasPrefix(text, agent.ImagesNote) {
+			parts := notebook.SplitUser(text)
+			switch {
+			case parts.Skip:
 				continue // view_page's images: the tool call has its note
-			}
-			if text == tools.StoppedNote {
+			case parts.Stopped:
 				items = append(items, note("Stopped after many tool calls.", IconError, CSSError))
 				continue
 			}
-			if strings.HasPrefix(text, jobs.ReportHeader) {
-				reports, rest, _ := strings.Cut(text[len(jobs.ReportHeader):], jobs.UserText)
-				for _, item := range strings.Split(reports, ReportSeparator) {
-					items = append(items, note(firstLine(item), IconJob, CSSDim))
-				}
-				if rest == "" {
-					continue
-				}
-				text = rest
+			for _, report := range parts.Reports {
+				items = append(items, note(firstLine(report), IconJob, CSSDim))
 			}
-			typed, listed, _ := strings.Cut(text, tools.AttachmentNote)
-			var paths []string
-			for _, line := range tools.PySplitlines(listed) {
-				if strings.HasPrefix(line, "- ") {
-					path, _, _ := strings.Cut(line[2:], " (")
-					paths = append(paths, strings.TrimRight(path, "/\\"))
+			if !parts.HasUser {
+				continue
+			}
+			items = append(items, ReplayItem{Kind: KindUser, Text: parts.Typed, Paths: parts.Paths, Selected: parts.Selected})
+			turns++
+			for i, card := range cards {
+				if card.CallID == "" && card.Turn == turns {
+					addCard(i)
 				}
 			}
-			typed, selection, _ := strings.Cut(typed, prompts.SelectionNoteHead)
-			var selected []string
-			for _, line := range tools.PySplitlines(selection) {
-				if strings.HasPrefix(line, "- ") {
-					selected = append(selected, line[2:])
-				}
-			}
-			items = append(items, ReplayItem{Kind: KindUser, Text: typed, Paths: paths, Selected: selected})
 		} else if role == "assistant" {
 			if text, ok := content.(string); ok && tools.PyStrip(text) != "" {
 				items = append(items, ReplayItem{Kind: KindAssistant, Text: text})
 			}
 			for _, call := range toolCalls(message) {
+				if id, _ := call["id"].(string); id != "" {
+					if queue := byCall[id]; len(queue) > 0 {
+						addCard(queue[0])
+						byCall[id] = queue[1:]
+						continue
+					}
+				}
 				function, _ := call["function"].(map[string]any)
 				name, _ := function["name"].(string)
 				arguments := decodeArguments(function["arguments"])
@@ -110,6 +140,10 @@ func ReplayItems(messages []agent.Message) []ReplayItem {
 				}
 			}
 		}
+	}
+	addNotes(len(messages) + 1<<30)
+	for i := range cards {
+		addCard(i)
 	}
 	return items
 }
@@ -159,6 +193,13 @@ func decodeArguments(raw any) map[string]any {
 func cost(item ReplayItem) int {
 	if item.Kind == KindNote {
 		return 100
+	}
+	if item.Kind == KindCard && item.Card != nil {
+		n := utf8.RuneCountInString(item.Card.Code)
+		if r := item.Card.Result; r != nil {
+			n += utf8.RuneCountInString(r.Stdout) + utf8.RuneCountInString(r.Error) + len(r.Result)
+		}
+		return min(n, ReplayMessageChars)
 	}
 	return min(utf8.RuneCountInString(item.Text), ReplayMessageChars)
 }
@@ -210,6 +251,11 @@ type Replayer struct{ earlier []ReplayItem }
 // NewReplayer prepares the replay of messages (Agent.messages without the system prompt).
 func NewReplayer(messages []agent.Message) *Replayer {
 	return &Replayer{earlier: ReplayItems(messages)}
+}
+
+// NewReplayerWith is NewReplayer with the notebook's card records and notes.
+func NewReplayerWith(messages []agent.Message, cards []notebook.Card, notes []notebook.Note) *Replayer {
+	return &Replayer{earlier: ReplayItemsWith(messages, cards, notes)}
 }
 
 // Next is the next chunk, oldest first, to put above what is shown; empty when nothing is left.
