@@ -14,9 +14,9 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
+PYTHON = HERE / "python"  # frozen copy of the Python modules these generators use
 OUT = HERE / "markdown"
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(PYTHON))
 
 FENCE = "`" * 3
 

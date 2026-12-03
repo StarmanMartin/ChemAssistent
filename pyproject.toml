@@ -5,20 +5,16 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "chemassistent"
 version = "0.1.0"
-description = "Headless Python interface for ChemAssistent"
+description = "Python interface to the headless ChemAssistent program"
 readme = "README.md"
 requires-python = ">=3.14"
-dependencies = ["chemotion-api>=312,<500"]
+dependencies = []
 
-[project.optional-dependencies]
-# PDF text and page images for read_file/grep/view_page (documents.py).
-pdf = ["pypdfium2>=4.30,<6"]
-# execute_jupyter in a JupyterLab (ChemAssistent(jupyter=True), jupyter.py).
-jupyter = ["websocket-client>=1.6,<2"]
+# No required packages: the program (chem-assistent-headless, Go) does the work.
+# keystore.py reads the saved settings' secrets through PyGObject (python3-gi,
+# gir1.2-secret-1) when it is importable; without it, CHEMOTION_PASSWORD and
+# KI_TOOLBOX_API_KEY or an explicit Config stand in.
 
 [tool.setuptools]
 packages = ["chemassistent"]
 package-dir = {chemassistent = "."}
-
-[tool.setuptools.package-data]
-chemassistent = ["reference/*.md"]

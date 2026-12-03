@@ -44,14 +44,13 @@ import threading
 import time
 import unicodedata
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
 def _load_package() -> None:
-    """`chemassistent` = this source tree (as tests/conftest.py does), with
-    the source tree's workspace (skills, CHEMOTION_API.md)."""
-    os.environ.setdefault("CHEMASSISTENT_WORKSPACE", str(ROOT / "workspace"))
+    """`chemassistent` = this source tree (as tests/conftest.py does)."""
     spec = importlib.util.spec_from_file_location("chemassistent", ROOT / "__init__.py",
                                                   submodule_search_locations=[str(ROOT)])
     package = importlib.util.module_from_spec(spec)
@@ -585,6 +584,20 @@ def test_instance_login() -> dict | None:
     return None
 
 
+def split_url(url: str) -> tuple[str, str]:
+    """The server's base URL and a token from a URL as Jupyter prints it
+    (http://host:8888/lab?token=abc -> http://host:8888, abc)."""
+    parts = urlsplit(url.strip())
+    token = (parse_qs(parts.query).get("token") or [""])[0]
+    path = parts.path
+    for suffix in ("/lab", "/tree", "/notebooks", "/login"):
+        index = path.find(suffix)
+        if index >= 0 and (len(path) == index + len(suffix) or path[index + len(suffix)] == "/"):
+            path = path[:index]
+            break
+    return urlunsplit((parts.scheme, parts.netloc, path.rstrip("/"), "", "")), token
+
+
 def _with_jupyter(base: Config, choice: str | None) -> Config:
     """--jupyter: a URL (token from …?token= or JUPYTER_TOKEN), "saved" for
     the app's JupyterLab, or none (jupyter_url empty)."""
@@ -594,7 +607,6 @@ def _with_jupyter(base: Config, choice: str | None) -> Config:
         if not base.jupyter:
             raise SystemExit("--jupyter saved: the app has no (complete) JupyterLab settings")
         return base
-    from chemassistent.jupyter import split_url
     url, token = split_url(choice)
     token = token or os.environ.get("JUPYTER_TOKEN", "")
     if not token:
@@ -675,11 +687,7 @@ def _git_commit() -> str:
 
 
 def _chemotionapi_label() -> str:
-    for name in ("chemotionapi.tag", "chemotionapi.branch"):
-        try:
-            return (ROOT / "workspace" / name).read_text(encoding="utf-8").strip()
-        except OSError:
-            continue
+    """Unknown until a run reports the release the program installed (`record["release"]`)."""
     return ""
 
 

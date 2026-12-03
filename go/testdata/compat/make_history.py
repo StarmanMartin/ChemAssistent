@@ -18,7 +18,7 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
+PYTHON = HERE / "python"  # frozen copy of the Python modules these generators use
 FIXTURES = HERE / "history"
 
 ID = "20260101-120000-abc123"
@@ -37,7 +37,7 @@ TITLE = "  Proben   anzeigen – \U0001f9ea "
 def setup_env(state: Path) -> None:
     os.environ["XDG_STATE_HOME"] = str(state)
     os.environ["XDG_CONFIG_HOME"] = str(state / "config")
-    sys.path.insert(0, str(ROOT))
+    sys.path.insert(0, str(PYTHON))
 
 
 def generate() -> None:
