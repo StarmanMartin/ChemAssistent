@@ -12,6 +12,6 @@ LIC="$OUT/licenses-input"
 cd "$REPO/go"
 go run ./cmd/licenses \
   -bundle "$(cygpath -m "$B")" -input "$(cygpath -m "$LIC")" \
-  -exe "$(cygpath -m "$B/ChemAssistentGo.exe"),$(cygpath -m "$B/chem-assistent-console.exe")" \
+  -exe "$(cygpath -m "$B/ChemAssistentGo.exe"),$(cygpath -m "$B/chem-assistent-console.exe"),$(cygpath -m "$B/chem-assistent-headless.exe")" \
   -modcache "$(go env GOMODCACHE)" -goroot "$(go env GOROOT)" \
   -app-license "$(cygpath -m "$REPO/LICENSE")"
