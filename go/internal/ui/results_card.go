@@ -2,10 +2,12 @@ package ui
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/gotk3/gotk3/gdk"
 	"github.com/gotk3/gotk3/glib"
 	"github.com/gotk3/gotk3/gtk"
+	"github.com/gotk3/gotk3/pango"
 
 	"github.com/StarmanMartin/ChemAssistent/go/internal/app"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/gtksource"
@@ -19,51 +21,71 @@ type CardHandle interface {
 	Cancel()
 }
 
-// requestCard is app.py's RequestCard: one snippet, editable until the user runs or rejects it.
-// Its output goes below it in its tab (setResult). All state comes from app.CardView snapshots.
+// requestCard is app.py's RequestCard as a block of the chat (G10): a collapsible card whose header
+// shows the state dot, number, purpose and status and whose body holds the code (editable until the
+// user runs or rejects it), the Run/Reject buttons, the status line and, once it ran, the result page
+// below the code. All state comes from app.CardView snapshots. A card of a saved conversation is the same
+// widget without buttons (Editable and Actions are false in its view).
 type requestCard struct {
 	*gtk.Box
 	handle CardHandle
 	number int
 	state  string
 
-	view    *gtksource.View
-	buffer  *gtksource.Buffer
-	actions *gtk.Box
-	reason  *gtk.Entry
-	run     *gtk.Button
-	status  *gtk.Label
-	spinner *gtk.Spinner
-	cancel  *gtk.Button
-	badge   *gtk.Label
-	head    *gtk.Label // the purpose
+	expander *gtk.Expander
+	body     *gtk.Box
+	view     *gtksource.View
+	buffer   *gtksource.Buffer
+	actions  *gtk.Box
+	reason   *gtk.Entry
+	run      *gtk.Button
+	status   *gtk.Label
+	spinner  *gtk.Spinner
+	cancel   *gtk.Button
 
-	page      *gtk.Paned // the tab's content: this card on top, the result below
+	dot        *gtk.Label // the header's state dot
+	headStatus *gtk.Label // the header's short status
+
 	resultSet bool
 	decided   bool // Run or Reject was clicked; the state follows with the next snapshot
-	// tab parts
-	dot      *gtk.Label
-	closeBtn *gtk.Button
 }
 
-func newRequestCard(v app.CardView, handle CardHandle) *requestCard {
-	c := &requestCard{Box: newBox(gtk.ORIENTATION_VERTICAL, 8), handle: handle, number: v.Number, state: v.State}
+// newRequestCard builds the card; expanded says whether the body is open (waiting cards are; auto-run
+// cards and replayed ones start collapsed).
+func newRequestCard(v app.CardView, handle CardHandle, expanded bool) *requestCard {
+	c := &requestCard{Box: newBox(gtk.ORIENTATION_VERTICAL, 0), handle: handle, number: v.Number, state: v.State}
 	addClass(c.Box, "request-card")
+	addClass(c.Box, "inline-card")
 	addClass(c.Box, v.State)
 
 	head := newBox(gtk.ORIENTATION_HORIZONTAL, 8)
+	c.dot = newLabel("●", "tab-state", false, false)
+	head.PackStart(c.dot, false, false, 0)
 	head.PackStart(newLabel("#"+strconv.Itoa(v.Number), "dim", false, false), false, false, 0)
-	c.head = newLabel(v.Purpose, "request-purpose", true, false)
-	head.PackStart(c.head, true, true, 0)
+	purpose := newLabel(v.Purpose, "request-purpose", false, false)
+	purpose.SetEllipsize(pango.ELLIPSIZE_END)
+	head.PackStart(purpose, true, true, 0)
+	head.SetTooltipText(v.Purpose)
+	head.PackEnd(newLabel(v.Time, "dim", false, false), false, false, 0)
+	if v.AutoBadge != "" {
+		head.PackEnd(newLabel(v.AutoBadge, "dim", false, false), false, false, 0)
+	}
 	if v.Tag != "" {
 		head.PackEnd(newLabel(v.Tag, "request-target", false, false), false, false, 0)
 	}
-	if v.AutoBadge != "" {
-		// PackEnd: goes left of the time below.
-		head.PackEnd(newLabel(v.AutoBadge, "dim", false, false), false, false, 0)
-	}
-	head.PackEnd(newLabel(v.Time, "dim", false, false), false, false, 0)
-	c.PackStart(head, false, false, 0)
+	c.headStatus = newLabel("", "dim", false, false)
+	c.headStatus.SetEllipsize(pango.ELLIPSIZE_END)
+	c.headStatus.SetMaxWidthChars(40)
+	head.PackEnd(c.headStatus, false, false, 0)
+	head.ShowAll()
+	c.expander, _ = gtk.ExpanderNew("")
+	c.expander.SetLabelWidget(head)
+	c.expander.SetExpanded(expanded)
+	c.PackStart(c.expander, false, false, 0)
+
+	c.body = newBox(gtk.ORIENTATION_VERTICAL, 8)
+	c.body.SetMarginTop(8)
+	c.expander.Add(c.body)
 
 	c.view = gtksource.NewView(nil)
 	c.buffer = c.view.Buffer()
@@ -103,7 +125,7 @@ func newRequestCard(v app.CardView, handle CardHandle) *requestCard {
 	}
 	scroller.SetMinContentHeight(min(max(lines, 3), 22)*17 + 10)
 	scroller.Add(c.view)
-	c.PackStart(scroller, false, false, 0)
+	c.body.PackStart(scroller, false, false, 0)
 
 	c.actions = newBox(gtk.ORIENTATION_HORIZONTAL, 8)
 	c.reason, _ = gtk.EntryNew()
@@ -120,7 +142,7 @@ func newRequestCard(v app.CardView, handle CardHandle) *requestCard {
 	c.run.SetTooltipText(v.RunTooltip + " (Ctrl+Enter in the editor)")
 	c.run.Connect("clicked", func() { c.onRun() })
 	c.actions.PackStart(c.run, false, false, 0)
-	c.PackStart(c.actions, false, false, 0)
+	c.body.PackStart(c.actions, false, false, 0)
 
 	statusRow := newBox(gtk.ORIENTATION_HORIZONTAL, 8)
 	c.spinner, _ = gtk.SpinnerNew()
@@ -136,7 +158,7 @@ func newRequestCard(v app.CardView, handle CardHandle) *requestCard {
 		}
 	})
 	statusRow.PackEnd(c.cancel, false, false, 0)
-	c.PackStart(statusRow, false, false, 0)
+	c.body.PackStart(statusRow, false, false, 0)
 
 	c.actions.ShowAll()
 	c.actions.SetNoShowAll(true)
@@ -184,6 +206,14 @@ func (c *requestCard) apply(v app.CardView) {
 	}
 	c.state = v.State
 	c.status.SetText(v.Status)
+	c.headStatus.SetText(firstStatusLine(v.Status))
+	if sc, err := c.dot.GetStyleContext(); err == nil {
+		for _, st := range resultview.States {
+			sc.RemoveClass(st)
+		}
+		sc.AddClass(v.State)
+	}
+	c.dot.SetTooltipText(resultview.DotTooltip(v.State))
 	c.view.SetEditable(v.Editable)
 	c.actions.SetVisible(v.Actions)
 	c.spinner.SetVisible(v.Running)
@@ -193,4 +223,21 @@ func (c *requestCard) apply(v app.CardView) {
 		c.spinner.Stop()
 	}
 	c.cancel.SetVisible(v.Running)
+}
+
+// firstStatusLine is the part of the status that fits the header (the whole text is in the body).
+func firstStatusLine(status string) string {
+	line, _, _ := strings.Cut(status, "\n")
+	return line
+}
+
+// setResult puts the result page below the code (once: a card runs once).
+func (c *requestCard) setResult(v app.CardView) {
+	if c.resultSet || v.Result == nil {
+		return
+	}
+	c.resultSet = true
+	content := resultContent(resultview.BuildPage(v.Result))
+	content.ShowAll()
+	c.body.PackStart(content, false, false, 0)
 }

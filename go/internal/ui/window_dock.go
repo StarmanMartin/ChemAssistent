@@ -18,7 +18,6 @@ import (
 // The docking layout (app.py PANELS / PANEL_INFO): each panel's default zone, title, icon and tooltip.
 const (
 	PanelConversation = "conversation"
-	PanelResults      = "results"
 	PanelExplorer     = "explorer"
 	PanelDetails      = "details"
 )
@@ -26,14 +25,12 @@ const (
 // Panels are the panels' default zones.
 var Panels = []docklayout.Panel{
 	{ID: PanelConversation, Zone: "bottom"},
-	{ID: PanelResults, Zone: "right"},
 	{ID: PanelExplorer, Zone: "left"},
 	{ID: PanelDetails, Zone: "center"},
 }
 
 var panelInfo = map[string][3]string{
-	PanelConversation: {"Conversation", "user-available-symbolic", "The chat with the assistant"},
-	PanelResults:      {"Results", "view-list-symbolic", "Code to confirm, its output and the links"},
+	PanelConversation: {"Conversations", "user-available-symbolic", "The conversations with the assistant: their code, results and files are part of the chat"},
 	PanelExplorer:     {"Explorer", "folder-symbolic", "The Chemotion collections and their elements"},
 	PanelDetails:      {"Details", "dialog-information-symbolic", "The selected elements and collections"},
 }
@@ -92,11 +89,11 @@ func (w *Window) buildPanels() {
 	w.saver = saver
 	var err error
 	w.explorer, err = NewExplorerPanel(ExplorerOptions{OpenURL: OpenURL, OpenSettings: w.openSettings,
-		Mention: w.chat.InsertMention, OnSelect: w.explorerSelected, Source: src, Install: w.opts.Install})
+		Mention: w.insertMention, OnSelect: w.explorerSelected, Source: src, Install: w.opts.Install})
 	if err != nil {
 		panic(err)
 	}
-	w.details, err = NewDetailsPanel(DetailsOptions{OpenURL: OpenURL, Mention: w.chat.InsertMention,
+	w.details, err = NewDetailsPanel(DetailsOptions{OpenURL: OpenURL, Mention: w.insertMention,
 		Request: w.explorer.Request, Source: src, Targets: w.downloadTargets})
 	if err != nil {
 		panic(err)
@@ -112,8 +109,7 @@ func (w *Window) buildPanels() {
 	if err != nil {
 		panic(err)
 	}
-	widgets := map[string]gtk.IWidget{PanelConversation: w.chat, PanelResults: w.results.Widget(),
-		PanelExplorer: w.explorer, PanelDetails: w.details}
+	widgets := map[string]gtk.IWidget{PanelConversation: w.tabs, PanelExplorer: w.explorer, PanelDetails: w.details}
 	for _, p := range Panels {
 		info := panelInfo[p.ID]
 		w.dock.AddPanel(p.ID, info[0], info[1], info[2], widgets[p.ID])
@@ -123,9 +119,6 @@ func (w *Window) buildPanels() {
 		w.hdr.ZoneSlot.PackStart(b, false, false, 0)
 	}
 	w.dock.Connect("size-allocate", func() { w.dockAllocated() })
-	if rv, ok := w.results.(*ResultsView); ok {
-		rv.OnClosed = w.conv.ForgetCard
-	}
 }
 
 // Dock is the window's dock (nil on the prompt), Explorer and Details its panels.
@@ -139,12 +132,13 @@ func (w *Window) Details() *DetailsPanel { return w.details }
 
 // explorerSelected: the Explorer's selection goes to the chat's chip and the Details panel.
 func (w *Window) explorerSelected(items []uilogic.Item) {
-	if w.chat != nil {
-		chips := make([]SelectionItem, len(items))
-		for i, it := range items {
-			chips[i] = SelectionItem{Text: it.Text, Label: it.Label, Icon: it.Icon}
-		}
-		w.chat.SetSelection(chips)
+	chips := make([]SelectionItem, len(items))
+	for i, it := range items {
+		chips[i] = SelectionItem{Text: it.Text, Label: it.Label, Icon: it.Icon}
+	}
+	w.selection = chips
+	for _, t := range w.tabList { // each tab's chip leaves it out by itself
+		t.chat.SetSelection(chips)
 	}
 	if w.details != nil {
 		w.details.ShowItems(items)
@@ -153,16 +147,17 @@ func (w *Window) explorerSelected(items []uilogic.Item) {
 
 // downloadTargets is app.py's download_targets(): where the Details panel puts downloaded files.
 func (w *Window) downloadTargets() DownloadTargets {
+	conv := w.Conversation()
 	id := "explorer"
-	if w.conv != nil && w.conv.ID() != "" {
-		id = w.conv.ID()
+	if conv != nil && conv.ID() != "" {
+		id = conv.ID()
 	}
 	t := DownloadTargets{Downloads: history.DownloadsDir(id)}
-	if w.conv == nil {
+	if conv == nil {
 		return t
 	}
-	if bridge := w.conv.Bridge(); bridge != nil && w.conv.ExchangeDir() != "" {
-		t.Jupyter = &JupyterTarget{Exchange: w.conv.ExchangeDir(), Sync: func() ([]string, error) {
+	if bridge := conv.Bridge(); bridge != nil && conv.ExchangeDir() != "" {
+		t.Jupyter = &JupyterTarget{Exchange: conv.ExchangeDir(), Sync: func() ([]string, error) {
 			bridge.Lock.Lock()
 			defer bridge.Lock.Unlock()
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)

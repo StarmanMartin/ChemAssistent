@@ -9,6 +9,12 @@ import (
 // TabTitleWidth: the tab's label is ellipsized beyond this many characters.
 const TabTitleWidth = 22
 
+// Card states that only a card of a saved conversation has (app.CardView.State from the notebook).
+const (
+	StateRejected  = app.StateRejected
+	StateAbandoned = app.StateAbandoned
+)
+
 // TabTitle is the text of a card's tab: "#<n> <purpose>" ("Code" without a purpose).
 func TabTitle(number int, purpose string) string {
 	if purpose == "" {
@@ -28,6 +34,10 @@ func DotTooltip(state string) string {
 		return "Ran"
 	case app.StateFailed:
 		return "Failed or not run"
+	case StateRejected:
+		return "Rejected"
+	case StateAbandoned:
+		return "Not decided"
 	}
 	return state
 }
@@ -44,7 +54,7 @@ func Counter(waiting int) string {
 }
 
 // States are the state classes of a card and its dot.
-var States = []string{app.StateWaiting, app.StateRunning, app.StateDone, app.StateFailed}
+var States = []string{app.StateWaiting, app.StateRunning, app.StateDone, app.StateFailed, StateRejected, StateAbandoned}
 
 // Links is the Links tab's content: every URL once, in sections (app.LinkSections).
 type Links struct {

@@ -52,6 +52,30 @@ const css = `/* The window is transparent around the rounded prompt box. */
 .tab-state.failed {
     color: #c0505a;
 }
+.tab-state.rejected, .tab-state.abandoned {
+    color: #a8adb3;
+}
+.inline-card {
+    margin: 2px 0;
+}
+.inline-result {
+    border-top: 1px solid rgba(255, 255, 255, 0.10);
+    padding-top: 8px;
+}
+.request-card.rejected, .request-card.abandoned {
+    border-color: rgba(255, 255, 255, 0.25);
+}
+.conversation-tabs tab {
+    padding: 2px 4px;
+}
+.tab-badge {
+    color: #d6da1e;
+    font-weight: bold;
+    font-size: 11px;
+}
+.links-popover {
+    padding: 8px;
+}
 .request-card {
     background: #2a2c30;
     border: 1px solid rgba(255, 255, 255, 0.10);

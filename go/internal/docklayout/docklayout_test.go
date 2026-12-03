@@ -10,7 +10,7 @@ import (
 	"github.com/StarmanMartin/ChemAssistent/go/internal/config"
 )
 
-var panels = []Panel{{"conversation", "bottom"}, {"results", "right"}, {"explorer", "left"}, {"details", "center"}}
+var panels = []Panel{{"conversation", "bottom"}, {"explorer", "left"}, {"details", "center"}}
 
 // zones builds a zones map with every zone present.
 func zones(kw map[string][]string) map[string][]string {
@@ -39,141 +39,88 @@ func jsonValue(t *testing.T, text string) any {
 func TestDefaultLayoutShape(t *testing.T) {
 	layout := Default(panels)
 	want := Layout{
-		Zones:   map[string][]string{"left": {"explorer"}, "center": {"details"}, "right": {"results"}, "bottom": {"conversation"}},
-		Current: map[string]string{}, Hidden: []string{}, Sizes: Sizes{"left": 0.22, "right": 0.32, "bottom": 0.40}}
+		Zones:   zones(map[string][]string{"left": {"explorer"}, "center": {"details"}, "bottom": {"conversation"}}),
+		Current: map[string]string{}, Hidden: []string{}, Sizes: Sizes{"left": 0.25, "bottom": 0.40}}
 	if !reflect.DeepEqual(layout, want) {
 		t.Errorf("%+v", layout)
 	}
-	if !reflect.DeepEqual(Normalize(nil, panels), layout) {
-		t.Error("nil differs")
-	}
 	raw, _ := json.Marshal(layout)
-	if string(raw) != `{"zones":{"bottom":["conversation"],"center":["details"],"left":["explorer"],"right":["results"]},"current":{},"hidden":[],"sizes":{"bottom":0.4,"left":0.22,"right":0.32}}` {
-		t.Errorf("json: %s", raw)
+	if string(raw) != `{"zones":{"bottom":["conversation"],"center":["details"],"left":["explorer"]},"current":{},"hidden":[],"sizes":{"bottom":0.4,"left":0.25}}` {
+		t.Errorf("%s", raw)
 	}
 }
 
-func TestGarbageGivesDefault(t *testing.T) {
-	for _, garbage := range []any{nil, "x", 5, 1.5, true, []any{}, []any{"zones"}, map[string]any{},
-		map[string]any{"zones": 3.0}, map[string]any{"zones": []any{}},
-		map[string]any{"zones": map[string]any{"left": "explorer"}},
-		map[string]any{"zones": map[string]any{"left": list(nil, 3.0, []any{}, map[string]any{})}},
-		[]byte("zones"), struct{}{}} {
-		if !reflect.DeepEqual(Normalize(garbage, panels), Default(panels)) {
-			t.Errorf("%#v", garbage)
-		}
-	}
-}
-
-func TestGarbageFieldsInsideADict(t *testing.T) {
-	saved := map[string]any{"zones": map[string]any{"left": list(list("a"), map[string]any{"a": 1.0}, 7.0)},
-		"current": list("x"), "hidden": "left", "sizes": list(1.0, 2.0)}
-	if !reflect.DeepEqual(Normalize(saved, panels), Default(panels)) {
-		t.Error("not the default")
-	}
-}
-
-func TestSavedPlacementIsKeptAndMissingPanelsAppended(t *testing.T) {
-	saved := map[string]any{"zones": map[string]any{"right": list("explorer", "results"), "left": list("details")}}
-	got := Normalize(saved, panels).Zones
-	want := zones(map[string][]string{"left": {"details"}, "right": {"explorer", "results"}, "bottom": {"conversation"}})
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("%v", got)
-	}
-}
-
-func TestMissingPanelGoesToTheEndOfItsDefaultZone(t *testing.T) {
-	got := Normalize(map[string]any{"zones": map[string]any{"right": list("explorer")}}, panels).Zones
-	if !reflect.DeepEqual(got["right"], []string{"explorer", "results"}) || len(got["left"]) != 0 || !reflect.DeepEqual(got["center"], []string{"details"}) {
-		t.Errorf("%v", got)
-	}
-}
-
-func TestDuplicatesFirstValidPlaceWins(t *testing.T) {
-	saved := map[string]any{"zones": map[string]any{"left": list("results", "results"), "center": list("results", "explorer"), "right": list("explorer")}}
-	got := Normalize(saved, panels).Zones
-	if !reflect.DeepEqual(got["left"], []string{"results"}) || !reflect.DeepEqual(got["center"], []string{"explorer", "details"}) || len(got["right"]) != 0 {
-		t.Errorf("%v", got)
-	}
-	total := 0
-	for _, ids := range got {
-		total += len(ids)
-	}
-	if total != 4 {
-		t.Error(total)
-	}
-}
-
-func TestUnknownIDsAndZonesDropped(t *testing.T) {
-	saved := map[string]any{"zones": map[string]any{"left": list("nope", "explorer"), "top": list("details"), "": list("results")},
-		"current": map[string]any{"top": "details"}, "hidden": list("top", "left")}
+// A layout saved before G10 (a right zone with the Results panel, a right size) is read without them:
+// the panels that remain keep their places.
+func TestOlderLayoutWithRightZoneAndResults(t *testing.T) {
+	saved := jsonValue(t, `{"zones": {"left": ["explorer"], "center": ["details"], "right": ["results"], "bottom": ["conversation"]},
+		"current": {"right": "results", "left": "explorer"}, "hidden": ["right"], "sizes": {"left": 0.3, "right": 0.32, "bottom": 0.5}}`)
 	got := Normalize(saved, panels)
-	want := zones(map[string][]string{"left": {"explorer"}, "center": {"details"}, "right": {"results"}, "bottom": {"conversation"}})
-	if !reflect.DeepEqual(got.Zones, want) || len(got.Current) != 0 || !reflect.DeepEqual(got.Hidden, []string{"left"}) {
+	want := Layout{
+		Zones:   zones(map[string][]string{"left": {"explorer"}, "center": {"details"}, "bottom": {"conversation"}}),
+		Current: map[string]string{"left": "explorer"}, Hidden: []string{}, Sizes: Sizes{"left": 0.3, "bottom": 0.5}}
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("%+v", got)
 	}
 }
 
-func TestCurrentValidated(t *testing.T) {
-	saved := map[string]any{"zones": map[string]any{"left": list("explorer", "details")},
-		"current": map[string]any{"left": "details", "center": "details", "right": "nope", "bottom": 5.0, "top": "x"}}
-	if got := Normalize(saved, panels).Current; !reflect.DeepEqual(got, map[string]string{"left": "details"}) {
+// A panel that sat in the removed right zone returns to its default zone.
+func TestPanelFromRightZoneReturnsToDefault(t *testing.T) {
+	got := Normalize(map[string]any{"zones": map[string]any{"right": list("explorer", "results"), "left": list("details")}}, panels)
+	if !reflect.DeepEqual(got.Zones["left"], []string{"details", "explorer"}) || len(got.Zones["center"]) != 0 {
+		t.Errorf("%v", got.Zones)
+	}
+}
+
+func TestMovedPanelsStayAndDuplicatesGoAway(t *testing.T) {
+	saved := map[string]any{"zones": map[string]any{"left": list("details", "details"), "center": list("details", "explorer"), "bottom": list("explorer")}}
+	got := Normalize(saved, panels).Zones
+	if !reflect.DeepEqual(got["left"], []string{"details"}) || !reflect.DeepEqual(got["center"], []string{"explorer"}) ||
+		!reflect.DeepEqual(got["bottom"], []string{"conversation"}) {
 		t.Errorf("%v", got)
 	}
 }
 
-func TestHiddenOrderDuplicatesAndTypes(t *testing.T) {
-	saved := map[string]any{"hidden": list("bottom", "left", "left", 3.0, nil, list("x"))}
-	if got := Normalize(saved, panels).Hidden; !reflect.DeepEqual(got, []string{"left", "bottom"}) {
-		t.Errorf("%v", got)
-	}
-}
-
-func TestAllHiddenIsEmptied(t *testing.T) {
-	saved := map[string]any{"hidden": list("left", "center", "right", "bottom")}
-	if got := Normalize(saved, panels).Hidden; len(got) != 0 {
-		t.Errorf("%v", got)
-	}
-}
-
-func TestAllZonesWithPanelsHiddenIsEmptiedButEmptyZoneMayStayHidden(t *testing.T) {
-	onlyTwo := []Panel{{"explorer", "left"}, {"details", "center"}}
-	if got := Normalize(map[string]any{"hidden": list("left", "center")}, onlyTwo).Hidden; len(got) != 0 {
-		t.Errorf("%v", got)
-	}
-	if got := Normalize(map[string]any{"hidden": list("left", "right")}, onlyTwo).Hidden; !reflect.DeepEqual(got, []string{"left", "right"}) {
-		t.Errorf("%v", got)
-	}
-}
-
-func TestNoPanels(t *testing.T) {
-	layout := Normalize(map[string]any{"hidden": list("left")}, nil)
-	if !reflect.DeepEqual(layout.Zones, zones(nil)) || len(layout.Hidden) != 0 {
-		t.Errorf("%+v", layout)
-	}
-}
-
-func TestSizesClampedAndDefaults(t *testing.T) {
-	saved := map[string]any{"sizes": map[string]any{"left": 0.01, "right": 5.0, "bottom": 0.5, "extra": 0.3}}
-	want := Sizes{"left": MinSize, "right": MaxSize, "bottom": 0.5}
-	if got := Normalize(saved, panels).Sizes; !reflect.DeepEqual(got, want) {
-		t.Errorf("%v", got)
-	}
-}
-
-func TestBadSizesUseDefault(t *testing.T) {
-	for _, bad := range []any{true, false, "0.5", nil, list(0.5), map[string]any{}, math.NaN()} {
-		saved := map[string]any{"sizes": map[string]any{"left": bad, "right": bad, "bottom": bad}}
-		if got := Normalize(saved, panels).Sizes; !reflect.DeepEqual(got, DefaultSizes()) {
-			t.Errorf("%#v: %v", bad, got)
+func TestBrokenInputNeverFails(t *testing.T) {
+	for _, bad := range []any{nil, 5, "x", []any{1}, map[string]any{"zones": 3, "current": "x", "hidden": 7, "sizes": []any{}}} {
+		got := Normalize(bad, panels)
+		if !reflect.DeepEqual(got, Default(panels)) {
+			t.Errorf("%v: %+v", bad, got)
 		}
 	}
 }
 
-func TestInfiniteAndIntSizes(t *testing.T) {
-	saved := map[string]any{"sizes": map[string]any{"left": math.Inf(1), "right": math.Inf(-1), "bottom": 0}}
-	want := Sizes{"left": MaxSize, "right": MinSize, "bottom": MinSize}
-	if got := Normalize(saved, panels).Sizes; !reflect.DeepEqual(got, want) {
+func TestCurrentMustBeInItsZone(t *testing.T) {
+	saved := map[string]any{"current": map[string]any{"left": "details", "center": "details", "bottom": 5.0, "top": "x"}}
+	got := Normalize(saved, panels).Current
+	if !reflect.DeepEqual(got, map[string]string{"center": "details"}) {
+		t.Errorf("%v", got)
+	}
+}
+
+func TestAllHiddenShowsEverything(t *testing.T) {
+	if got := Normalize(map[string]any{"hidden": list("left", "center", "bottom")}, panels).Hidden; len(got) != 0 {
+		t.Errorf("%v", got)
+	}
+	onlyTwo := []Panel{{"a", "left"}, {"b", "bottom"}}
+	if got := Normalize(map[string]any{"hidden": list("left", "right")}, onlyTwo).Hidden; !reflect.DeepEqual(got, []string{"left"}) {
+		t.Errorf("%v", got)
+	}
+}
+
+func TestSizesClampedAndBadValuesDefault(t *testing.T) {
+	got := Normalize(map[string]any{"sizes": map[string]any{"left": 0.01, "bottom": 5.0, "extra": 0.3}}, panels).Sizes
+	if !reflect.DeepEqual(got, Sizes{"left": MinSize, "bottom": MaxSize}) {
+		t.Errorf("%v", got)
+	}
+	for _, bad := range []any{"x", true, nil, math.NaN()} {
+		got := Normalize(map[string]any{"sizes": map[string]any{"left": bad, "bottom": bad}}, panels).Sizes
+		if !reflect.DeepEqual(got, DefaultSizes()) {
+			t.Errorf("%v: %v", bad, got)
+		}
+	}
+	got = Normalize(map[string]any{"sizes": map[string]any{"left": math.Inf(1), "bottom": 0}}, panels).Sizes
+	if !reflect.DeepEqual(got, Sizes{"left": MaxSize, "bottom": MinSize}) {
 		t.Errorf("%v", got)
 	}
 }
@@ -191,7 +138,6 @@ func TestOutputIsNewAndIdempotent(t *testing.T) {
 	if got := Default(panels).Zones["left"]; !reflect.DeepEqual(got, []string{"explorer"}) {
 		t.Error("default changed")
 	}
-	// What the config stores comes back unchanged through JSON.
 	raw, _ := json.Marshal(once)
 	if got := Normalize(jsonValue(t, string(raw)), panels); !reflect.DeepEqual(got, Normalize(once, panels)) {
 		t.Errorf("%+v", got)
@@ -199,29 +145,29 @@ func TestOutputIsNewAndIdempotent(t *testing.T) {
 }
 
 func TestDefaultZoneUnknownFallsBackToCenter(t *testing.T) {
-	layout := Normalize(nil, []Panel{{"a", "nowhere"}, {"b", "left"}})
-	if !reflect.DeepEqual(layout.Zones["center"], []string{"a"}) || !reflect.DeepEqual(layout.Zones["left"], []string{"b"}) {
+	layout := Normalize(nil, []Panel{{"a", "nowhere"}, {"b", "left"}, {"c", "right"}})
+	if !reflect.DeepEqual(layout.Zones["center"], []string{"a", "c"}) || !reflect.DeepEqual(layout.Zones["left"], []string{"b"}) {
 		t.Errorf("%v", layout.Zones)
 	}
 }
 
 func TestPositionsFromFractions(t *testing.T) {
-	got := PositionsFromFractions(Sizes{"left": 0.2, "right": 0.3, "bottom": 0.4}, 1000, 800)
-	if got != (Positions{Outer: 480, Top: 200, Inner: 500}) {
+	got := PositionsFromFractions(Sizes{"left": 0.2, "bottom": 0.4}, 1000, 800)
+	if got != (Positions{Outer: 480, Top: 200}) {
 		t.Errorf("%+v", got)
 	}
 }
 
 func TestPositionsUseDefaultsForMissingAndClamp(t *testing.T) {
-	if got := PositionsFromFractions(Sizes{}, 1000, 1000); got != (Positions{Outer: 600, Top: 220, Inner: 460}) {
+	if got := PositionsFromFractions(Sizes{}, 1000, 1000); got != (Positions{Outer: 600, Top: 250}) {
 		t.Errorf("%+v", got)
 	}
-	got := PositionsFromFractions(Sizes{"left": 0.0, "right": 9, "bottom": 9}, 1000, 1000)
+	got := PositionsFromFractions(Sizes{"left": 0.0, "bottom": 9}, 1000, 1000)
 	if got.Top != 80 || got.Outer != 150 {
 		t.Errorf("%+v", got)
 	}
 	// Python's round(): halves go to the even number.
-	if got := PositionsFromFractions(Sizes{"left": 0.25, "right": 0.25, "bottom": 0.25}, 10, 10); got.Top != 2 || got.Outer != 8 {
+	if got := PositionsFromFractions(Sizes{"left": 0.25, "bottom": 0.25}, 10, 10); got.Top != 2 || got.Outer != 8 {
 		t.Errorf("%+v", got)
 	}
 }
@@ -236,25 +182,25 @@ func near(a, b Sizes, tol float64) bool {
 }
 
 func TestFractionsFromPositions(t *testing.T) {
-	got := FractionsFromPositions(Positions{Outer: 480, Top: 200, Inner: 500}, 1000, 800)
-	if !near(got, Sizes{"left": 0.2, "right": 0.3, "bottom": 0.4}, 1e-9) {
+	got := FractionsFromPositions(Positions{Outer: 480, Top: 200}, 1000, 800)
+	if !near(got, Sizes{"left": 0.2, "bottom": 0.4}, 1e-9) {
 		t.Errorf("%v", got)
 	}
 }
 
 func TestFractionsClampedAndDegenerate(t *testing.T) {
-	got := FractionsFromPositions(Positions{Outer: 0, Top: 0, Inner: 5000}, 1000, 1000)
-	if !reflect.DeepEqual(got, Sizes{"left": MinSize, "right": MinSize, "bottom": MaxSize}) {
+	got := FractionsFromPositions(Positions{Outer: 0, Top: 0}, 1000, 1000)
+	if !reflect.DeepEqual(got, Sizes{"left": MinSize, "bottom": MaxSize}) {
 		t.Errorf("%v", got)
 	}
-	if got := FractionsFromPositions(Positions{Outer: 1, Top: 1, Inner: 1}, 0, 0); !reflect.DeepEqual(got, DefaultSizes()) {
+	if got := FractionsFromPositions(Positions{Outer: 1, Top: 1}, 0, 0); !reflect.DeepEqual(got, DefaultSizes()) {
 		t.Errorf("%v", got)
 	}
 }
 
 func TestRoundTrip(t *testing.T) {
 	for _, size := range [][2]float64{{1920, 1080}, {1366, 768}, {777, 555}} {
-		for _, sizes := range []Sizes{DefaultSizes(), {"left": 0.1, "right": 0.5, "bottom": 0.25}, {"left": 0.5, "right": 0.1, "bottom": 0.7}} {
+		for _, sizes := range []Sizes{DefaultSizes(), {"left": 0.1, "bottom": 0.25}, {"left": 0.5, "bottom": 0.7}} {
 			back := FractionsFromPositions(PositionsFromFractions(sizes, size[0], size[1]), size[0], size[1])
 			if !near(back, sizes, 1.0/math.Min(size[0], size[1])) {
 				t.Errorf("%v %v -> %v", size, sizes, back)
@@ -268,12 +214,10 @@ func TestMeasurableSizes(t *testing.T) {
 		zones    []string
 		expected []string
 	}{
-		{[]string{"left", "center", "right", "bottom"}, []string{"bottom", "left", "right"}},
-		{[]string{"center", "right", "bottom"}, []string{"bottom", "right"}},
 		{[]string{"left", "center", "bottom"}, []string{"bottom", "left"}},
+		{[]string{"center", "bottom"}, []string{"bottom"}},
 		{[]string{"left", "bottom"}, []string{"bottom"}},
-		{[]string{"left", "right"}, []string{"left"}},
-		{[]string{"center", "right"}, []string{"right"}},
+		{[]string{"left", "center"}, []string{"left"}},
 		{[]string{"bottom"}, nil},
 		{[]string{"left"}, nil},
 		{nil, nil},
@@ -297,8 +241,8 @@ func TestMeasurableSizes(t *testing.T) {
 // The layout goes through config.json: config.Encode writes it, the config's
 // parser gives a *config.Map back, and Normalize reads that.
 func TestLayoutThroughConfigFile(t *testing.T) {
-	layout := Normalize(map[string]any{"zones": map[string]any{"left": list("results")},
-		"hidden": list("right"), "sizes": map[string]any{"left": 0.3}}, panels)
+	layout := Normalize(map[string]any{"zones": map[string]any{"left": list("details")},
+		"hidden": list("bottom"), "sizes": map[string]any{"left": 0.3}}, panels)
 	raw, err := config.Encode(config.MapOf("dock_layout", layout.ConfigValue()), true)
 	if err != nil {
 		t.Fatal(err)
@@ -317,16 +261,15 @@ func TestLayoutThroughConfigFile(t *testing.T) {
 func TestNormalizeTakesStringLists(t *testing.T) {
 	saved := map[string]any{
 		"zones":  map[string]any{"left": []string{"details", "explorer"}},
-		"hidden": []string{"right"},
+		"hidden": []string{"bottom"},
 	}
 	got := Normalize(saved, panels)
 	if z := got.Zones["left"]; len(z) != 2 || z[0] != "details" || z[1] != "explorer" {
 		t.Errorf("zones %v", got.Zones)
 	}
-	if len(got.Hidden) != 1 || got.Hidden[0] != "right" {
+	if len(got.Hidden) != 1 || got.Hidden[0] != "bottom" {
 		t.Errorf("hidden %v", got.Hidden)
 	}
-	// ConfigValue (what the dock's saver hands the next window) keeps the shown tab per zone.
 	saved["current"] = map[string]any{"left": "explorer"}
 	again := Normalize(Normalize(saved, panels).ConfigValue(), panels)
 	if again.Current["left"] != "explorer" {

@@ -17,6 +17,7 @@ import (
 	"github.com/StarmanMartin/ChemAssistent/go/internal/fakeai"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/fakeapp"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/gtkx"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/uilogic"
 )
 
 // The GTK tests run only with CHEMASSISTENT_GTK_TESTS=1, under xvfb-run. GDK would pick Wayland (and open
@@ -82,8 +83,6 @@ type testWindow struct {
 	env    *fakeapp.Env
 	root   string
 	closed int
-	resume string
-	newReq int
 }
 
 func newTestWindow(t *testing.T, script ...fakeai.Turn) *testWindow {
@@ -97,9 +96,7 @@ func newTestWindow(t *testing.T, script ...fakeai.Turn) *testWindow {
 	t.Cleanup(env.Close)
 	tw := &testWindow{env: env, root: root}
 	w, err := NewWindow(env.App, Options{
-		OnClosed:          func(*Window) { tw.closed++ },
-		OnResume:          func(id string) { tw.resume = id },
-		OnNewConversation: func() { tw.newReq++ },
+		OnClosed: func(*Window) { tw.closed++ },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -225,10 +222,10 @@ func TestGrowThenShowSaved(t *testing.T) {
 	pumpFor(50 * time.Millisecond)
 	tw.Resume("bbbb2222")
 	pumpUntil(t, "the conversation page", func() bool { return tw.Expanded() })
-	if !tw.loading {
+	if !tw.Active().loading {
 		t.Error("a continued conversation is 'loading' until the window has grown")
 	}
-	pumpUntil(t, "ShowSaved", func() bool { return !tw.loading && !tw.Chat().Busy() })
+	pumpUntil(t, "ShowSaved", func() bool { return !tw.Active().loading && !tw.Chat().Busy() })
 	pumpFor(200 * time.Millisecond)
 	w, _ := tw.GtkWindow().GetSize()
 	if a := workArea(); w < a.GetWidth()*9/10 {
@@ -303,14 +300,151 @@ func TestRetryNoteRepeatsTheRequest(t *testing.T) {
 	pumpUntil(t, "the answer", func() bool { return tw.Chat().AnswerText() == "second try" })
 }
 
-func TestNewConversationButtonClosesAndAsks(t *testing.T) {
-	tw := newTestWindow(t)
-	tw.OpenPrompt()
+// The header's "+" and the tray with the window open: a new tab with the input focused; the first
+// conversation stays; each tab has its own conversation and chat, the header follows the selected one.
+func TestNewTabsAreConversations(t *testing.T) {
+	tw := newTestWindow(t, fakeai.Turn{Content: "first answer"})
+	tw.open()
+	tw.SetPromptText("first question")
 	tw.Submit()
 	pumpUntil(t, "the conversation page", func() bool { return tw.Expanded() })
-	tw.newConversationRequested()
-	if !tw.Closed() || tw.newReq != 1 {
-		t.Errorf("closed=%v requests=%d", tw.Closed(), tw.newReq)
+	tw.idle(t)
+	first := tw.Active()
+	if len(tw.Tabs()) != 1 || first.Title() != "first question" {
+		t.Fatalf("tabs %d, title %q", len(tw.Tabs()), first.Title())
+	}
+	tw.NewTab()
+	pumpUntil(t, "the second tab", func() bool { return len(tw.Tabs()) == 2 })
+	second := tw.Active()
+	if second == first || second.Title() != NewConversationTitle || tw.env.App.Current() != second.Conversation() {
+		t.Fatalf("the new tab is selected: %v, title %q, app current ok %v", second != first, second.Title(), tw.env.App.Current() == second.Conversation())
+	}
+	if first.Chat().AnswerText() != "first answer" || second.Chat().AnswerText() != "" {
+		t.Error("each tab has its own chat")
+	}
+	if title, _ := tw.GtkWindow().GetTitle(); title != "ChemAssistent" {
+		t.Errorf("window title %q", title)
+	}
+	if len(tw.env.App.Conversations()) != 2 {
+		t.Fatalf("%d open conversations", len(tw.env.App.Conversations()))
+	}
+	// the header follows the selected tab: the first one's mode
+	tw.env.App.SetCurrent(first.Conversation())
+	first.Conversation().SetAutoRun("readonly")
+	pumpUntil(t, "the first tab's mode", func() bool { tw.SelectTab(first); return tw.hdr.mode == "readonly" })
+	tw.SelectTab(second)
+	if tw.hdr.mode != "off" || tw.env.App.Current() != second.Conversation() {
+		t.Errorf("header mode %q after selecting the second tab", tw.hdr.mode)
+	}
+	// resuming an open conversation selects its tab instead of opening another
+	tw.Resume(first.Conversation().ID())
+	if len(tw.Tabs()) != 2 || tw.Active() != first {
+		t.Errorf("tabs %d, first selected %v", len(tw.Tabs()), tw.Active() == first)
+	}
+	// a conversation of the history opens in a third tab
+	if err := tw.env.SeedHistory("cccc3333", "An old chat", "Q", "A"); err != nil {
+		t.Fatal(err)
+	}
+	tw.OpenConversation("cccc3333")
+	pumpUntil(t, "the third tab", func() bool { return len(tw.Tabs()) == 3 })
+	pumpUntil(t, "ShowSaved", func() bool { return !tw.Active().Loading() })
+	if tw.Active().Title() != "An old chat" {
+		t.Errorf("title %q", tw.Active().Title())
+	}
+}
+
+func TestClosingTabsAndTheWindow(t *testing.T) {
+	tw := newTestWindow(t)
+	tw.open()
+	tw.Submit()
+	pumpUntil(t, "the conversation page", func() bool { return tw.Expanded() })
+	first := tw.Active()
+	tw.NewTab()
+	pumpUntil(t, "the second tab", func() bool { return len(tw.Tabs()) == 2 })
+	second := tw.Active()
+	second.label.close.Clicked() // the tab's close button
+	if len(tw.Tabs()) != 1 || tw.Active() != first || !second.Conversation().IsClosed() || first.Conversation().IsClosed() {
+		t.Fatalf("tabs %d, first active %v, second closed %v", len(tw.Tabs()), tw.Active() == first, second.Conversation().IsClosed())
+	}
+	if tw.env.App.Current() != first.Conversation() {
+		t.Error("the remaining conversation is the app's current one")
+	}
+	if tw.Closed() {
+		t.Fatal("one tab is left: the window stays")
+	}
+	tw.NewTab()
+	pumpUntil(t, "the tab", func() bool { return len(tw.Tabs()) == 2 })
+	third := tw.Active()
+	tw.Close() // the window closes every conversation (T32)
+	if !tw.Closed() || tw.closed != 1 || !first.Conversation().IsClosed() || !third.Conversation().IsClosed() {
+		t.Errorf("closed=%v callbacks=%d", tw.Closed(), tw.closed)
+	}
+	if len(tw.env.App.Conversations()) != 0 {
+		t.Error("no conversation stays open")
+	}
+}
+
+func TestClosingTheLastTabClosesTheWindow(t *testing.T) {
+	tw := newTestWindow(t)
+	tw.open()
+	tw.Submit()
+	pumpUntil(t, "the conversation page", func() bool { return tw.Expanded() })
+	tw.Active().label.close.Clicked()
+	if !tw.Closed() || tw.closed != 1 {
+		t.Errorf("closed=%v callbacks=%d", tw.Closed(), tw.closed)
+	}
+}
+
+// A tab shows its conversation's state: the spinner while the agent works, "· n" for waiting cards, the
+// title; the window's urgency follows the cards that wait in any tab.
+func TestTabLabelShowsBusyAndWaiting(t *testing.T) {
+	tw := newTestWindow(t,
+		fakeai.Turn{ToolCalls: []fakeai.Call{{Name: "execute_python", Arguments: map[string]any{"purpose": "p", "code": "result = 1"}}}},
+		fakeai.Turn{Content: "Done."})
+	tw.open()
+	tw.SetPromptText("go")
+	tw.Submit()
+	pumpUntil(t, "the conversation page", func() bool { return tw.Expanded() })
+	first := tw.Active()
+	pumpUntil(t, "the card", func() bool { return first.Chat().Card(1) != nil })
+	tw.NewTab() // the first tab stays in the background with its waiting card
+	pumpUntil(t, "the second tab", func() bool { return len(tw.Tabs()) == 2 })
+	if first.Waiting() != 1 || !first.label.badge.GetVisible() || labelText(first.label.badge) != "· 1" {
+		t.Fatalf("the background tab shows its waiting card: %d %q", first.Waiting(), labelText(first.label.badge))
+	}
+	if tw.Active().Waiting() != 0 || tw.Active().label.badge.GetVisible() {
+		t.Error("the new tab waits for nothing")
+	}
+	first.Chat().Card(1).run.Clicked() // confirm it from the background
+	pumpUntil(t, "the answer", func() bool { return first.Chat().AnswerText() == "Done." && !first.Chat().Busy() })
+	if first.Waiting() != 0 || first.Busy() {
+		t.Errorf("waiting %d, busy %v", first.Waiting(), first.Busy())
+	}
+}
+
+// The Explorer's selection goes to every tab's chip; leaving it out affects that tab only.
+func TestSelectionChipIsPerTab(t *testing.T) {
+	tw := newTestWindow(t)
+	tw.open()
+	tw.Submit()
+	pumpUntil(t, "the conversation page", func() bool { return tw.Expanded() })
+	first := tw.Active()
+	tw.NewTab()
+	pumpUntil(t, "the second tab", func() bool { return len(tw.Tabs()) == 2 })
+	second := tw.Active()
+	tw.explorerSelected([]uilogic.Item{{Text: "sample API-1", Label: "API-1", Icon: "folder-symbolic"}})
+	if len(first.Chat().SelectedTexts()) != 1 || len(second.Chat().SelectedTexts()) != 1 {
+		t.Fatal("both tabs show the selection")
+	}
+	second.Chat().leaveOutSelection()
+	if len(first.Chat().SelectedTexts()) != 1 || len(second.Chat().SelectedTexts()) != 0 {
+		t.Error("leaving it out is per tab")
+	}
+	// a tab opened later starts with the current selection
+	tw.NewTab()
+	pumpUntil(t, "the third tab", func() bool { return len(tw.Tabs()) == 3 })
+	if len(tw.Active().Chat().SelectedTexts()) != 1 {
+		t.Error("a new tab starts with the Explorer's selection")
 	}
 }
 
@@ -394,50 +528,37 @@ func TestModelListFilter(t *testing.T) {
 	}
 }
 
-// recordingResults is a ResultsView that records what the window hands it.
-type recordingResults struct {
-	*PlaceholderResults
-	added, removed []int
-	handles        []*app.Card
-	states         []string
-	links          []string
-}
-
-func (r *recordingResults) AddCard(e app.CardAdded) {
-	r.added = append(r.added, e.Card.Number)
-	r.handles = append(r.handles, e.Handle)
-	r.PlaceholderResults.AddCard(e)
-}
-func (r *recordingResults) UpdateCard(v app.CardView) {
-	r.states = append(r.states, v.State)
-	r.PlaceholderResults.UpdateCard(v)
-}
-func (r *recordingResults) AddLink(e app.LinkAdded) { r.links = append(r.links, e.Link.URL) }
-
-func TestCardsAndLinksReachTheResultsView(t *testing.T) {
+func TestCardsAndLinksAreShownInTheChat(t *testing.T) {
 	tw := newTestWindow(t,
 		fakeai.Turn{ToolCalls: []fakeai.Call{{Name: "execute_python", Arguments: map[string]any{"purpose": "List samples", "code": "result = 1"}}}},
 		fakeai.Turn{Content: "Done."})
-	rec := &recordingResults{PlaceholderResults: NewPlaceholderResults()}
-	tw.Window.opts.NewResults = func() ResultsSink { return rec }
 	tw.open()
 	tw.SetPromptText("list")
 	tw.Submit()
-	pumpUntil(t, "the card", func() bool { return len(rec.added) == 1 })
-	// the card waits for the user: the handle is what the Results panel's Run button calls
-	if rec.handles[0] == nil {
-		t.Fatal("CardAdded has no handle")
+	pumpUntil(t, "the card", func() bool { return tw.Chat() != nil && tw.Chat().Card(1) != nil })
+	card := tw.Chat().Card(1)
+	if !card.expander.GetExpanded() || !card.actions.GetVisible() {
+		t.Fatal("a card that waits for the user is open and has its buttons")
 	}
-	rec.handles[0].Run("result = 1")
+	if tw.Active().Waiting() != 1 || labelText(tw.Active().label.badge) != "· 1" || !tw.Active().label.badge.GetVisible() {
+		t.Fatalf("the tab must say that one card waits: %d %q", tw.Active().Waiting(), labelText(tw.Active().label.badge))
+	}
+	card.run.Clicked()
 	tw.idle(t)
 	if tw.Chat().AnswerText() != "Done." {
 		t.Errorf("answer %q", tw.Chat().AnswerText())
 	}
-	if len(rec.states) == 0 || rec.states[len(rec.states)-1] != "done" {
-		t.Errorf("states %v", rec.states)
+	if card.state != app.StateDone || !card.resultSet {
+		t.Errorf("state %q, result shown %v", card.state, card.resultSet)
 	}
-	if len(rec.links) == 0 || !strings.Contains(strings.Join(rec.links, " "), "samples/1") {
-		t.Errorf("links %v", rec.links)
+	if tw.Active().Waiting() != 0 || tw.Active().label.badge.GetVisible() {
+		t.Error("nothing waits any more")
+	}
+	if tw.Active().links.Count() == 0 || !tw.hdr.linksBtn.GetVisible() {
+		t.Errorf("links %d, button shown %v", tw.Active().links.Count(), tw.hdr.linksBtn.GetVisible())
+	}
+	if l := labelText(tw.hdr.linksLabel); !strings.HasPrefix(l, "Links (") {
+		t.Errorf("links label %q", l)
 	}
 }
 
@@ -450,7 +571,7 @@ func TestJobsMenuEventShowsTheButton(t *testing.T) {
 	if tw.hdr.jobsBtn.GetVisible() {
 		t.Fatal("the jobs button must be hidden without jobs")
 	}
-	tw.handle(app.JobsMenu{Visible: true, Label: "1 running", Items: []app.JobItem{{ID: "j1", Label: "Optimize · running · 2 min", NotebookURL: "http://x", CanCancel: true}}})
+	tw.Active().handle(app.JobsMenu{Visible: true, Label: "1 running", Items: []app.JobItem{{ID: "j1", Label: "Optimize · running · 2 min", NotebookURL: "http://x", CanCancel: true}}})
 	if !tw.hdr.jobsBtn.GetVisible() {
 		t.Error("the jobs button must show")
 	}

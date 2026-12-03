@@ -43,7 +43,9 @@ type ReplayItem struct {
 	Selected []string
 	Icon     string
 	CSS      string
-	Card     *CardView
+	// Card is the finished code card of KindCard (G10 shared contract with the notebook worker): shown
+	// read-only, no buttons.
+	Card *CardView
 }
 
 func note(text, icon, css string) ReplayItem {
