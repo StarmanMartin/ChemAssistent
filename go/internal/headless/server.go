@@ -257,6 +257,13 @@ func (s *Server) cancelAll() {
 	}
 }
 
+// isStopped says whether the input ended or shutdown came (queued requests must not start work).
+func (s *Server) isStopped() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stopped
+}
+
 // shutdown ends the conversations (their kernels), run_code's runtime and the checker.
 func (s *Server) shutdown() {
 	s.cancelAll()

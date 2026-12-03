@@ -267,21 +267,24 @@ func LoadConfig(opt Options) (Config, error) {
 	if problem := ConfigProblem(data.Map); problem != "" {
 		return Config{}, &ValueError{fmt.Sprintf("%s (%s)", problem, paths.ConfigFile())}
 	}
-	return buildConfig(data.Map), nil
+	return buildConfig(data.Map, false), nil
 }
 
 // ConfigFromMap is the validated config of a settings Map that did not come from config.json (the
 // headless program's config object; the caller merges it over Example() first). Nothing is read from
-// or written to disk or the keyring. It returns a *ValueError while the config is incomplete.
+// or written to disk or the keyring. It returns a *ValueError while the config is incomplete. A
+// password given in the Map wins over CHEMOTION_PASSWORD (which only fills an empty one): the
+// caller's config may name another ELN than the saved one the variable is for.
 func ConfigFromMap(data *Map) (Config, error) {
 	if problem := ConfigProblem(data); problem != "" {
 		return Config{}, &ValueError{problem}
 	}
-	return buildConfig(data), nil
+	return buildConfig(data, true), nil
 }
 
-// buildConfig turns a complete settings Map into a Config.
-func buildConfig(data *Map) Config {
+// buildConfig turns a complete settings Map into a Config. givenPassword: the Map's password wins
+// over CHEMOTION_PASSWORD (else the variable overrides it, as config.py's load_config does).
+func buildConfig(data *Map, givenPassword bool) Config {
 	timeout, width := DefaultExecutionTimeout, DefaultPromptWidth
 	t, ok1 := pyInt(orDefault(data, "execution_timeout", DefaultExecutionTimeout))
 	w, ok2 := pyInt(orDefault(data, "prompt_width", DefaultPromptWidth))
@@ -307,7 +310,7 @@ func buildConfig(data *Map) Config {
 	keys := AgentKeysOf[agent]
 	trim := func(key string) string { return strings.TrimSpace(data.Str(key)) }
 	password := os.Getenv(PasswordEnv)
-	if password == "" {
+	if password == "" || (givenPassword && data.Str("password") != "") {
 		password = data.Str("password")
 	}
 	cfg := Config{

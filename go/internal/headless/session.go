@@ -30,7 +30,10 @@ type session struct {
 	skillsDir   string
 	// jupyter: offer execute_jupyter (start's `jupyter`, T20); the code always runs in a kernel.
 	jupyter bool
-	deps    *Deps
+	// tempExchange: exchangeDir is a temporary folder the program made without `jupyter` (nobody
+	// learns its path, so it is removed again at shutdown).
+	tempExchange bool
+	deps         *Deps
 
 	mu      sync.Mutex // guards checker and codeRun
 	checker Checker
@@ -153,7 +156,7 @@ func (s *Server) start(ctx context.Context, raw json.RawMessage) (any, *failure)
 	}
 	workspace, _ = filepath.Abs(workspace)
 
-	exchangeDir := ""
+	exchangeDir, tempExchange := "", false
 	if p.ExchangeDir != nil {
 		exchangeDir = *p.ExchangeDir
 	}
@@ -162,13 +165,20 @@ func (s *Server) start(ctx context.Context, raw json.RawMessage) (any, *failure)
 		if err != nil {
 			return nil, fail(KindInternal, err.Error())
 		}
-		exchangeDir = dir
+		// With `jupyter` the folder is the caller's (Conversation.exchange); without, nobody sees it.
+		exchangeDir, tempExchange = dir, !p.Jupyter
 	} else if abs, err := filepath.Abs(exchangeDir); err == nil {
 		exchangeDir = abs
 	}
 	if err := os.MkdirAll(exchangeDir, 0o755); err != nil {
 		return nil, fail(KindConfig, "The exchange folder cannot be made: "+err.Error())
 	}
+	ready := false
+	defer func() {
+		if !ready && tempExchange {
+			_ = os.RemoveAll(exchangeDir)
+		}
+	}()
 
 	tag, warning, f := s.chooseRelease(ctx, cfg, p, workspace)
 	if f != nil {
@@ -188,10 +198,12 @@ func (s *Server) start(ctx context.Context, raw json.RawMessage) (any, *failure)
 		return nil, fail(KindConfig, fmt.Sprintf("%s is missing in the workspace %s", prompts.Reference, workspace))
 	}
 
-	sess := &session{cfg: cfg, tag: tag, workspace: workspace, exchangeDir: exchangeDir, skillsDir: s.deps.SkillsDir, deps: &s.deps, jupyter: p.Jupyter}
+	sess := &session{cfg: cfg, tag: tag, workspace: workspace, exchangeDir: exchangeDir, skillsDir: s.deps.SkillsDir,
+		deps: &s.deps, jupyter: p.Jupyter, tempExchange: tempExchange}
 	s.mu.Lock()
 	s.sess = sess
 	s.mu.Unlock()
+	ready = true
 	return map[string]any{"version": s.deps.Version, "release": tag, "version_warning": warning}, nil
 }
 
@@ -262,7 +274,11 @@ func (s *Server) chooseRelease(ctx context.Context, cfg config.Config, p startPa
 			why = tagsErr
 		}
 		s.w.event("warning", map[string]any{"text": fmt.Sprintf("The release could not be chosen from the server (%v); the installed %s is used.", why, installed)})
-		return installed, "", nil
+		if p.CheckVersion && eln != "" {
+			// The release list is unknown (offline): CheckInstalled still judges the line (tags nil).
+			warning = apiversions.CheckInstalled(eln, nil, installed, pipAdvice)
+		}
+		return installed, warning, nil
 	}
 	why := elnErr
 	if why == nil {
@@ -307,6 +323,11 @@ func (se *session) close(ctx context.Context, log *slog.Logger) {
 	if checker != nil {
 		if err := checker.Close(ctx); err != nil {
 			log.Warn("closing the read-only checker", "error", err)
+		}
+	}
+	if se.tempExchange {
+		if err := os.RemoveAll(se.exchangeDir); err != nil {
+			log.Warn("removing the temporary exchange folder", "error", err)
 		}
 	}
 }

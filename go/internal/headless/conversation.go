@@ -161,6 +161,9 @@ func (s *Server) prompt(raw json.RawMessage) (any, *failure) {
 			return nil, fail(KindProtocol, "attachment not found: "+a)
 		}
 	}
+	if s.isStopped() { // the input ended while this prompt waited in line: nobody reads its answer
+		return nil, fail(KindStopped, "The conversation was stopped.")
+	}
 	if !c.promptMu.TryLock() {
 		return nil, fail(KindProtocol, "This conversation is already processing a prompt")
 	}

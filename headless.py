@@ -32,9 +32,10 @@ PROGRAM_NAME = "chem-assistent-headless" + (".exe" if WINDOWS else "")
 PROGRAM_ENV = "CHEMASSISTENT_HEADLESS"
 # How much of the program's stderr a crash report keeps.
 MAX_CRASH_CHARS = 3000
-# How long the program gets to end after "shutdown" / how long an interrupted
-# prompt waits for the program's answer to the cancel.
-SHUTDOWN_WAIT_S = 3
+# How long the program gets to end after "shutdown" (it shuts the kernels down
+# on the JupyterLab server first) / how long an interrupted prompt waits for
+# the program's answer to the cancel.
+SHUTDOWN_WAIT_S = 30
 INTERRUPT_WAIT_S = 10
 # Seconds on top of run_code's timeout_s for the answer to arrive.
 RUN_CODE_SLACK_S = 60
@@ -128,11 +129,15 @@ def saved_config() -> Config:
 
 def config_dict(config: Config, *, report_bugs: bool = False) -> dict:
     """`config` as the keys of config.json, which the program takes in `start`
-    (secrets included; the program never saves it). Ollama is the same
-    OpenAI-compatible API, so the agent is always "api"."""
+    (secrets included; the program never saves it). Ollama goes as "ollama":
+    as "api" with an empty token the program would fall back to
+    KI_TOOLBOX_API_KEY and send it to the Ollama server."""
+    if config.agent == "ollama":
+        agent = {"agent": "ollama", "ollama_url": config.ai_url, "ollama_model": config.ai_model}
+    else:
+        agent = {"agent": "api", "ai_url": config.ai_url, "ai_token": config.ai_token, "ai_model": config.ai_model}
     return {"url": config.url, "user": config.user, "password": config.password,
-            "chemotion_token": config.chemotion_token, "verify_tls": config.verify_tls,
-            "agent": "api", "ai_url": config.ai_url, "ai_token": config.ai_token, "ai_model": config.ai_model,
+            "chemotion_token": config.chemotion_token, "verify_tls": config.verify_tls, **agent,
             "execution_timeout": config.execution_timeout, "restart_wait": config.restart_wait,
             "jupyter_url": config.jupyter_url, "jupyter_token": config.jupyter_token,
             "jupyter_password": config.jupyter_password, "jupyter_folder": config.jupyter_folder,
@@ -435,6 +440,8 @@ class ChemAssistent:
         self.version = str(started.get("version") or "")
         self.release = str(started.get("release") or "")
         self.version_warning = str(started.get("version_warning") or "") if check_version else ""
+        for text in list(self._program.warnings):  # e.g. the release could not be chosen from the server
+            warnings.warn(text, UserWarning, stacklevel=2)
         if self.version_warning:
             warnings.warn(self.version_warning, ChemotionVersionWarning, stacklevel=2)
         self.conversations = Conversations(self)

@@ -401,6 +401,8 @@ def run_task(config: Config, task: dict, model: str, index: int, chemotion: Chem
         answers = []
         try:
             for number, text in enumerate(prompts):
+                if record["timed_out"]:  # the time ran out between two prompts: a cancel stops only a running one
+                    raise TimeoutError("timed out")
                 answers.append(conversation.prompt(text, (task.get("attachments") or []) if number == 0 else []))
         finally:
             timer.cancel()

@@ -92,6 +92,9 @@ func (s *Server) runCode(ctx context.Context, raw json.RawMessage) (any, *failur
 	if f := decode(raw, &p); f != nil {
 		return nil, f
 	}
+	if s.isStopped() { // the input ended while this request waited in line: do not touch the ELN
+		return nil, fail(KindStopped, "The program is shutting down.")
+	}
 	cr, f := sess.codeRunner(s)
 	if f != nil {
 		return nil, f
