@@ -1,4 +1,4 @@
-"""evals/run_eval.py and the agent's token counts, against the scripted AI.
+"""evals/run_eval.py against the scripted headless program.
 
 The Chemotion side (setup, checks, cleanup) is a stand-in here, and the
 assistant is the scripted fake program of tests/fake_headless.py (the
@@ -9,13 +9,10 @@ import dataclasses
 import json
 import subprocess
 import sys
-import threading
 from pathlib import Path
 
 import pytest
 
-import agent as agent_module
-from agent import Agent
 from chemassistent import Config
 import chemassistent.headless as headless
 
@@ -105,40 +102,12 @@ def entry(final="There are 3 samples.", **more):
 
 
 def run_eval_usage(usage, seconds):
-    return agent_module.usage_entry("test", seconds, usage)
-
-
-def test_agent_records_usage_per_request(fake_ai, config):
-    fake_ai.script_next({"content": "hi", "usage": USAGE_1}, {"content": "again"})
-    agent = Agent(config, "system", lambda *a: "", lambda *a: None)
-    agent.send("hello")
-    agent.send("more")
-    assert fake_ai.requests[0]["stream_options"] == {"include_usage": True}
-    first, second = agent.usage
-    assert (first["input_tokens"], first["output_tokens"], first["cached_tokens"], first["reasoning_tokens"],
-            first["cost"], first["model"]) == (1000, 50, 200, 10, 0.001, "test")
-    assert second["input_tokens"] is None  # the server reported none
-    total = agent_module.usage_total(agent.usage)
-    assert (total["requests"], total["input_tokens"], total["output_tokens"], total["cost"]) == (2, 1000, 50, 0.001)
-    assert agent_module.usage_total([])["input_tokens"] is None
-
-
-def test_agent_drops_stream_options_a_server_refuses(fake_ai, config):
-    fake_ai.script_next({"status": 400, "message": "Unrecognized request argument: stream_options"},
-                        {"content": "hi"}, {"content": "again"})
-    agent = Agent(config, "system", lambda *a: "", lambda *a: None)
-    agent.send("hello")
-    agent.send("more")
-    assert agent.messages[-1]["content"] == "again"
-    assert "stream_options" in fake_ai.requests[0]
-    assert "stream_options" not in fake_ai.requests[1] and "stream_options" not in fake_ai.requests[2]
-
-
-def test_plain_answer_usage(fake_ai, config):
-    fake_ai.script_next({"content": "hi", "plain": True, "usage": USAGE_2})
-    agent = Agent(config, "system", lambda *a: "", lambda *a: None)
-    agent.send("hello")
-    assert agent.usage[0]["input_tokens"] == 1200
+    """The program's usage entry (OpenAI's usage fields: prompt_tokens = input, completion_tokens = output)."""
+    return {"model": "test", "seconds": seconds, "input_tokens": usage.get("prompt_tokens"),
+            "output_tokens": usage.get("completion_tokens"),
+            "cached_tokens": (usage.get("prompt_tokens_details") or {}).get("cached_tokens"),
+            "reasoning_tokens": (usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
+            "cost": usage.get("cost")}
 
 
 def test_run_task_records_everything(program, config):
@@ -355,8 +324,9 @@ def test_task_attachments(tmp_path):
 
     # The shipped task's PDF is there and its structure is only drawn.
     _, shipped = run_eval.load_tasks(ROOT / "evals" / "tasks.json", ["paper-structure"])
-    import documents
-    text = "\n".join(documents.pdf_lines(Path(shipped[0]["attachments"][0])))
+    pdfium = pytest.importorskip("pypdfium2")
+    document = pdfium.PdfDocument(str(shipped[0]["attachments"][0]))
+    text = "\n".join(document[n].get_textpage().get_text_range() for n in range(len(document)))
     assert "Compound 3b" in text and "C8H8BrO2" in text and "bromo" not in text.lower()
 
 

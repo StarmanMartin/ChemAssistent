@@ -1,19 +1,22 @@
 # ChemAssistent
 
-A small desktop app for Ubuntu (and Windows, see
-[Install on Windows](#install-on-windows)) that puts a **Chemotion** icon in
+A small desktop app for Ubuntu and Windows (one Go program, see
+[Install](#install)) that puts a **Chemotion** icon in
 the top bar (the tray on Windows) and
 lets you talk to your [Chemotion ELN](https://chemotion.net) through an AI
-agent. The agent is part of the app (`agent.py`) and talks to any
+agent. The agent is part of the app and talks to any
 OpenAI-compatible API, by default the
 [KIT KI-Toolbox](https://ki-toolbox.scc.kit.edu), to Google's
 [Gemini API](https://ai.google.dev) or to a local
 [Ollama](https://ollama.com). Instead, the settings can hand the conversation
 to [Claude Code](https://claude.com/claude-code) or
 [Codex](https://github.com/openai/codex), with the same tools and the same
-confirmation (see [Agents](#agents)). It uses the Python package
-[chemotion_api](https://github.com/Chemotion/chemotionapi) (a release
-tag of your choice, e.g. `v312.0.1`) and knows its API from the package documentation and skills.
+confirmation (see [Agents](#agents)). The code the agent writes uses the Python package
+[chemotion_api](https://github.com/Chemotion/chemotionapi) (the release for your
+ELN's version, e.g. `v401.1.1`, installed for you) and the agent knows its API from the
+package documentation and skills. **The code runs in a JupyterLab kernel** (Python 3.14),
+not on your computer: the app itself needs no Python at all, but it needs a JupyterLab
+(see [JupyterLab](#jupyterlab-required)).
 
 **Nothing runs against Chemotion without your confirmation**: every piece of
 code the agent wants to run is shown to you first, you can edit it, and it runs
@@ -28,7 +31,8 @@ ran, and you can stop a run while it executes.
 
 *Screencast (1:15): from the top-bar icon to a question, the code to confirm,
 the result table, a follow-up that adds a sample and the Links tab. Click the
-picture to play it. It is recorded from the real app by `docs/screencast.py`.*
+picture to play it. It was recorded from the earlier (Python) version of the app, which
+looked the same; a new recording is planned.*
 
 ## How it works
 
@@ -96,7 +100,8 @@ held the earlier conversation.
 
 ## Analyses in JupyterLab
 
-With a JupyterLab configured (settings → *JupyterLab*), the agent gets a
+The Chemotion code runs in a kernel of your JupyterLab (settings → *JupyterLab*;
+see [JupyterLab](#jupyterlab-required)), logged in to your ELN. Besides it the agent gets a
 second code tool, `execute_jupyter`, for what Chemotion cannot do: RDKit,
 pandas, plots, spectra. Its code appears on the same cards (marked
 *JupyterLab*) and runs in your JupyterLab after you click **Run**.
@@ -115,8 +120,10 @@ pandas, plots, spectra. Its code appears on the same cards (marked
   as `chemotion_result_<n>.json`.
 - **Back to Chemotion**: results (figures, tables, values) go back through a
   normal Chemotion card, e.g. attaching the plot to a sample or writing values
-  into a research plan, so you confirm every change. Your Chemotion login never
-  reaches the Jupyter server.
+  into a research plan, so you confirm every change. The Chemotion code needs your
+  login in the kernel, so the app hands the credentials to it silently with every run
+  (the AI model never sees them; the code you confirm can read them: only run
+  JupyterLab servers you trust, as it is your own).
 
 ### Long calculations: background jobs
 
@@ -210,7 +217,7 @@ shows it for editing and has *Clear lessons*.
 
 ## Safety
 
-- The agent has exactly six tools (nine with JupyterLab): `execute_python`, which waits for your
+- The agent has a small set of tools: `execute_python`, which waits for your
   confirmation in the result panel and is its only way to reach Chemotion,
   and `read_file`, `grep`, `list_files` and `view_page`, which only read the
   API reference and the chemotionapi checkout in its workspace plus the files
@@ -228,9 +235,10 @@ shows it for editing and has *Clear lessons*.
   and servers are added or removed only in a `/mcp` turn, on a card you
   confirm. A server is a program running with your user rights: add only
   servers you trust. Its tool results go to the AI model.
-- Confirmed code runs in its own process with an already logged-in
-  `instance`; your password is never shown to the AI model. It is stopped
-  after `execution_timeout` seconds and can be cancelled while it runs.
+- Confirmed code runs in a kernel of your JupyterLab with an already logged-in
+  `instance`; your password is never shown to the AI model. It is interrupted
+  after `execution_timeout` seconds (the kernel is restarted if it does not
+  react) and can be cancelled while it runs.
 - Your prompts, the code and its results are sent to the AI model's
   provider. Choose a local model for sensitive data. With JupyterLab, the
   files in a conversation's exchange folder are copied to that server.
@@ -243,7 +251,7 @@ shows it for editing and has *Clear lessons*.
 
 Settings → *AI agent* chooses who answers:
 
-- **Built-in agent · OpenAI-compatible API** (default): `agent.py` against
+- **Built-in agent · OpenAI-compatible API** (default): the built-in agent against
   `ai_url` with `ai_token` and `ai_model` (the KI-Toolbox, OpenAI, vLLM,
   LiteLLM, ...).
 - **Built-in agent · Google Gemini API**: the same agent against the Gemini
@@ -279,258 +287,116 @@ Settings → *AI agent* chooses who answers:
   The CLIs' own tools are switched off (Claude Code: `--tools ""`, only the
   ChemAssistent MCP server, `--permission-mode dontAsk`; Codex: read-only
   sandbox, no shell, web search, browser or apps, `approval_policy=never`).
-  Instead they start `mcp_bridge.py`, an MCP server with the built-in agent's
-  five tools: `read_file`, `grep`, `list_files` and `view_page` (workspace and
+  Instead they start `chem-assistent mcp-bridge`, an MCP server with the built-in agent's
+  tools: `read_file`, `grep`, `list_files` and `view_page` (workspace and
   attachments only) and `execute_python`, which goes to the app and becomes the same card
   in the result panel: it waits for Run/Reject, or runs by itself in an
   auto-run mode. Your own CLI settings still apply (e.g. Claude Code's
   `language`, Codex's `config.toml` with its MCP servers), so keep them
-  free of tools you do not want the assistant to use. JupyterLab (analyses
-  and background jobs) is only available with the built-in agent.
+  free of tools you do not want the assistant to use. The JupyterLab-only tools
+  (`execute_jupyter`, background jobs) are only available with the built-in agent.
 
 ## Install
+
+### Linux (Ubuntu with GNOME)
 
 One command, no download needed:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/StarmanMartin/ChemAssistent/main/install.sh | bash
+# with the app's own JupyterLab in a container (Docker or Podman):
+curl -fsSL https://raw.githubusercontent.com/StarmanMartin/ChemAssistent/main/install.sh | bash -s -- --with-jupyter
 ```
 
-The script fetches the app from GitHub by itself. From a checkout,
-`./install.sh` installs that checkout instead. `CHEM_ASSISTENT_REF=<branch>`
-installs another branch, `CHEMOTION_API_TAG=<tag>` another chemotionapi
-version without asking.
-
 Run it as your normal user (it calls `sudo` only when Ubuntu packages are
-missing: GTK 3, the AppIndicator library, GtkSourceView, libsecret, libmagic,
-git).
-It copies the app to `~/.local/share/chem-assistent/` with its own virtual
-environment, lists the released **chemotionapi** versions (tags starting
-with `v` and three digits, e.g. `v312.0.1`) and asks which one to install
-(default: the installed one, on a first install the newest), clones it with
-its skills into the app's workspace, installs it, generates the API reference for the
-agent, asks once for your KI-Toolbox API key (saved as `ai_token`, in the
-system keyring) and installs and starts the systemd user service, so the icon appears
-in the top bar now and at every login.
+missing: GTK 3, GtkSourceView, librsvg, gnome-keyring, …). It downloads the
+release build (`go-main`), unpacks it to `~/.local/share/chem-assistent-go/`, asks once
+for your KI-Toolbox API key (saved as `ai_token` in the system keyring) and installs
+and starts the systemd user service, so the icon appears in the top bar now and at
+every login. **Python is not needed** on your computer. Run it again to update; the
+configuration is kept. Options: `--package TARBALL` (a locally built archive),
+`--no-apt`, `--no-start`, `--with-jupyter`; `CHEM_ASSISTENT_REF=<branch>` installs
+the build of another branch (release `go-<branch>`).
 
-Run it again to update the app and chemotionapi; the configuration is
-kept. The settings (tab "Chemotion", "chemotion_api version") switch to
-another chemotionapi version later.
-
-Requirements:
-
-- Ubuntu with GNOME and the “Ubuntu AppIndicators” extension (enabled by
-  default on Ubuntu).
-- Python 3.13 or 3.14 (`/usr/bin/python3`; chemotion_api needs it).
-- An API key of the [KIT KI-Toolbox](https://ki-toolbox.scc.kit.edu), or
-  the URL and token of another OpenAI-compatible API.
+Requirements: Ubuntu with GNOME and the “Ubuntu AppIndicators” extension (enabled by
+default on Ubuntu); a [JupyterLab](#jupyterlab-required); an API key of the
+[KIT KI-Toolbox](https://ki-toolbox.scc.kit.edu), or the URL and token of another
+OpenAI-compatible API.
 
 Then open **ChemAssistent Settings** from the application menu, enter the
-Chemotion URL, user and password, check the AI settings (API URL, token,
-model; “Load models” lists the models and tests the token) and save.
-“Test connection” logs in to Chemotion without saving.
+Chemotion URL and an API token (or user and password), the JupyterLab, check the AI
+settings (API URL, token, model; “Load models” lists the models and tests the token)
+and save. “Test connection” logs in to Chemotion without saving.
 
-## Install on Windows
+### Windows 10/11
 
-On Windows ChemAssistent is one self-contained folder: Python, GTK 3 and
-chemotion_api are bundled with [PyInstaller](https://pyinstaller.org). The
-installer only unpacks that folder and creates shortcuts: no admin rights,
-no MSYS2, no Python, no git, nothing added to `PATH` or the registry. In
-PowerShell:
+In PowerShell:
 
 ```powershell
 irm https://raw.githubusercontent.com/StarmanMartin/ChemAssistent/main/install.ps1 | iex
 ```
 
-The script
-
-1. downloads `ChemAssistent-windows-x64.zip` from the GitHub release
-   `windows-main` (see [Build the Windows version](#build-the-windows-version)),
-2. unpacks it to `%LOCALAPPDATA%\Programs\chem-assistent`, replacing an
-   older version (a running app is stopped first),
-3. asks once for your KI-Toolbox API key (saved as `ai_token` in the
-   Credential Manager; `KI_TOOLBOX_API_KEY` from your user environment is
-   taken over),
-4. creates the Start-menu shortcuts “ChemAssistent” and “ChemAssistent
-   Settings” plus a Startup shortcut, and starts the app.
-
-Options: `-NoAutostart` to not start the app at login, `-Package <zip>` to
-install a locally built zip instead of downloading one. With the one-liner:
+The app is one self-contained folder (GTK 3 and everything else bundled; no admin rights,
+no MSYS2, no Python, no git, nothing on `PATH` or in the registry). The script downloads
+the release asset `ChemAssistentGo-windows-x64.zip` (SHA-256 checked), unpacks it to
+`%LOCALAPPDATA%\ChemAssistentGo`, asks once for your KI-Toolbox API key (Credential Manager)
+and creates the Start-menu shortcuts “ChemAssistent” and “ChemAssistent Settings” plus a
+Startup shortcut. Options: `-NoAutostart`, `-Package <zip>`, `-WithJupyter` (see below);
+with the one-liner:
 `& ([scriptblock]::Create((irm https://raw.githubusercontent.com/StarmanMartin/ChemAssistent/main/install.ps1))) -NoAutostart`.
-From a checkout: `powershell -ExecutionPolicy Bypass -File install.ps1`.
-Another branch, e.g. to test a colleague's work: take `install.ps1` from the
-tag `windows-<branch>` instead of `main` (slashes in the branch name become
-`-`), its copy there installs the build of that branch:
+`CHEM_ASSISTENT_REF=<branch>` installs that branch's build. The build is not code-signed:
+if Windows Smart App Control is on it blocks it and cannot be told otherwise (Settings >
+Privacy & security > Windows Security > App & browser control). On Windows the files live in
+`%APPDATA%\chem-assistent\config.json` (secrets in the Credential Manager), the log in
+`%LOCALAPPDATA%\chem-assistent\app.log` and the history in `%LOCALAPPDATA%\chem-assistent\history\`.
+A left click on the tray icon opens the prompt, a right click the menu. Windows support
+has not been tested much.
 
-```powershell
-irm https://raw.githubusercontent.com/StarmanMartin/ChemAssistent/windows-<branch>/install.ps1 | iex
-```
+### Coming from the Python version
 
-The `install.ps1` of the branch itself (`…/ChemAssistent/<branch>/install.ps1`)
-installs `main` like every other copy; alternatively set
-`$env:CHEM_ASSISTENT_REF = "<branch>"` first (the script then downloads the
-release `windows-<branch>`).
+Just run the installer: it finds the old Python app (`~/.local/share/chem-assistent` on
+Linux, `%LOCALAPPDATA%\Programs\chem-assistent` on Windows), stops it, installs the Go app,
+checks it (`self-test`) and then deletes the old app folder with its virtual environment.
+Your configuration, keyring entries, conversation history, lessons and jobs are kept
+(both versions use the same files). If something goes wrong, the last Python version stays
+available: `CHEM_ASSISTENT_REF=python-final` makes the installer download and run the
+installer of that frozen tag instead (the Windows build of it is the release `python-final`).
 
-Re-run the installer to update the app and chemotionapi; the configuration
-and the conversation history are kept.
+### JupyterLab (required)
 
-Requirements:
-
-- Windows 10 or 11, 64-bit.
-- (*only on some systems, not vertified yet*):**Smart App Control off.** The build is not code-signed, and Smart App
-  Control blocks unsigned programs and has no way to exclude them. Turn it
-  off in Settings > Privacy & security > Windows Security > App & browser
-  control > Smart App Control settings (Windows keeps this setting
-  permanently; it can only be re-enabled by resetting Windows).
-- An API key of the [KIT KI-Toolbox](https://ki-toolbox.scc.kit.edu), or
-  the URL and token of another OpenAI-compatible API.
-
-Then open **ChemAssistent Settings** from the Start menu and enter the
-Chemotion URL, user and password as on Linux.
-
-If the installation fails:
-
-- `Could not download …`: there is no build for that branch yet; see
-  [Build the Windows version](#build-the-windows-version).
-- `An application control policy has blocked this file` (on German Windows:
-  „Eine Anwendungssteuerungsrichtlinie hat diese Datei blockiert“): Smart
-  App Control is still on, see above.
-- `Could not delete the old version`: the app is still running. Quit it
-  (right-click the tray icon) and run the script again.
-- An antivirus program reports or quarantines `ChemAssistent.exe`:
-  PyInstaller programs are occasionally flagged by mistake. Allow the folder
-  `%LOCALAPPDATA%\Programs\chem-assistent`.
-
-Upgrading from the earlier MSYS2-based version: just run the new installer.
-It replaces the app folder (including the old virtual environment) and the
-shortcuts and keeps the configuration. MSYS2 itself is left installed; if
-nothing else uses it, remove it under Settings > Apps (“MSYS2”) or with
-`winget uninstall MSYS2.MSYS2`. Git for Windows and a GitHub login are no
-longer needed.
-
-On Windows the files live in other places:
-
-- the app: `%LOCALAPPDATA%\Programs\chem-assistent` (`build.json` there
-  says which commit of the app and of chemotionapi it was built from,
-  `License.md` lists the licenses of all bundled third-party software)
-- configuration: `%APPDATA%\chem-assistent\config.json`, its passwords and
-  tokens in the Credential Manager (Windows Credentials, `ChemAssistent/…`)
-- log: `%LOCALAPPDATA%\chem-assistent\app.log`
-- conversation history: `%LOCALAPPDATA%\chem-assistent\history\`
-
-Differences from Linux:
-
-- a left click on the tray icon opens the prompt, a right click the menu;
-- chemotionapi is part of the build (tag `v312.0.1`) instead of being cloned
-  at install time;
-- confirmed code runs in the bundled Python: the standard library,
-  chemotion_api and its dependencies (requests, PyYAML, jsonschema, rdflib,
-  …); other packages such as numpy or pandas are not available;
-- the MIME type of an uploaded file is guessed from its file name
-  (`windows/magic.py` replaces python-magic, which needs libmagic).
-
-Windows support is new and has not been tested much.
-
-Remove: `powershell -ExecutionPolicy Bypass -File "%LOCALAPPDATA%\Programs\chem-assistent\uninstall.ps1"`
-(keeps the configuration and the history).
-
-### Build the Windows version
-
-The GitHub workflow `.github/workflows/windows.yml` builds the zip on
-`windows-latest` and publishes it as the release `windows-<branch>` (slashes
-become `-`): on every push that changes the app, every Monday (to pick up
-chemotionapi changes) and on demand (Actions > Windows build > Run
-workflow). The release is replaced by each build; `install.ps1` always
-downloads the newest one. The tag `windows-<branch>` points to a commit on
-top of the built one that only sets `$DefaultRef` in `install.ps1` to the
-branch (for `main` it is the built commit itself).
-
-To build it yourself on Windows you need Python 3.14 (e.g. from
-[python.org](https://www.python.org/downloads/windows/)); it must be that
-version because gvsbuild's PyGObject wheel is built for it:
-
-```powershell
-py -3.14 windows\build.py
-powershell -ExecutionPolicy Bypass -File install.ps1 -Package dist\ChemAssistent-windows-x64.zip
-```
-
-`windows\build.py` downloads GTK 3, GtkSourceView and PyGObject from
-[gvsbuild](https://github.com/wingtk/gvsbuild) (about 315 MB, kept for the
-next build) and chemotionapi into `build\windows\`, installs everything into
-a virtual environment there, generates the API reference, runs PyInstaller
-with `windows\chem-assistent.spec`, checks the result with
-`chem-assistent-runner.exe --self-test` and writes
-`dist\ChemAssistent-windows-x64.zip`. Nothing is installed outside the
-checkout.
-
-The zip contains `LICENSE.txt` (ChemAssistent's AGPL-3.0) and `License.md`,
-which `windows\licenses.py` generates from what is really in the build:
-every bundled DLL with its component, version, license and source, every
-Python package with the license files from its metadata, PyInstaller's
-bootloader, the icon theme and the full license texts. It takes them from
-gvsbuild's `share\doc` and `share\licenses`, the packages' `dist-info`,
-Python's `LICENSE.txt` and `windows\licenses\` (FreeType, libxml2 and
-OpenSSL, which gvsbuild ships without license text). If a DLL is not known
-to `COMPONENTS` in `windows\licenses.py` or a license text is missing, the
-build fails; add the component there.
-
-`License.md` also contains the written offer for the source code of the
-LGPL/GPL components. Its contact is `SOURCE_CONTACT` in
-`windows\licenses.py`, for now a placeholder (the build warns about it):
-fill it in before distributing builds.
-
-## Try the Go app (preview)
-
-The app is being ported to Go (one program, no Python on your computer: all Python runs in a
-JupyterLab kernel). The normal installers above still install the Python app; the Go app is opt-in
-for testers. Both use the same settings, keyring, conversations and lessons, so you can switch back
-and forth; only one of them runs at a time.
-
-Linux:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/StarmanMartin/ChemAssistent/main/install-go.sh | bash
-# with the app's own JupyterLab container (Docker or Podman):
-curl -fsSL https://raw.githubusercontent.com/StarmanMartin/ChemAssistent/main/install-go.sh | bash -s -- --with-jupyter
-```
-
-Windows (PowerShell):
-
-```powershell
-irm https://raw.githubusercontent.com/StarmanMartin/ChemAssistent/main/install-go.ps1 | iex
-```
-
-Back to the Python app: run its installer again (`install.sh` / `install.ps1`). Remove the Go app
-with `uninstall-go.sh` / `uninstall-go.ps1`; settings and secrets stay.
-
-**The Go app needs a JupyterLab** — it runs the Chemotion code there. The JupyterLab's default kernel
-(`python3`) must run **Python 3.14** (chemotion_api requires it). If yours runs an older Python, give it
-a Python 3.14 kernel, or let the app run its own JupyterLab in a container:
+The agent's Chemotion code runs in a JupyterLab kernel, so a **JupyterLab is required**
+(settings → *JupyterLab*: URL and token or password; a URL as Jupyter prints it,
+`http://localhost:8888/lab?token=…`, works). Its default kernel (`python3`) must run
+**Python 3.14** (chemotion_api requires it). The app installs the chemotion_api release that
+fits your ELN into `~/.chemassistent/chemotionapi/<tag>` on the JupyterLab server itself.
+If your JupyterLab has an older Python, give it a Python 3.14 kernel, or let the app run its
+own JupyterLab in a container (Docker or Podman; `--with-jupyter` of the installers does this):
 
 ```bash
 ~/.local/share/chem-assistent-go/chem-assistent jupyter-container start    # stop | status | remove [--volume]
 ```
 
 (Windows: `& "$env:LOCALAPPDATA\ChemAssistentGo\chem-assistent-console.exe" jupyter-container start`.)
-
 It builds a small image once (the official Jupyter image plus a Python 3.14 kernel; about 1.5 GB
-download), listens on `127.0.0.1:8899` only, and writes the URL and a fresh token into the settings.
+download), listens on `127.0.0.1:8899` only and writes the URL and a fresh token into the settings.
 `chem-assistent self-test` (same program) checks the installation.
 
 ## Configuration
 
-`~/.config/chem-assistent/config.json` (mode `0600`):
+Use **ChemAssistent Settings**; the file is `~/.config/chem-assistent/config.json` (mode `0600`):
 
 ```json
 {
   "url": "https://chemotion.example.com",
   "user": "",
   "password": "",
+  "chemotion_token": "",
   "verify_tls": true,
   "ai_url": "https://ki-toolbox.scc.kit.edu/api/v1",
   "ai_token": "",
   "ai_model": "alias.complex-local",
   "execution_timeout": 300,
+  "restart_wait": 15,
   "prompt_width": 640,
   "hotkey": "<Control>space",
   "auto_run": "off",
@@ -553,19 +419,18 @@ download), listens on `127.0.0.1:8899` only, and writes the URL and a fresh toke
 }
 ```
 
-Passwords and tokens (`password`, `ai_token`, `gemini_token`, `jupyter_token`,
+Passwords and tokens (`password`, `chemotion_token`, `ai_token`, `gemini_token`, `jupyter_token`,
 `jupyter_password`, `github_token`) are kept in the system keyring when there is one: the
 GNOME Keyring (or another Secret Service, e.g. KWallet) on Linux, the
 Credential Manager on Windows. The file then has them empty and says
-`"secret_store": "keyring"`. Secrets of older versions in the file move into
-the keyring at the next start; a value typed into the file wins and moves
-too. Without a keyring (e.g. under WSL or over SSH) they stay in the file.
+`"secret_store": "keyring"`. A value typed into the file wins and moves into the keyring at
+the next start. Without a keyring (e.g. under WSL or over SSH) they stay in the file.
 The settings say where they are. `use_keyring: false` (the settings' switch
-“Use the system keyring”) keeps them in the file and removes them from the
-keyring.
+“Use the system keyring”) keeps them in the file and removes them from the keyring.
 
-- `url`, `user`, `password`: your Chemotion server and login (abbreviation
-  or e-mail). `CHEMOTION_PASSWORD` in the environment overrides the password.
+- `url`, `chemotion_token`, `user`, `password`: your Chemotion server and login. The ELN API
+  token (`chemtoken_…`) is tried first; user (abbreviation or e-mail) and password are the
+  fallback. `CHEMOTION_PASSWORD` in the environment overrides the password.
 - `verify_tls`: set to `false` only for test servers with self-signed
   certificates.
 - `ai_url`: base URL of an OpenAI-compatible API (the app uses
@@ -583,7 +448,9 @@ keyring.
   (empty token: `GEMINI_API_KEY`), `ollama_url`/`ollama_model`,
   `claude_command`/`claude_model`, `codex_command`/`codex_model` (an empty
   model is the CLI's default).
-- `execution_timeout`: maximum run time of one confirmed snippet, in seconds.
+- `execution_timeout`: maximum run time of one confirmed snippet, in seconds; then the
+  kernel is interrupted and, if it does not react within `restart_wait` seconds (default 15),
+  restarted.
 - `auto_run`: how the assistant's code runs: `off` (ask before every run),
   `readonly` (read-only snippets run automatically, the rest still waits for
   Run) or `always` (everything runs without confirmation). The menu in a
@@ -595,11 +462,8 @@ keyring.
   → Custom Shortcuts, “ChemAssistent”), so a single press no longer reaches
   other programs, e.g. completion in editors; pick another key if you need
   Ctrl+Space there. On Windows a change applies after restarting the app.
-
 - `jupyter_url`: your JupyterLab (Jupyter Server, also a JupyterHub user
-  server like `https://hub.example.com/user/<name>`); empty turns the Jupyter
-  tool off. A URL as Jupyter prints it (`http://localhost:8888/lab?token=…`)
-  works: the settings split off the token.
+  server like `https://hub.example.com/user/<name>`); required.
 - `jupyter_token` or `jupyter_password`: how to log in to it (one of them).
 - `jupyter_folder`: the folder below the Jupyter root for the conversations'
   folders.
@@ -615,39 +479,43 @@ keyring.
 
 Changes apply to the next conversation; no restart needed.
 
-## Run from the source tree
+## Service and logs
 
 ```bash
-/usr/bin/python3 -m venv --system-site-packages .venv
-.venv/bin/pip install -r requirements.txt
-./setup_workspace.sh "$PWD" "$PWD/.venv/bin/python"   # optional 3rd argument: a chemotionapi tag
-.venv/bin/python app.py --show
+systemctl --user status chem-assistent.service
+journalctl --user -u chem-assistent.service -f
+```
+
+“Stop app” / “Start app” in the settings stops or starts the service.
+
+## Remove
+
+```bash
+~/.local/share/chem-assistent-go/uninstall.sh      # Windows: uninstall.ps1 in the app folder
+```
+
+(or `./uninstall.sh` in a checkout; `uninstall-go.sh` forwards to it). It keeps
+`~/.config/chem-assistent/`, the keyring entries and the history.
+
+## Build from source
+
+You need Go (the version in `go/go.mod`; no Python):
+
+```bash
+sudo apt install libgtk-3-dev libgtksourceview-4-dev    # GTK 3 headers (cgo)
+cd go
+go build -o chem-assistent ./cmd/chem-assistent
+CGO_ENABLED=0 go build -o chem-assistent-headless ./cmd/chem-assistent-headless   # no GTK
+./chem-assistent --show                                  # --settings opens the settings
 ```
 
 `--show` opens the prompt right away. Starting the app while it already runs
 opens the prompt in the running instance (the **ChemAssistent** menu entry does
-this too).
-
-chemotion_api needs Python 3.13 or newer. If the system Python is older
-(Ubuntu 22.04 has 3.10), use a newer one (e.g. `python3.14` from the
-deadsnakes PPA) **without** `--system-site-packages` (Debian shares
-`/usr/lib/python3/dist-packages` between Python versions, and its `gi` only
-works with the system Python) and build PyGObject for it; on GLib older than
-2.80 (Ubuntu 22.04) that is PyGObject 3.50:
-
-```bash
-sudo apt install libgirepository1.0-dev libcairo2-dev python3.14-dev
-python3.14 -m venv .venv
-.venv/bin/pip install "PyGObject<3.51" pycairo -r requirements.txt
-```
-
-Tests (pytest; the AI is simulated, the Chemotion tests need the local test
-instance and are skipped without it; details in `tests/README.md`):
-
-```bash
-.venv/bin/pip install pytest
-.venv/bin/python -m pytest tests/
-```
+this too). Tests: `go test ./...` (the AI is simulated; tests that need a JupyterLab or a
+Chemotion test instance run only when you set the variables named in `CLAUDE.md`; the
+widget tests need Xvfb). The release archives are built by `.github/workflows/go-release.yml`
+(`go/build/linux.sh`, `go/build/windows/build.sh`). Building and the tests of the
+GTK app on Windows are done by that workflow only.
 
 ### On WSL (WSLg)
 
@@ -661,28 +529,11 @@ XWayland (WSLg hides the pointer over every X11 window until `wsl --shutdown`
 once an X11 app hid it while typing), so the prompt is not centered and
 the window maximizes without the grow animation.
 
-## Service
-
-```bash
-systemctl --user status chem-assistent.service
-journalctl --user -u chem-assistent.service -f
-```
-
-“Stop app” / “Start app” in the settings stops or starts the service.
-
-## Remove
-
-```bash
-~/.local/share/chem-assistent/uninstall.sh
-```
-
-(or `./uninstall.sh` in a checkout). Keeps `~/.config/chem-assistent/`.
-
 ## Headless Python package
 
 The `chemassistent` package is a thin Python interface to the Go program
-`chem-assistent-headless` (no GTK, no chemotion_api in your Python). Install it
-from a checkout:
+`chem-assistent-headless` (no GTK, no chemotion_api in your Python; the package has no
+dependencies). Install it from a checkout (Python 3.14):
 
 ```sh
 python -m pip install .
@@ -691,7 +542,7 @@ python -m pip install .
 It finds the program in this order: `ChemAssistent(..., program=...)`,
 `$CHEMASSISTENT_HEADLESS`, the `PATH`, then the installed Go app
 (`~/.local/share/chem-assistent-go/`, on Windows
-`%LOCALAPPDATA%\ChemAssistentGo\`; see "Try the Go app"). From a checkout:
+`%LOCALAPPDATA%\ChemAssistentGo\`; the release archives contain it). From a checkout:
 `cd go && CGO_ENABLED=0 go build -o ~/bin/chem-assistent-headless ./cmd/chem-assistent-headless`.
 
 **It needs a JupyterLab**: the program runs every snippet in a kernel there,
@@ -736,6 +587,16 @@ JupyterLab server); `ChemAssistent(..., api_tag="v402.0.1")` picks one
 yourself, `a.release` says which one runs. `api_path` is deprecated and
 ignored. A mismatch the program cannot resolve is issued as a
 `chemassistent.ChemotionVersionWarning` (`check_version=False` skips it).
+
+### Evals
+
+`evals/run_eval.py` (see `evals/README.md`) runs a set of tasks against one or more models
+through this wrapper and the headless program, against a Chemotion test instance and a
+JupyterLab, and writes `results.json`, `runs.csv` and `summary.md`:
+
+```sh
+.venv/bin/python evals/run_eval.py --model alias.complex-gpt --runs 3 --jupyter saved
+```
 
 ## License
 

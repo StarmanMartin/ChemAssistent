@@ -28,7 +28,7 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[2]  # the repo root: go/testdata/compat -> repo
+PYTHON = HERE / "python"  # frozen copy of the Python modules these generators use
 OUT = HERE / "config"
 
 SCRATCH = Path(tempfile.mkdtemp(prefix="compat-config-"))
@@ -37,7 +37,7 @@ os.environ["XDG_STATE_HOME"] = str(SCRATCH / "state")
 os.environ["XDG_RUNTIME_DIR"] = str(SCRATCH / "run")
 for name in ("CHEMOTION_PASSWORD", "KI_TOOLBOX_API_KEY", "GEMINI_API_KEY"):
     os.environ.pop(name, None)
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(PYTHON))
 
 import config  # noqa: E402
 import keystore  # noqa: E402

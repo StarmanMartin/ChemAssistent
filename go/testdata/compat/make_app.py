@@ -15,12 +15,12 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
+PYTHON = HERE / "python"  # frozen copy of the Python modules these generators use
 OUT = HERE / "app"
 
 os.environ.setdefault("XDG_STATE_HOME", tempfile.mkdtemp())
 os.environ.setdefault("XDG_CONFIG_HOME", tempfile.mkdtemp())
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(PYTHON))
 
 import app  # noqa: E402
 import agent  # noqa: E402

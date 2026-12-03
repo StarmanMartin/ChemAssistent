@@ -49,7 +49,7 @@ func pythonString(t *testing.T, source, name string) string {
 // jupyter/py/*.py are the code strings of jupyter.py (PREAMBLE, JOB_RUNNER): a change in the Python
 // app that Go does not follow fails here (the Go tests never start Python).
 func TestJupyterPyFilesEqualJupyterPy(t *testing.T) {
-	root := filepath.Join("..", "..", "..")
+	root := filepath.Join("..", "..", "testdata", "compat", "python") // frozen copy of the Python app
 	source, err := os.ReadFile(filepath.Join(root, "jupyter.py"))
 	if err != nil {
 		t.Skipf("jupyter.py is not next to go/ (%v)", err)

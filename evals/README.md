@@ -94,7 +94,7 @@ a server that reports none gives `–`.
   other's data), `{collection}` (the task collection's path) and
   `{setup.<key>}` (the setup code's `result`).
 - `setup`, `expect.check` and `cleanup` run like the agent's snippets
-  (`chemotion_runner.py`, logged-in `instance`) with `run`, `collection_path`,
+  (in the program's Chemotion kernel, logged-in `instance`) with `run`, `collection_path`,
   `collection` (the task collection, created if missing), `setup` (the setup
   result), `answer` (the last answer), `exchange` (the run's exchange folder
   as a `Path`, None without JupyterLab) and `delete_element(kind, id)` (REST

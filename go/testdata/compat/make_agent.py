@@ -35,7 +35,7 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
+PYTHON = HERE / "python"  # frozen copy of the Python modules these generators use
 AGENT = (HERE / "agent").resolve()
 PLACE = "@AGENT@"
 
@@ -43,8 +43,7 @@ TMP = tempfile.mkdtemp(prefix="make-agent-")
 os.environ["XDG_STATE_HOME"] = str(Path(TMP) / "state")
 os.environ["XDG_CONFIG_HOME"] = str(Path(TMP) / "config")
 os.environ["XDG_RUNTIME_DIR"] = TMP
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "tests"))
+sys.path.insert(0, str(PYTHON))
 
 import agent  # noqa: E402
 import documents  # noqa: E402

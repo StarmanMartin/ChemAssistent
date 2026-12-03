@@ -75,8 +75,12 @@ func TestUserRunsTheCard(t *testing.T) {
 	if !containsText(e.col.noteTexts(), "#1 Create a sample") {
 		t.Fatalf("notes = %v", e.col.noteTexts())
 	}
-	if conv.Working() {
-		t.Fatal("still working")
+	// TurnEnded is emitted from the agent's last event; busy is cleared when the agent's goroutine
+	// returns right after it (runTurn), so wait for that instead of checking at once (a CI race).
+	for deadline := time.Now().Add(2 * time.Second); conv.Working(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("still working")
+		}
 	}
 }
 

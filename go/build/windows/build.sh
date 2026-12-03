@@ -140,7 +140,7 @@ echo "pixbuf loaders in the cache: $(grep -c '^"' "$B/lib/gdk-pixbuf-2.0/2.10.0/
 cp -r "$REPO/skills" "$B/skills"
 cp "$REPO/chem-assistent.svg" "$REPO/chem-assistent-panel.svg" "$B/"
 cp "$REPO/LICENSE" "$B/LICENSE.txt"
-cp "$REPO/uninstall-go.ps1" "$B/uninstall-go.ps1"
+cp "$REPO/uninstall.ps1" "$B/uninstall.ps1"
 cat > "$B/build.json" <<JSON
 {"app_commit": "$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo unknown)",
  "version": "$VERSION",

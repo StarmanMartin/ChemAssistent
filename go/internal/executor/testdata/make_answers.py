@@ -9,7 +9,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[4]
-sys.path.insert(0, str(ROOT))
+# The Python app is gone (G9): its frozen copy (go/testdata/compat/python) holds app.py.
+sys.path.insert(0, str(ROOT / "go" / "testdata" / "compat" / "python"))
 
 import app  # noqa: E402
 
