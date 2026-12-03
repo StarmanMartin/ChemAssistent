@@ -1,105 +1,93 @@
-"""Synchronous, GTK-free interface to the built-in assistant."""
+"""Synchronous Python interface to the headless assistant.
+
+The assistant itself is the Go program ``chem-assistent-headless``; this
+module starts one per ``ChemAssistent`` and speaks its JSON-lines protocol
+over stdin/stdout (design: dev/g8/design.md). Nothing of chemotion_api, the
+agent or the snippet runner is imported here: code runs in the program's
+JupyterLab kernel.
+"""
 from __future__ import annotations
 
 import dataclasses
+import inspect
 import json
 import os
-import re
+import queue
+import shutil
 import signal
 import subprocess
-import sys
 import tempfile
 import threading
+import traceback
 import uuid
 import warnings
-from collections.abc import Callable
+import weakref
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from .agent import Agent, AgentError, FAILED_TEXT, RAN_TEXT, clip
-from .config import (AI_TOKEN_ENV, WINDOWS, Config, agent_of, ai_token, jupyter_problem, load_config,
-                     read_raw_config)
-from . import api_versions, workspace as workspace_module
+from .config import AI_TOKEN_ENV, WINDOWS, Config, agent_of, ai_token, jupyter_problem, load_config, read_raw_config
 
-
-# Started by path, not with -m: -m puts the caller's cwd first on sys.path,
-# where a chemotion_api.py or json.py would be imported instead (with the
-# password on stdin).
-RUNNER = Path(__file__).resolve().with_name("chemotion_runner.py")
-# How much of the runner's stderr a crash report keeps.
+# The program's file name, in $PATH and in the installed Go app.
+PROGRAM_NAME = "chem-assistent-headless" + (".exe" if WINDOWS else "")
+PROGRAM_ENV = "CHEMASSISTENT_HEADLESS"
+# How much of the program's stderr a crash report keeps.
 MAX_CRASH_CHARS = 3000
-# The install hint of a version warning when the release is not known: the
-# package's chemotion_api comes from pip.
-PIP_ADVICE = (' with pip (release line XYZ is made for ELN X.Y.Z: pip install '
-              '"chemotion-api==401.*" for 4.0.1, "chemotion-api==312.*" for 3.1.2)')
-# Version checks already made in this process: (url, api_path, installed release) -> warning.
-_version_checks: dict[tuple[str, str, str], str] = {}
+# How long the program gets to end after "shutdown" / how long an interrupted
+# prompt waits for the program's answer to the cancel.
+SHUTDOWN_WAIT_S = 3
+INTERRUPT_WAIT_S = 10
+# Seconds on top of run_code's timeout_s for the answer to arrive.
+RUN_CODE_SLACK_S = 60
+# `start` may provision a chemotion_api release in the kernel.
+START_TIMEOUT_S = 600
+
+
+class AgentError(Exception):
+    """The AI or the agent failed, or the prompt was stopped (cancel())."""
+
+
+class HeadlessError(RuntimeError):
+    """The headless program is missing, crashed or broke the protocol."""
 
 
 class ChemotionVersionWarning(UserWarning):
-    """The installed chemotion_api is not made for the server's ELN version."""
+    """The chemotion_api in the kernel is not made for the server's ELN version."""
 
 
-def installed_release(api_path: str | os.PathLike | None = None) -> str:
-    """The pip-installed chemotion_api as a release tag ("v401.1.1"), or "".
-    `api_path`: judge the chemotion_api installed in that directory (its
-    dist-info, e.g. pip install --target) instead of this environment's."""
-    from importlib import metadata
-
-    if api_path is None:
-        try:
-            return "v" + metadata.version("chemotion-api")
-        except metadata.PackageNotFoundError:
-            return ""
-    for dist in metadata.distributions(path=[str(api_path)]):
-        name = re.sub(r"[-_.]+", "-", dist.metadata["Name"] or "").lower()
-        if name == "chemotion-api" and dist.version:
-            return "v" + dist.version
-    return ""
+def installed_program() -> Path:
+    """Where the Go desktop app's installer puts the program."""
+    if WINDOWS:
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+        return base / "ChemAssistentGo" / PROGRAM_NAME
+    return Path.home() / ".local" / "share" / "chem-assistent-go" / PROGRAM_NAME
 
 
-def runner_env(api_path: str | os.PathLike | None) -> dict[str, str] | None:
-    """The runner's environment: None (inherit) without `api_path`, else a
-    copy of os.environ with `api_path` first on PYTHONPATH, so the runner
-    imports that chemotion_api (os.environ itself stays as it is)."""
-    if api_path is None:
-        return None
-    env = dict(os.environ)
-    rest = env.get("PYTHONPATH", "")
-    env["PYTHONPATH"] = os.pathsep.join([str(api_path)] + [rest] * bool(rest))
-    return env
-
-
-def version_warning(config: Config, api_path: str | os.PathLike | None = None) -> str:
-    """The warning when the installed chemotion_api (the one in `api_path`
-    when given) does not fit the ELN version of `config.url` (its public
-    /about page), else "" (also when the server or the release list cannot
-    be read). Cached per process."""
-    installed = installed_release(api_path)
-    key = (config.url, str(api_path or ""), installed)
-    if key in _version_checks:
-        return _version_checks[key]
-    try:
-        eln = api_versions.server_eln_version(config.url, config.verify_tls)
-    except Exception:  # unreachable, no /about: nothing to judge, not cached
-        return ""
-    try:
-        tags = api_versions.list_tags(timeout=15)
-    except Exception:  # no git, offline: check_installed judges by the line alone
-        tags = None
-    advice = PIP_ADVICE
-    if tags is not None:
-        try:
-            line = api_versions.line_of(api_versions.release_for(api_versions.clean_eln_version(eln), tags).tag)
-            advice = f' with pip install "chemotion-api=={line}.*"'
-        except api_versions.VersionError:
-            pass  # no release for it: check_installed says nothing either
-    text = api_versions.check_installed(eln, tags, installed, advice)
-    _version_checks[key] = text
-    return text
+def find_program(program: str | os.PathLike | Sequence[str] | None = None) -> list[str]:
+    """The command that starts the program: `program` (a path, or a command
+    as a list), else $CHEMASSISTENT_HEADLESS, else `chem-assistent-headless`
+    on the PATH, else the installed Go app's. HeadlessError names where it
+    looked."""
+    if program is not None:
+        return [str(part) for part in program] if isinstance(program, (list, tuple)) else [str(program)]
+    chosen = os.environ.get(PROGRAM_ENV)
+    if chosen:
+        if not Path(chosen).is_file():
+            raise HeadlessError(f"{PROGRAM_ENV} points to {chosen}, which is not a file.")
+        return [chosen]
+    found = shutil.which("chem-assistent-headless")
+    if found:
+        return [found]
+    installed = installed_program()
+    if installed.is_file():
+        return [str(installed)]
+    raise HeadlessError(
+        f"The headless program {PROGRAM_NAME} was not found: not in ${PROGRAM_ENV}, not on the PATH, not at "
+        f"{installed}. Install the Go app (install-go.sh / install-go.ps1), build it with `go build -o "
+        f"{PROGRAM_NAME} ./go/cmd/chem-assistent-headless`, or set {PROGRAM_ENV}.")
 
 
 def _kill_tree(process: subprocess.Popen) -> None:
-    """Kills the runner and whatever the snippet started."""
+    """Kills the program and whatever it started."""
     if process.poll() is not None:
         return
     try:
@@ -114,19 +102,12 @@ def _kill_tree(process: subprocess.Popen) -> None:
     process.wait()
 
 
-def _free_name(folder: Path, pattern: str) -> Path:
-    """The first folder/pattern.format(n), n = 1, 2, ..., that does not exist."""
-    folder.mkdir(parents=True, exist_ok=True)
-    number = 1
-    while (folder / pattern.format(number)).exists():
-        number += 1
-    return folder / pattern.format(number)
-
-
 def saved_config() -> Config:
-    """The desktop app's settings. Without a readable keyring (a venv without
-    PyGObject, a locked keyring) CHEMOTION_PASSWORD and KI_TOOLBOX_API_KEY
-    may stand in for the secrets kept there."""
+    """The desktop app's settings as a Config (read by this process). Without
+    a readable keyring (a venv without PyGObject, a locked keyring)
+    CHEMOTION_PASSWORD and KI_TOOLBOX_API_KEY may stand in for the secrets
+    kept there. ChemAssistent("") does not use it: the program reads the
+    saved settings itself."""
     raw = read_raw_config()
     if raw.keyring_problem:
         missing = []
@@ -145,206 +126,404 @@ def saved_config() -> Config:
     return load_config(keyring_required=False)
 
 
-class ChemAssistent:
-    """A headless assistant. An empty config uses the desktop settings.
+def config_dict(config: Config, *, report_bugs: bool = False) -> dict:
+    """`config` as the keys of config.json, which the program takes in `start`
+    (secrets included; the program never saves it). Ollama is the same
+    OpenAI-compatible API, so the agent is always "api"."""
+    return {"url": config.url, "user": config.user, "password": config.password,
+            "chemotion_token": config.chemotion_token, "verify_tls": config.verify_tls,
+            "agent": "api", "ai_url": config.ai_url, "ai_token": config.ai_token, "ai_model": config.ai_model,
+            "execution_timeout": config.execution_timeout, "restart_wait": config.restart_wait,
+            "jupyter_url": config.jupyter_url, "jupyter_token": config.jupyter_token,
+            "jupyter_password": config.jupyter_password, "jupyter_folder": config.jupyter_folder,
+            "jupyter_verify_tls": config.jupyter_verify_tls, "github_token": config.github_token,
+            # Public issues only when the caller asks; a script must not read
+            # the desktop's saved conversations.
+            "developer_mode": report_bugs, "history_access": False}
 
-    ``approve`` receives (purpose, code) and must return True to run code.
+
+def _raise(error: dict):
+    """The exception for an error response of the program."""
+    kind = str(error.get("kind") or "internal")
+    message = str(error.get("message") or kind)
+    if kind in ("config", "jupyter"):
+        raise ValueError(message)
+    if kind == "stopped":
+        raise AgentError(message or "The conversation was stopped.")
+    if kind == "agent":
+        raise AgentError(message)
+    raise HeadlessError(f"{kind}: {message}")
+
+
+def _event_arguments(function: Callable, event: dict) -> dict:
+    """The keyword arguments of an approval event that `function` takes by
+    name (`target`, `read_only`) or through **kwargs."""
+    try:
+        parameters = inspect.signature(function).parameters
+    except (TypeError, ValueError):
+        return {}
+    extra = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters.values())
+    values = {"target": str(event.get("target") or ""), "read_only": bool(event.get("read_only"))}
+    return {name: value for name, value in values.items() if extra or name in parameters}
+
+
+class _Program:
+    """One running headless program: the request/response bookkeeping and
+    the events. Holds no reference to the ChemAssistent that owns it, so that
+    one can be garbage collected (which ends the program)."""
+
+    def __init__(self, command: list[str], approve, on_execution) -> None:
+        self.approve = approve
+        self.on_execution = on_execution
+        self.conversation_callbacks: dict[str, Callable | None] = {}
+        self.warnings: list[str] = []
+        self._ids = 0
+        self._pending: dict[int, queue.Queue] = {}
+        self._lock = threading.Lock()
+        self._write_lock = threading.Lock()
+        self._stderr: list[str] = []
+        self.dead = ""
+        self.closed = False
+        try:
+            self.process = subprocess.Popen(
+                command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                encoding="utf-8", errors="replace", bufsize=1, start_new_session=not WINDOWS,
+                creationflags=(subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW) if WINDOWS else 0)
+        except OSError as exc:
+            raise HeadlessError(f"Could not start {' '.join(command)}: {exc}") from exc
+        self._readers = [threading.Thread(target=self._read_stdout, daemon=True),
+                         threading.Thread(target=self._read_stderr, daemon=True)]
+        for reader in self._readers:
+            reader.start()
+
+    # --- reading ---
+    def _read_stderr(self) -> None:
+        try:
+            for line in self.process.stderr:
+                self._stderr.append(line)
+                del self._stderr[:-200]
+        except (OSError, ValueError):
+            pass
+
+    def _read_stdout(self) -> None:
+        try:
+            for line in self.process.stdout:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    message = json.loads(line)
+                except ValueError:
+                    self._stderr.append(line + "\n")  # not the protocol: keep it for a crash report
+                    continue
+                if not isinstance(message, dict):
+                    continue
+                if "event" in message:
+                    self._event(message)
+                elif isinstance(message.get("id"), int):
+                    with self._lock:
+                        waiting = self._pending.pop(message["id"], None)
+                    if waiting is not None:
+                        waiting.put(message)
+        except (OSError, ValueError):
+            pass
+        finally:
+            self._ended()
+
+    def _ended(self) -> None:
+        """stdout is closed: the program ended. Every waiting request fails."""
+        try:
+            self.process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            pass
+        self._readers[1].join(1)
+        code = self.process.poll()
+        tail = "".join(self._stderr).strip()[-MAX_CRASH_CHARS:]
+        if self.closed:
+            self.dead = "The headless program was shut down."
+        else:
+            self.dead = f"The headless program ended unexpectedly (exit code {code})." + (f"\n{tail}" if tail else "")
+        with self._lock:
+            waiting, self._pending = list(self._pending.values()), {}
+        for item in waiting:
+            item.put({"crash": self.dead})
+
+    def _event(self, event: dict) -> None:
+        kind = event.get("event")
+        if kind == "approve":
+            threading.Thread(target=self._approve, args=(event,), daemon=True).start()
+        elif kind == "execution":
+            for callback in (self.conversation_callbacks.get(str(event.get("conversation"))), self.on_execution):
+                if callback is not None:
+                    try:
+                        callback(event)
+                    except Exception:
+                        traceback.print_exc()
+        elif kind == "warning":
+            self.warnings.append(str(event.get("text") or ""))
+
+    def _approve(self, event: dict) -> None:
+        ok = False
+        if self.approve is not None:
+            try:
+                ok = self.approve(str(event.get("purpose") or ""), str(event.get("code") or ""),
+                                  **_event_arguments(self.approve, event)) is True
+            except Exception:  # a failing approval function rejects the code
+                traceback.print_exc()
+        try:
+            self._send({"method": "approve", "params": {"request": event.get("request"), "ok": ok}})
+        except HeadlessError:
+            pass
+
+    # --- writing ---
+    def _send(self, message: dict) -> None:
+        if self.dead:
+            raise HeadlessError(self.dead)
+        try:
+            with self._write_lock:
+                self.process.stdin.write(json.dumps(message, ensure_ascii=False) + "\n")
+                self.process.stdin.flush()
+        except (OSError, ValueError) as exc:
+            self._readers[0].join(3)  # the reader collects the crash report
+            raise HeadlessError(self.dead or f"The headless program does not answer: {exc}") from exc
+
+    def submit(self, method: str, params: dict | None = None) -> queue.Queue:
+        """Sends a request; the answer arrives in the returned queue."""
+        waiting: queue.Queue = queue.Queue()
+        with self._lock:
+            if self.dead:
+                raise HeadlessError(self.dead)
+            self._ids += 1
+            request = self._ids
+            self._pending[request] = waiting
+        self._send({"id": request, "method": method, "params": params or {}})
+        return waiting
+
+    @staticmethod
+    def wait(waiting: queue.Queue, timeout: float | None = None):
+        """The result of a submitted request (raises its error). The short
+        polling keeps Ctrl+C working everywhere."""
+        waited = 0.0
+        while True:
+            try:
+                message = waiting.get(timeout=0.5)
+                break
+            except queue.Empty:
+                waited += 0.5
+                if timeout is not None and waited >= timeout:
+                    raise HeadlessError("The headless program did not answer in time.") from None
+        if "crash" in message:
+            raise HeadlessError(message["crash"])
+        if message.get("error"):
+            _raise(message["error"])
+        return message.get("result")
+
+    def request(self, method: str, params: dict | None = None, timeout: float | None = None):
+        return self.wait(self.submit(method, params), timeout)
+
+    # --- ending ---
+    def shutdown(self) -> None:
+        """Asks the program to end, kills its process tree if it does not."""
+        if self.closed:
+            return
+        self.closed = True
+        if self.process.poll() is None:
+            try:
+                self._send({"id": 0, "method": "shutdown", "params": {}})
+                self.process.stdin.close()
+            except (HeadlessError, OSError, ValueError):
+                pass
+            try:
+                self.process.wait(timeout=SHUTDOWN_WAIT_S)
+            except subprocess.TimeoutExpired:
+                pass
+        _kill_tree(self.process)  # also what the program started
+
+
+def _start(command, approve, on_execution, params: dict) -> tuple[_Program, dict]:
+    program = _Program(command, approve, on_execution)
+    try:
+        result = program.request("start", params, timeout=START_TIMEOUT_S)
+    except BaseException:
+        program.shutdown()
+        raise
+    return program, result if isinstance(result, dict) else {}
+
+
+def version_warning(config: Config, api_path: str | os.PathLike | None = None, *,
+                    program: str | os.PathLike | Sequence[str] | None = None) -> str:
+    """The warning when the chemotion_api the program uses does not fit the
+    ELN version of `config.url`, else "". Starts a program for the check.
+    `api_path` is deprecated and ignored."""
+    if api_path is not None:
+        warnings.warn("api_path is ignored: the program picks the release from the server (api_tag=)",
+                      DeprecationWarning, stacklevel=2)
+    params = {"config": config_dict(config), "report_bugs": False, "jupyter": False, "exchange_dir": None,
+              "api_tag": None, "workspace": None, "check_version": True}
+    process, result = _start(find_program(program), None, None, params)
+    try:
+        return str(result.get("version_warning") or "")
+    finally:
+        process.shutdown()
+
+
+class ChemAssistent:
+    """A headless assistant. An empty config uses the desktop settings (the
+    program reads them). Starts one ``chem-assistent-headless`` process, which
+    ends with close(), when the object is garbage collected or at exit.
+
+    ``approve`` receives (purpose, code) and must return True to run code
+    (it is called from a helper thread). It also gets ``target`` and
+    ``read_only`` (the kernel's check whether the code only reads) as keyword
+    arguments when it declares parameters of those names or **kwargs.
     Generated code is rejected by default; approval is not a sandbox.
+    ``on_execution``: called with the event dict ({conversation, target,
+    purpose, code, seconds, ran, ok, answer}) after each execute_* call.
     ``report_bugs``: the agent reports chemotion_api bugs it finds with
-    report_api_bug (developer mode: a public GitHub issue with the config's
-    github_token, else a draft in issues.ISSUES_DIR).
+    report_api_bug (a public GitHub issue with the config's github_token,
+    else a draft).
     ``jupyter``: the agent also gets execute_jupyter in the config's
-    JupyterLab (needs websocket-client, the extra ``jupyter``); each
-    conversation has its own notebook and kernel and an exchange folder
-    below ``exchange_dir`` (default: a new temporary folder, kept), see
-    ``Conversation.exchange``. There are no background jobs.
-    ``check_version``: compare the installed chemotion_api with the server's
-    ELN version (public /about page, the release list via git) and warn
-    with a ChemotionVersionWarning on a mismatch (also in ``version_warning``).
-    ``api_path``: a directory with another chemotion_api (and its
-    dependencies), e.g. from ``pip install --target``; it is put first on
-    PYTHONPATH of the runner that executes the snippets (only in the
-    runner's environment, os.environ is not changed), and the version check
-    judges the chemotion_api installed there. None: this environment's.
+    JupyterLab; each conversation has its own notebook and kernel and an
+    exchange folder below ``exchange_dir`` (default: a new temporary folder,
+    kept), see ``Conversation.exchange``. There are no background jobs.
+    ``check_version``: compare the server's ELN version with the
+    chemotion_api release the program uses and warn with a
+    ChemotionVersionWarning on a mismatch (also in ``version_warning``).
+    ``api_tag``: use that chemotionapi release (e.g. "v401.1.1") instead of
+    the one for the server's ELN version. ``api_path`` is deprecated and
+    ignored.
     ``workspace``: the workspace (CHEMOTION_API.md, chemotionapi/ with its
-    skills, chemotionapi.tag) this assistant's conversations use for the
-    system prompt and the read-only file tools, instead of
-    config.WORKSPACE_DIR; it must contain CHEMOTION_API.md. None: WORKSPACE_DIR.
+    skills) the program uses instead of its own; None: its default.
+    ``program``: the program (path or command list) instead of the lookup in
+    find_program().
     """
 
     def __init__(self, config: Config | str = "", *,
-                 approve: Callable[[str, str], bool] | None = None, report_bugs: bool = False,
+                 approve: Callable[..., bool] | None = None, report_bugs: bool = False,
                  jupyter: bool = False, exchange_dir: str | os.PathLike | None = None,
                  check_version: bool = True, api_path: str | os.PathLike | None = None,
-                 workspace: str | os.PathLike | None = None) -> None:
-        if config == "":
-            config = saved_config()
-        if not isinstance(config, Config):
+                 workspace: str | os.PathLike | None = None, api_tag: str | None = None,
+                 on_execution: Callable[[dict], None] | None = None,
+                 program: str | os.PathLike | Sequence[str] | None = None) -> None:
+        if api_path is not None:
+            warnings.warn("api_path is ignored: the program picks the chemotionapi release from the server "
+                          "(use api_tag= to choose one)", DeprecationWarning, stacklevel=2)
+        if config != "" and not isinstance(config, Config):
             raise TypeError('config must be a Config or "" to use saved settings')
-        if config.agent not in ("api", "ollama"):
-            raise ValueError("The headless interface supports OpenAI-compatible API and Ollama agents only")
-        # Public issues only when the caller asks (report_bugs: the evals);
-        # a script must not read the desktop's saved conversations.
-        self.config = dataclasses.replace(config, developer_mode=report_bugs, history_access=False)
+        if isinstance(config, Config):
+            if config.agent not in ("api", "ollama"):
+                raise ValueError("The headless interface supports OpenAI-compatible API and Ollama agents only")
+            if jupyter and not config.jupyter:
+                raise ValueError(f"jupyter=True needs a JupyterLab in the config: "
+                                 f"{jupyter_problem(dataclasses.asdict(config)) or 'jupyter_url is empty'}")
+            self.config = dataclasses.replace(config, developer_mode=report_bugs, history_access=False)
+            sent = config_dict(config, report_bugs=report_bugs)
+        else:
+            self.config = None  # the program's saved settings
+            sent = None
         self.approve = approve
-        if jupyter:
-            problem = jupyter_problem(dataclasses.asdict(config)) if config.jupyter else "jupyter_url is empty"
-            if problem:
-                raise ValueError(f"jupyter=True needs a JupyterLab in the config: {problem}")
-            exchange_dir = Path(exchange_dir) if exchange_dir else Path(tempfile.mkdtemp(prefix="chemassistent-"))
         self.jupyter = jupyter
+        if jupyter:
+            exchange_dir = Path(exchange_dir) if exchange_dir else Path(tempfile.mkdtemp(prefix="chemassistent-"))
         self.exchange_dir = Path(exchange_dir).expanduser().resolve() if jupyter else None
         self.workspace = Path(workspace).expanduser().resolve() if workspace is not None else None
-        if self.workspace is not None and not workspace_module.reference_ready(self.workspace):
-            raise ValueError(f"{workspace_module.REFERENCE} is missing in the workspace {self.workspace}")
-        self.api_path = Path(api_path).expanduser().resolve() if api_path is not None else None
-        self.version_warning = version_warning(config, self.api_path) if check_version else ""
+        params = {"config": sent, "report_bugs": report_bugs, "jupyter": jupyter,
+                  "exchange_dir": str(self.exchange_dir) if self.exchange_dir else None, "api_tag": api_tag,
+                  "workspace": str(self.workspace) if self.workspace else None, "check_version": check_version}
+        self._program, started = _start(find_program(program), approve, on_execution, params)
+        self._finalizer = weakref.finalize(self, self._program.shutdown)
+        self.version = str(started.get("version") or "")
+        self.release = str(started.get("release") or "")
+        self.version_warning = str(started.get("version_warning") or "") if check_version else ""
         if self.version_warning:
             warnings.warn(self.version_warning, ChemotionVersionWarning, stacklevel=2)
         self.conversations = Conversations(self)
+
+    def run_code(self, code: str, variables: dict | None = None, timeout_s: int = 300) -> dict:
+        """Runs `code` in the kernel, logged in to Chemotion with `instance`
+        predefined and `variables` as a dict named `variables`. Returns
+        {ok, result, stdout, error}. Not approved by anyone: the caller's own
+        code (the evals' setup, check and cleanup)."""
+        result = self._program.request("run_code", {"code": code, "variables": variables or {},
+                                                    "timeout_s": timeout_s}, timeout=timeout_s + RUN_CODE_SLACK_S)
+        return result if isinstance(result, dict) else {"ok": False, "error": "the program sent no object"}
+
+    def close(self) -> None:
+        """Ends the program (and with it every conversation's kernel)."""
+        self._finalizer()
+
+    def __enter__(self) -> ChemAssistent:
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        self.close()
 
 
 class Conversations:
     def __init__(self, assistant: ChemAssistent) -> None:
         self._assistant = assistant
 
-    def new_conversation(self) -> Conversation:
-        return Conversation(self._assistant)
+    def new_conversation(self, extra_body: dict | None = None, report_origin: str = "",
+                         on_execution: Callable[[dict], None] | None = None) -> Conversation:
+        """`extra_body`: fields added to every chat completion request;
+        `report_origin`: names the origin in bug reports; `on_execution`: as
+        the assistant's, for this conversation only."""
+        return Conversation(self._assistant, extra_body or {}, report_origin, on_execution)
 
 
 class Conversation:
-    """An independent in-memory conversation; prompt() returns the final answer."""
+    """An independent conversation; prompt() returns the final answer."""
 
-    def __init__(self, assistant: ChemAssistent) -> None:
-        self._assistant = assistant
+    def __init__(self, assistant: ChemAssistent, extra_body: dict, report_origin: str, on_execution) -> None:
+        self._assistant = assistant  # keeps the program alive while a conversation is used
+        self._program = assistant._program
         self._lock = threading.Lock()
-        self._error = ""
-        # headless: no save_lesson (a prompt, maybe from an untrusted document,
-        # must not write into the lessons every desktop conversation reads),
-        # and a prompt that knows there is no window or result panel.
-        # With JupyterLab: the exchange folder both tools share, and the
-        # notebook (kernel) of this conversation.
-        self.id = uuid.uuid4().hex
-        self.exchange: Path | None = None
-        self._bridge = None
-        if assistant.jupyter:
-            if __package__:
-                from .jupyter import JupyterBridge
-            else:
-                from jupyter import JupyterBridge
-            self.exchange = assistant.exchange_dir / self.id
-            self._bridge = JupyterBridge(assistant.config, self.id, self.exchange)
-        self._agent = Agent(assistant.config,
-                            workspace_module.system_prompt(self.exchange, developer=assistant.config.developer_mode,
-                                                           headless=True, workspace=assistant.workspace),
-                            self._execute, self._event, exchange=self.exchange, headless=True,
-                            workspace=assistant.workspace)
+        result = self._program.request("new_conversation", {"extra_body": extra_body,
+                                                            "report_origin": report_origin})
+        self.id: str = str(result.get("conversation") or uuid.uuid4().hex)
+        self.exchange: Path | None = Path(result["exchange"]) if result.get("exchange") else None
+        self._notebook_url = str(result.get("notebook_url") or "")
+        self._closed = False
+        if on_execution is not None:
+            self._program.conversation_callbacks[self.id] = on_execution
 
     @property
     def notebook_url(self) -> str:
         """The conversation's notebook in JupyterLab ("" without)."""
-        return self._bridge.notebook_url if self._bridge is not None else ""
+        return self._notebook_url
+
+    def _state(self) -> dict:
+        result = self._program.request("state", {"conversation": self.id})
+        return result if isinstance(result, dict) else {}
+
+    @property
+    def messages(self) -> list[dict]:
+        """The conversation's messages (OpenAI format, without the system
+        prompt, images as text notes)."""
+        return list(self._state().get("messages") or [])
+
+    @property
+    def usage(self) -> list[dict]:
+        """One entry per chat completion: model, seconds, input/output/cached/
+        reasoning tokens, cost (None where the server did not say)."""
+        return list(self._state().get("usage") or [])
+
+    def cancel(self) -> None:
+        """Stops the running prompt(): it raises AgentError."""
+        self._program.request("cancel", {"conversation": self.id}, timeout=30)
 
     def close(self) -> None:
         """Shuts the conversation's JupyterLab kernel down (the notebook and
-        the exchange folder stay). Without JupyterLab nothing to do."""
-        if self._bridge is not None:
-            self._bridge.client.close_session(self._bridge.notebook)
-
-    def _event(self, kind: str, data) -> None:
-        if kind == "error":
-            self._error = str(data)
-        elif kind == "stopped":
-            self._error = "The conversation was stopped."
-
-    def _execute(self, purpose: str, code: str, cancelled: threading.Event, target: str) -> str:
-        approve = self._assistant.approve
-        if cancelled.is_set() or approve is None or approve(purpose, code) is not True:
-            return "Not run: code execution was not approved by the caller."
-        if target == "jupyter" and self._bridge is not None:
-            return self._execute_jupyter(purpose, code, cancelled)
-        if target != "chemotion":
-            return f"{FAILED_TEXT}\nThe headless interface cannot run {target!r} code."
-        config = self._assistant.config
-        request = {"url": config.url, "user": config.user, "password": config.password,
-                   "token": config.chemotion_token, "verify_tls": config.verify_tls, "code": code,
-                   "exchange": str(self.exchange) if self.exchange is not None else None}
+        the exchange folder stay)."""
+        if self._closed:
+            return
+        self._closed = True
+        self._program.conversation_callbacks.pop(self.id, None)
         try:
-            process = subprocess.Popen([sys.executable, str(RUNNER)], stdin=subprocess.PIPE,
-                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                       encoding="utf-8", env=runner_env(self._assistant.api_path),
-                                       start_new_session=not WINDOWS,
-                                       creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if WINDOWS else 0)
-        except OSError as exc:
-            return f"{FAILED_TEXT}\nCould not start the runner: {exc}"
-        try:
-            stdout, stderr = process.communicate(json.dumps(request), timeout=config.execution_timeout)
-        except subprocess.TimeoutExpired:
-            _kill_tree(process)
-            return f"{FAILED_TEXT}\nStopped after {config.execution_timeout} s (execution_timeout)."
-        except BaseException:  # Ctrl+C: no runner left behind
-            _kill_tree(process)
-            raise
-        try:
-            outcome = json.loads(stdout)
-            if not isinstance(outcome, dict):
-                raise ValueError("not an object")
-        except ValueError:
-            detail = (stderr or stdout or "").strip()[-MAX_CRASH_CHARS:]
-            return f"{FAILED_TEXT}\nThe runner ended unexpectedly (exit code {process.returncode}).\n{detail}"
-        parts = [RAN_TEXT if outcome.get("ok") else f"{FAILED_TEXT}\n{outcome.get('error', '')}"]
-        if outcome.get("stdout"):
-            parts.append("Printed output:\n" + str(outcome["stdout"]))
-        if outcome.get("ok"):
-            parts.append("result = " + json.dumps(outcome.get("result"), ensure_ascii=False))
-            if self.exchange is not None and outcome.get("result") is not None:
-                # As in the app: the result is a file for execute_jupyter.
-                path = _free_name(self.exchange, "chemotion_result_{}.json")
-                try:
-                    path.write_text(json.dumps(outcome["result"], ensure_ascii=False, indent=1), encoding="utf-8")
-                    parts.append(f"Saved in `exchange`: {path.name}")
-                except OSError as exc:
-                    parts.append(f"The result could not be saved in `exchange`: {exc}")
-        return clip("\n\n".join(parts))
-
-    def _execute_jupyter(self, purpose: str, code: str, cancelled: threading.Event) -> str:
-        """execute_jupyter: runs in the conversation's kernel (JupyterBridge);
-        figures are saved in the exchange folder as figure_<n>.png."""
-        import base64
-
-        if __package__:
-            from .jupyter import JupyterError
-        else:
-            from jupyter import JupyterError
-        try:
-            outcome = self._bridge.run(code, purpose, self._assistant.config.execution_timeout, cancelled)
-        except JupyterError as exc:
-            return f"{FAILED_TEXT}\n{exc}"
-        figures = []
-        for image in outcome.get("images") or []:
-            path = _free_name(self.exchange, "figure_{}.png")
-            try:
-                path.write_bytes(base64.b64decode(image))
-                figures.append(path)
-            except (OSError, ValueError):
-                pass
-        if figures:
-            self._bridge.mark_local(figures)
-        parts = []
-        if outcome.get("new_kernel"):
-            parts.append("The JupyterLab kernel is new (restarted): variables of earlier runs are gone.")
-        parts.append(RAN_TEXT if outcome.get("ok") else f"{FAILED_TEXT}\n{outcome.get('error', '')}")
-        if str(outcome.get("stdout") or "").strip():
-            parts.append(f"Printed output:\n{outcome['stdout']}")
-        if outcome.get("ok"):
-            result = outcome.get("result")
-            parts.append("Value of the last expression: " + (str(result) if result is not None else "none"))
-        exchanged = [("Figures shown, saved in `exchange`", [path.name for path in figures]),
-                     ("Sent from `exchange` to JupyterLab", outcome.get("uploaded")),
-                     ("New or changed in `exchange` from JupyterLab", outcome.get("downloaded"))]
-        parts.extend(f"{title}: {', '.join(names)}" for title, names in exchanged if names)
-        parts.extend(outcome.get("notes") or [])
-        return clip("\n\n".join(parts))
+            self._program.request("close", {"conversation": self.id}, timeout=60)
+        except HeadlessError:
+            if not self._program.dead:  # a dead program has no kernel of ours to shut down
+                raise
 
     def prompt(self, text: str, attachments: list | tuple = ()) -> str:
         """Send `text` and return the final answer. `attachments`: files or
@@ -365,22 +544,18 @@ class Conversation:
         if not self._lock.acquire(blocking=False):
             raise RuntimeError("This conversation is already processing a prompt")
         try:
-            self._error = ""
-            start = len(self._agent.messages)
+            waiting = self._program.submit("prompt", {"conversation": self.id, "text": text, "attachments": paths})
             try:
-                self._agent.send(text, paths)
-            except BaseException:
-                # Agent catches only Exception: after Ctrl+C every tool call
-                # still needs an answer, or the next request is refused.
-                self._agent.cancel()
-                self._agent._close_open_calls()
-                self._agent.busy = False
+                result = self._program.wait(waiting)
+            except KeyboardInterrupt:
+                # Ctrl+C: stop the turn so every open tool call is answered,
+                # and wait for it before the conversation is used again.
+                try:
+                    self._program.submit("cancel", {"conversation": self.id})
+                    self._program.wait(waiting, INTERRUPT_WAIT_S)
+                except (HeadlessError, AgentError, ValueError):
+                    pass
                 raise
-            if self._error:
-                raise AgentError(self._error)
-            for message in reversed(self._agent.messages[start:]):
-                if message.get("role") == "assistant" and not message.get("tool_calls"):
-                    return message.get("content") or ""
-            return ""
+            return str(result.get("answer") or "") if isinstance(result, dict) else ""
         finally:
             self._lock.release()
