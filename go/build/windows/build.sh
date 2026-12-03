@@ -25,6 +25,7 @@ LIC="$OUT/licenses-input"
 VERSION="${VERSION:-$(git -C "$REPO" describe --tags --always 2>/dev/null || echo dev)}"
 GUI_EXE="ChemAssistentGo.exe"
 CONSOLE_EXE="chem-assistent-console.exe"
+HEADLESS_EXE="chem-assistent-headless.exe"
 
 export CGO_ENABLED=1
 # gotk3 uses GTK APIs that GTK 3.24 has deprecated; keep the log readable.
@@ -55,6 +56,12 @@ pkg-config --modversion gtk+-3.0 gtksourceview-4
   go version
   go build -trimpath -ldflags "-s -w -H=windowsgui -X main.Version=$VERSION" -o "$B/$GUI_EXE" ./cmd/chem-assistent
   go build -trimpath -ldflags "-s -w -X main.Version=$VERSION" -o "$B/$CONSOLE_EXE" ./cmd/chem-assistent )
+
+# The headless program (the Python package `chemassistent` starts it): a console program without cgo and
+# without GTK, so no DLLs of the closure below belong to it. Its self-test: --version must say VERSION.
+( cd "$REPO/go" && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.Version=$VERSION" -o "$B/$HEADLESS_EXE" ./cmd/chem-assistent-headless )
+got="$("$B/$HEADLESS_EXE" --version | tr -d '\r')"
+[ "$got" = "$VERSION" ] || { echo "$HEADLESS_EXE --version says '$got', expected '$VERSION'" >&2; exit 1; }
 
 # own <bundle-relative path> <package owner of the source file>: one line of owners.tsv
 own() { printf '%s\t%s\n' "$1" "$2" >> "$LIC/owners.tsv"; }
