@@ -170,6 +170,11 @@ type shell struct {
 
 func (s *shell) options() ui.Options {
 	return ui.Options{
+		NotifyCard: func(conversation, purpose string) {
+			if d := s.desktop.Load(); d != nil {
+				d.NotifyCard(conversation, purpose)
+			}
+		},
 		Source:       s.source,
 		Install:      settingsform.ExplorerInstall(),
 		OpenSettings: func() { openSettings(nil) },

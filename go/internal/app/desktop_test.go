@@ -16,6 +16,7 @@ import (
 
 	"github.com/StarmanMartin/ChemAssistent/go/internal/ipc"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/jobs"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/notify"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/tray"
 )
 
@@ -442,4 +443,24 @@ func TestWindowsStatusIconTray(t *testing.T) {
 	if d.StartTray() {
 		t.Fatal("tray without StatusIcon")
 	}
+}
+
+// T33: a card that waits in a tab the user does not see raises a notification whose action selects the
+// conversation (fake notifier: no bus).
+func TestNotifyCardShowsAnActionThatOpensTheConversation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no notifications on Windows")
+	}
+	e := newEnv(t)
+	rec := &calls{}
+	var got []notify.Notification
+	d := NewDesktop(DesktopOptions{App: e.app0(t), Main: func(fn func()) { fn() },
+		OpenConversation: func(id string) { rec.add("open " + id) },
+		ShowNotification: func(n notify.Notification) { got = append(got, n) }})
+	d.NotifyCard("conv-7", "List the samples")
+	if len(got) != 1 || got[0].Summary != "Code waits for your confirmation" || got[0].Body != "List the samples" || len(got[0].Actions) != 2 {
+		t.Fatalf("notification = %+v", got)
+	}
+	got[0].Actions[0].OnInvoked()
+	rec.waitFor(t, "open conv-7")
 }

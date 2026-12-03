@@ -21,6 +21,23 @@ func (w *Window) buildMain() {
 			w.tabSelected(t)
 		}
 	})
+	// The dock's own tab of this panel is hidden while it is alone in its zone: its "Move to …" menu is
+	// offered from the conversation tabs (a right click on a tab or the empty strip, the Menu key).
+	w.tabs.AddEvents(int(gdk.BUTTON_PRESS_MASK))
+	w.tabs.Connect("button-press-event", func(nb *gtk.Notebook, ev *gdk.Event) bool {
+		b := gdk.EventButtonNewFromEvent(ev)
+		if b.Button() != 3 || !w.inTabStrip(b.Y()) || w.dock == nil {
+			return false
+		}
+		w.dock.OpenMenuAt(PanelConversation, w.tabs)
+		return true
+	})
+	w.tabs.Connect("popup-menu", func() bool {
+		if w.dock != nil {
+			w.dock.OpenMenuAt(PanelConversation, w.tabs)
+		}
+		return true
+	})
 	w.hdr = newHeader(headerActions{
 		Close:           w.Close,
 		Minimize:        func() { w.win.Iconify() },
@@ -69,4 +86,18 @@ func (w *Window) OpenModelMenu() {
 	if w.hdr != nil {
 		w.hdr.modelButton.SetActive(true)
 	}
+}
+
+// inTabStrip says whether y (in the tabs notebook's coordinates) is in the row of the tabs.
+func (w *Window) inTabStrip(y float64) bool {
+	bottom := 0
+	for _, t := range w.tabList {
+		if a := t.label.box.GetAllocation(); a != nil && a.GetY()+a.GetHeight() > bottom {
+			bottom = a.GetY() + a.GetHeight()
+		}
+	}
+	if bottom == 0 {
+		bottom = 40
+	}
+	return y <= float64(bottom)+6
 }

@@ -34,6 +34,7 @@ type Tab struct {
 	loading    bool // a continued conversation is being laid out (ShowSaved comes after the window grew)
 	closed     bool
 	cardStates map[int]string
+	confirm    *closeConfirm // the open "still working" question, nil without one
 
 	queueMu   sync.Mutex
 	queue     []app.Event
@@ -89,7 +90,7 @@ func (t *Tab) build() {
 		panic(err) // GTK could not make a box: nothing works then
 	}
 	t.chat = chat
-	t.label = newTabLabel(func() { t.w.closeTab(t) })
+	t.label = newTabLabel(func() { t.w.requestCloseTab(t) })
 	t.setTitle(t.conv.Title())
 }
 
@@ -211,6 +212,9 @@ func (t *Tab) handle(e app.Event) {
 		chat.AddCard(e, active)
 		t.cardStates[e.Card.Number] = e.Card.State
 		t.updateWaiting()
+		if e.Card.Actions && e.Card.State == app.StateWaiting && (!active || !w.win.IsActive()) && w.opts.NotifyCard != nil {
+			w.opts.NotifyCard(t.conv.ID(), e.Card.Purpose) // T33: the user is not looking at it
+		}
 	case app.CardChanged:
 		chat.UpdateCard(e.Card)
 		t.cardStates[e.Card.Number] = e.Card.State
@@ -403,4 +407,54 @@ func (w *Window) insertMention(text string) {
 	if c := w.Chat(); c != nil {
 		c.InsertMention(text)
 	}
+}
+
+// --- closing a busy tab (T34) ---------------------------------------------------------------------------
+
+// closeConfirm is the question under a busy tab's close button.
+type closeConfirm struct {
+	pop        *gtk.Popover
+	stop, keep *gtk.Button
+}
+
+// requestCloseTab is the tab's close button: an idle tab closes at once, one that is still working asks
+// first (closing stops the assistant and rejects the cards that wait).
+func (w *Window) requestCloseTab(t *Tab) {
+	if t.closed {
+		return
+	}
+	if !t.conv.Working() && !t.chat.Busy() {
+		w.closeTab(t)
+		return
+	}
+	if t.confirm != nil {
+		t.confirm.pop.Popup()
+		return
+	}
+	c := &closeConfirm{}
+	c.pop, _ = gtk.PopoverNew(t.label.close)
+	c.pop.SetModal(false) // stays until answered (a modal one closes when the window loses the focus)
+	box := newBox(gtk.ORIENTATION_VERTICAL, 8)
+	box.SetBorderWidth(10)
+	box.PackStart(newLabel("This conversation is still working.\nStop it and close the tab? Waiting code is rejected; the conversation stays in the history.", "", true, false), false, false, 0)
+	row := newBox(gtk.ORIENTATION_HORIZONTAL, 8)
+	row.SetHAlign(gtk.ALIGN_END)
+	c.keep, _ = gtk.ButtonNewWithLabel("Keep open")
+	c.stop, _ = gtk.ButtonNewWithLabel("Stop and close")
+	addClass(c.stop, "destructive-action")
+	row.PackStart(c.keep, false, false, 0)
+	row.PackStart(c.stop, false, false, 0)
+	box.PackStart(row, false, false, 0)
+	box.ShowAll()
+	c.pop.Add(box)
+	c.keep.Connect("clicked", func() {
+		c.pop.Popdown()
+	})
+	c.stop.Connect("clicked", func() {
+		c.pop.Popdown()
+		t.confirm = nil
+		glib.IdleAdd(func() bool { w.closeTab(t); return false })
+	})
+	t.confirm = c
+	c.pop.Popup()
 }

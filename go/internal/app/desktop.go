@@ -75,6 +75,8 @@ type DesktopOptions struct {
 	IconDir          string
 	PanelSVG, AppSVG []byte
 	Logger           *slog.Logger
+	// ShowNotification replaces the desktop notification (tests: a fake notifier); nil = the session bus.
+	ShowNotification func(notify.Notification)
 }
 
 // Desktop is the integration; create it with NewDesktop.
@@ -302,6 +304,31 @@ func (d *Desktop) notifyJob(n JobNotice) {
 	if n.InOpenConversation && d.o.WindowActive != nil && d.o.WindowActive() {
 		return // the user sees it
 	}
+	open := func() { d.OpenConversation(n.Conversation) }
+	d.show(notify.Notification{AppName: IconID, Summary: "Background job " + n.Verb, Body: n.Purpose,
+		Actions: []notify.Action{{Key: "default", Label: "Continue", OnInvoked: open},
+			{Key: "continue", Label: "Continue the conversation", OnInvoked: open}}})
+}
+
+// NotifyCard tells the user that a code card waits for their confirmation in a conversation they are
+// not looking at (a background tab, or the window without the focus; the window decides). The action
+// selects the conversation's tab. Not on Windows (like the job notifications). Call it on the UI thread.
+func (d *Desktop) NotifyCard(conversation, purpose string) {
+	if runtime.GOOS == "windows" && d.o.ShowNotification == nil {
+		return
+	}
+	open := func() { d.OpenConversation(conversation) }
+	d.show(notify.Notification{AppName: IconID, Summary: "Code waits for your confirmation", Body: purpose,
+		Actions: []notify.Action{{Key: "default", Label: "Show", OnInvoked: open},
+			{Key: "show", Label: "Show the conversation", OnInvoked: open}}})
+}
+
+// show sends the notification (with the app's icon) through the session bus, or DesktopOptions.ShowNotification.
+func (d *Desktop) show(n notify.Notification) {
+	if d.o.ShowNotification != nil {
+		d.o.ShowNotification(n)
+		return
+	}
 	d.mu.Lock()
 	if d.closed {
 		d.mu.Unlock()
@@ -329,11 +356,8 @@ func (d *Desktop) notifyJob(n JobNotice) {
 			d.mu.Unlock()
 		}
 	}
-	open := func() { d.OpenConversation(n.Conversation) }
-	_, err := notifier.Show(notify.Notification{AppName: IconID, Icon: icon, Summary: "Background job " + n.Verb, Body: n.Purpose,
-		Actions: []notify.Action{{Key: "default", Label: "Continue", OnInvoked: open},
-			{Key: "continue", Label: "Continue the conversation", OnInvoked: open}}})
-	if err != nil {
+	n.Icon = icon
+	if _, err := notifier.Show(n); err != nil {
 		d.log.Warn("Could not show a notification", "error", err)
 	}
 }
