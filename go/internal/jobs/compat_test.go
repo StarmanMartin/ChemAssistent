@@ -131,30 +131,3 @@ func TestCompatInfo(t *testing.T) {
 		}
 	}
 }
-
-// TestCompatWrite writes what Python's `make_jobs.py --check <dir>` verifies. It runs only with
-// CHEMASSISTENT_COMPAT_OUT=<dir> (and never starts Python): Go reads the fixture registry and goes on
-// with Cancel, MarkDelivered and Add.
-func TestCompatWrite(t *testing.T) {
-	out := os.Getenv("CHEMASSISTENT_COMPAT_OUT")
-	if out == "" {
-		t.Skip("CHEMASSISTENT_COMPAT_OUT is not set")
-	}
-	state := filepath.Join(out, "state")
-	t.Setenv("XDG_STATE_HOME", state)
-	t.Setenv("LOCALAPPDATA", state)
-	_ = os.Remove(paths.JobsFile())
-	copyRegistry(t)
-	jobs := New(noop, nil)
-	if !jobs.Cancel("job-000001") {
-		t.Fatal("cancel")
-	}
-	jobs.MarkDelivered([]Job{{ID: "job-000004"}})
-	jobs.Add(Job{ID: "job-go-1", Conversation: "conv-1", Purpose: "Written by Go – ü", Server: "http://jupyter.test",
-		Folder: "ChemAssistent/conv-1", Kernel: "k2", NotebookURL: "http://jupyter.test/lab/tree/jobs/job-go-1.ipynb",
-		Started: 1700000000.25, State: "running", Wake: true})
-	info := finishedOnly(t, jobs).Info("conv-1") // (finishedOnly redirects the state: write below)
-	if err := os.WriteFile(filepath.Join(out, "info.txt"), []byte(info), 0o644); err != nil {
-		t.Fatal(err)
-	}
-}

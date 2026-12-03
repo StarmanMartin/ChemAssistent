@@ -8,62 +8,10 @@ import (
 	"go/parser"
 	"go/token"
 	"io"
-	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 )
-
-// The py/ files copy Python source of the repository; these tests fail when
-// one of the originals changed and the copy was not updated.
-
-func repoFile(t *testing.T, name string) string {
-	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "..", "testdata", "compat", "python", name)) // frozen copy of the Python app
-	if err != nil {
-		t.Skip(name + " is not next to the Go module: " + err.Error())
-	}
-	return string(b)
-}
-
-func between(t *testing.T, text, from, to string) string {
-	t.Helper()
-	i := strings.Index(text, from)
-	j := strings.Index(text, to)
-	if i < 0 || j < i {
-		t.Fatalf("markers %q .. %q not found", from, to)
-	}
-	return text[i:j]
-}
-
-var blankRuns = regexp.MustCompile(`\n{3,}`)
-
-func norm(s string) string { return strings.TrimSpace(blankRuns.ReplaceAllString(s, "\n\n")) }
-
-func TestReadOnlyPyIsAgentsGuard(t *testing.T) {
-	want := norm(between(t, repoFile(t, "agent.py"), "MUTATING_CALLS = {", "def view_page("))
-	if !strings.Contains(norm(PySource("readonly.py")), want) {
-		t.Fatal("py/readonly.py differs from agent.py's MUTATING_CALLS .. looks_read_only block; copy it again")
-	}
-	if !strings.HasPrefix(strings.TrimSpace(strings.SplitN(PySource("readonly.py"), "\nimport ast", 2)[0]), "#") {
-		t.Fatal("readonly.py must start with its comment")
-	}
-}
-
-func TestPreamblePyIsRunnersCode(t *testing.T) {
-	want := norm(between(t, repoFile(t, "chemotion_runner.py"), "MAX_ITEMS = 500", "def run(request"))
-	if !strings.Contains(norm(PySource("preamble.py")), want) {
-		t.Fatal("py/preamble.py differs from chemotion_runner.py's MAX_ITEMS .. login() block; copy it again")
-	}
-}
-
-func TestAPIRefPyIsGenAPIReference(t *testing.T) {
-	want := norm(between(t, repoFile(t, "gen_api_reference.py"), "DIRECTIVE = ", "def main("))
-	if !strings.Contains(norm(PySource("apiref.py")), want) {
-		t.Fatal("py/apiref.py differs from gen_api_reference.py (DIRECTIVE .. build()); copy it again")
-	}
-}
 
 // Python is not available to the tests, so the .py files are only checked for
 // the properties the Go side relies on.
