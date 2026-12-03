@@ -357,14 +357,15 @@ def _start(command, approve, on_execution, params: dict) -> tuple[_Program, dict
 
 def version_warning(config: Config, api_path: str | os.PathLike | None = None, *,
                     program: str | os.PathLike | Sequence[str] | None = None) -> str:
-    """The warning when the chemotion_api the program uses does not fit the
-    ELN version of `config.url`, else "". Starts a program for the check.
-    `api_path` is deprecated and ignored."""
+    """The warning when the chemotion_api release the program would use does
+    not fit the ELN version of `config.url`, else "". Starts a program for the
+    check (`start` with `check_only`: no JupyterLab, AI settings or install
+    needed). `api_path` is deprecated and ignored."""
     if api_path is not None:
         warnings.warn("api_path is ignored: the program picks the release from the server (api_tag=)",
                       DeprecationWarning, stacklevel=2)
     params = {"config": config_dict(config), "report_bugs": False, "jupyter": False, "exchange_dir": None,
-              "api_tag": None, "workspace": None, "check_version": True}
+              "api_tag": None, "workspace": None, "check_version": True, "check_only": True}
     process, result = _start(find_program(program), None, None, params)
     try:
         return str(result.get("version_warning") or "")

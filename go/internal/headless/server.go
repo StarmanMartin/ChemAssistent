@@ -136,29 +136,45 @@ func (q *queue) pop() (request, bool) {
 }
 
 // Run serves until `shutdown`, the end of in, or ctx is done; it returns the exit code. Requests are
-// handled in order; `cancel` and `approve` are handled by the reader at once, so they reach a prompt
-// that is still running.
+// handled in order, except `prompt`, which runs on its own goroutine (one at a time per conversation)
+// so that `state`, `run_code`, other conversations' prompts etc. are answered meanwhile — an approve
+// callback that reads the conversation's state must not wait for the prompt that waits for it, and
+// threads with separate conversations run in parallel as with the Python headless. `cancel` and
+// `approve` are handled by the reader at once.
 func (s *Server) Run(ctx context.Context, in io.Reader) int {
 	q := newQueue()
 	go s.read(ctx, in, q)
-	code := 0
+	var prompts sync.WaitGroup
+	end := func() {
+		s.cancelAll() // running prompts end as stopped
+		prompts.Wait()
+		s.shutdown()
+	}
 	for {
 		r, ok := q.pop()
 		if !ok {
 			break
 		}
 		if r.Method == "shutdown" {
-			s.shutdown()
+			end()
 			s.w.respond(r.ID, nil)
 			return 0
+		}
+		if r.Method == "prompt" {
+			prompts.Add(1)
+			go func() {
+				defer prompts.Done()
+				s.handle(ctx, r)
+			}()
+			continue
 		}
 		s.handle(ctx, r)
 		if ctx.Err() != nil {
 			break
 		}
 	}
-	s.shutdown()
-	return code
+	end()
+	return 0
 }
 
 // read is the reader goroutine.

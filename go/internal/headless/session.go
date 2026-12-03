@@ -112,6 +112,9 @@ type startParams struct {
 	APITag       *string         `json:"api_tag"`
 	Workspace    *string         `json:"workspace"`
 	CheckVersion bool            `json:"check_version"`
+	// CheckOnly: only choose the release and judge it against the server (chemassistent's
+	// version_warning()); no JupyterLab, AI settings, install or session are needed or made.
+	CheckOnly bool `json:"check_only"`
 }
 
 func (s *Server) start(ctx context.Context, raw json.RawMessage) (any, *failure) {
@@ -129,6 +132,23 @@ func (s *Server) start(ctx context.Context, raw json.RawMessage) (any, *failure)
 	if f != nil {
 		return nil, f
 	}
+	workspace := s.deps.Workspace
+	explicitWorkspace := p.Workspace != nil && *p.Workspace != ""
+	if explicitWorkspace {
+		workspace = *p.Workspace
+	}
+	if workspace == "" {
+		workspace = DefaultWorkspace()
+	}
+	workspace, _ = filepath.Abs(workspace)
+	if p.CheckOnly {
+		p.CheckVersion = true
+		tag, warning, f := s.chooseRelease(ctx, cfg, p, workspace)
+		if f != nil {
+			return nil, f
+		}
+		return map[string]any{"version": s.deps.Version, "release": tag, "version_warning": warning}, nil
+	}
 	// Public issues only when the caller asks (the evals); a script must not read the desktop's
 	// saved conversations.
 	cfg.DeveloperMode, cfg.HistoryAccess = p.ReportBugs, false
@@ -145,16 +165,6 @@ func (s *Server) start(ctx context.Context, raw json.RawMessage) (any, *failure)
 		}
 		return nil, fail(KindJupyter, text)
 	}
-
-	workspace := s.deps.Workspace
-	explicitWorkspace := p.Workspace != nil && *p.Workspace != ""
-	if explicitWorkspace {
-		workspace = *p.Workspace
-	}
-	if workspace == "" {
-		workspace = paths.WorkspaceDir()
-	}
-	workspace, _ = filepath.Abs(workspace)
 
 	exchangeDir, tempExchange := "", false
 	if p.ExchangeDir != nil {
@@ -330,4 +340,14 @@ func (se *session) close(ctx context.Context, log *slog.Logger) {
 			log.Warn("removing the temporary exchange folder", "error", err)
 		}
 	}
+}
+
+// DefaultWorkspace is headless's own workspace: CHEMASSISTENT_WORKSPACE when set, else
+// <state>/headless-workspace — never the desktop app's workspace next to the binary, which `start`
+// would otherwise reinstall for another release (an api_tag, another ELN) under the running app.
+func DefaultWorkspace() string {
+	if dir := os.Getenv("CHEMASSISTENT_WORKSPACE"); dir != "" {
+		return dir
+	}
+	return filepath.Join(paths.StateDir(), "headless-workspace")
 }

@@ -2,6 +2,7 @@ package headless
 
 import (
 	"encoding/json"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/paths"
 	"os"
 	"path/filepath"
 	"strings"
@@ -482,4 +483,62 @@ func TestWithoutJupyterNoExecuteJupyter(t *testing.T) {
 	if tools["execute_jupyter"] || !tools["execute_python"] {
 		t.Fatalf("tools without jupyter: %v", tools)
 	}
+}
+
+// A prompt runs on its own: while it waits for an approval, `state` is answered (an approve callback
+// that reads the conversation's state must not deadlock), and a second prompt in the same
+// conversation is refused instead of queued.
+func TestRequestsAreAnsweredWhileAPromptWaits(t *testing.T) {
+	h := newHarness(t, exec("result = 1"), fakeai.Turn{Content: "Done."})
+	h.mustOK(h.start(nil, nil))
+	id, _ := h.newConversation()
+	promptID := h.send("prompt", map[string]any{"conversation": id, "text": "run it", "attachments": []string{}})
+	var approval message
+	for approval.raw == nil {
+		if m := h.next(); m.str("event") == "approve" {
+			approval = m
+		} else if !m.has("event") {
+			t.Fatalf("response before the approval: %v", m.raw)
+		}
+	}
+	state := h.response(h.send("state", map[string]any{"conversation": id}), nil)
+	if state.has("error") {
+		t.Fatalf("state while the prompt waits: %s", state.errMessage())
+	}
+	again := h.response(h.send("prompt", map[string]any{"conversation": id, "text": "again", "attachments": []string{}}), nil)
+	if again.errKind() != KindProtocol {
+		t.Fatalf("a second prompt in the same conversation: %v", again.raw)
+	}
+	h.answer(approval.num("request"), true)
+	if r := h.mustOK(h.response(promptID, nil)); strOf(r["answer"]) != "Done." {
+		t.Fatalf("answer: %s", r["answer"])
+	}
+}
+
+func TestDefaultWorkspaceIsNotTheApps(t *testing.T) {
+	t.Setenv("CHEMASSISTENT_WORKSPACE", "")
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	if got, app := DefaultWorkspace(), paths.WorkspaceDir(); got == app || !strings.HasPrefix(got, paths.StateDir()) {
+		t.Fatalf("default workspace %q (app's %q, state %q)", got, app, paths.StateDir())
+	}
+	t.Setenv("CHEMASSISTENT_WORKSPACE", "/x/ws")
+	if DefaultWorkspace() != "/x/ws" {
+		t.Fatal("CHEMASSISTENT_WORKSPACE not used")
+	}
+}
+
+// check_only (chemassistent's version_warning()): the release and the warning without a JupyterLab,
+// AI settings, install or session; a later real start is still possible.
+func TestStartCheckOnly(t *testing.T) {
+	h := newHarness(t)
+	h.eln = "4.1.0"
+	r := h.mustOK(h.start(map[string]any{"jupyter_url": "", "ai_url": ""}, map[string]any{"check_only": true, "check_version": false}))
+	if strOf(r["release"]) == "" || !strings.Contains(strOf(r["version_warning"]), "no release for it") {
+		t.Fatalf("check_only result: %s", r)
+	}
+	if len(h.installs) != 0 {
+		t.Fatalf("check_only installed: %+v", h.installs)
+	}
+	h.mustOK(h.start(nil, nil))
 }

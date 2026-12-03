@@ -386,6 +386,7 @@ def test_version_warning_from_the_program(fake, config, monkeypatch):
     made.close()
     assert headless.version_warning(config, program=fake.command).startswith("chemotion_api v312")
     assert fake.received("start")[-1]["params"]["check_version"] is True
+    assert fake.received("start")[-1]["params"]["check_only"] is True  # no JupyterLab or install needed
     # check_version=False: no check, no warning
     with warnings.catch_warnings():
         warnings.simplefilter("error")
