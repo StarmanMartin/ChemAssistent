@@ -54,12 +54,14 @@ func note(text, icon, css string) ReplayItem {
 
 // ReplayItems is replay_items(): what the chat shows again for Agent.messages (without the system
 // prompt), oldest first.
-func ReplayItems(messages []agent.Message) []ReplayItem { return ReplayItemsWith(messages, nil, nil) }
+func ReplayItems(messages []agent.Message) []ReplayItem {
+	return ReplayItemsWith(messages, nil, nil, "")
+}
 
 // ReplayItemsWith is ReplayItems with what the notebook recorded: an execute_* call that has a card
 // record shows the card (code and output) instead of its note, a card without a call id (a CLI
 // agent's) follows the user message of its turn, and the notes come where they were.
-func ReplayItemsWith(messages []agent.Message, cards []notebook.Card, notes []notebook.Note) []ReplayItem {
+func ReplayItemsWith(messages []agent.Message, cards []notebook.Card, notes []notebook.Note, exchange string) []ReplayItem {
 	byCall := map[string][]int{} // a repeated call id takes its cards one after the other
 	for i, card := range cards {
 		if card.CallID != "" {
@@ -71,7 +73,7 @@ func ReplayItemsWith(messages []agent.Message, cards []notebook.Card, notes []no
 	addCard := func(i int) {
 		if !used[i] {
 			used[i] = true
-			view := ViewOf(cards[i])
+			view := ViewOf(cards[i], exchange)
 			items = append(items, ReplayItem{Kind: KindCard, Card: &view})
 		}
 	}
@@ -256,8 +258,8 @@ func NewReplayer(messages []agent.Message) *Replayer {
 }
 
 // NewReplayerWith is NewReplayer with the notebook's card records and notes.
-func NewReplayerWith(messages []agent.Message, cards []notebook.Card, notes []notebook.Note) *Replayer {
-	return &Replayer{earlier: ReplayItemsWith(messages, cards, notes)}
+func NewReplayerWith(messages []agent.Message, cards []notebook.Card, notes []notebook.Note, exchange string) *Replayer {
+	return &Replayer{earlier: ReplayItemsWith(messages, cards, notes, exchange)}
 }
 
 // Next is the next chunk, oldest first, to put above what is shown; empty when nothing is left.

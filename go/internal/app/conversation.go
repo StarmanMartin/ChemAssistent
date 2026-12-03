@@ -390,7 +390,7 @@ func (c *Conversation) ShowSaved() {
 	c.mu.Lock()
 	cards, notes := append([]notebook.Card(nil), c.records...), append([]notebook.Note(nil), c.notes...)
 	c.mu.Unlock()
-	c.emit(Replay{NewReplayerWith(c.agent.Messages()[1:], cards, notes)})
+	c.emit(Replay{NewReplayerWith(c.agent.Messages()[1:], cards, notes, c.exchange)})
 	c.note(Note{Text: "Continued from the history.", Icon: IconHistory, CSS: CSSDim})
 	if c.runner != nil && c.hasJupyterCall() {
 		c.addLink(Link{Section: "JupyterLab", Text: "Notebook of this conversation", URL: c.NotebookURL()})
@@ -810,8 +810,8 @@ func (c *Conversation) decide(event *training.Event, d training.Decision) {
 
 // --- the cards (agent.Executor) --------------------------------------------------------------------
 
-// Execute is the agent's execute_python/execute_jupyter/start_jupyter_job call: a Card in the Results
-// panel; it returns the text for the model once the user ran or rejected it (or auto-run did).
+// Execute is the agent's execute_python/execute_jupyter/start_jupyter_job call: a Card in
+// the conversation; it returns the text for the model once the user ran or rejected it (or auto-run did).
 func (c *Conversation) Execute(ctx context.Context, purpose, code, target, tool string) string {
 	if c.closed.Load() {
 		return "ChemAssistent has no open conversation; the code did not run."
@@ -876,7 +876,7 @@ func (c *Conversation) Execute(ctx context.Context, purpose, code, target, tool 
 		c.setBusy(true, "Running automatically…")
 		card.start(code)
 	} else {
-		c.setBusy(true, fmt.Sprintf("Waiting for you to confirm or reject the %s in the Results panel…", info.Noun))
+		c.setBusy(true, fmt.Sprintf("Waiting for you to confirm or reject the %s in the conversation…", info.Noun))
 	}
 
 	select {
@@ -895,28 +895,6 @@ func (c *Conversation) Execute(ctx context.Context, purpose, code, target, tool 
 		return executor.StoppedText
 	}
 	return r.text
-}
-
-// ForgetCard drops card n from the pruning count: the user closed its tab (Python counted the pages on
-// screen). A card that is still waiting or running stays (its tab cannot be closed then).
-func (c *Conversation) ForgetCard(n int) {
-	var found *Card
-	for _, card := range c.cardList() {
-		if card.number == n {
-			found = card
-		}
-	}
-	if found == nil || !found.Finished() {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for i, card := range c.cards {
-		if card == found {
-			c.cards = append(c.cards[:i:i], c.cards[i+1:]...)
-			return
-		}
-	}
 }
 
 // run runs a decided request in the runner.

@@ -215,8 +215,6 @@ func (t *Tab) handle(e app.Event) {
 		chat.UpdateCard(e.Card)
 		t.cardStates[e.Card.Number] = e.Card.State
 		t.updateWaiting()
-	case app.CardRemoved:
-		// there is no limit of cards any more: they stay in the chat
 	case app.LinkAdded:
 		if t.links.Add(e.Link) && active {
 			w.hdr.setLinks(t.links)

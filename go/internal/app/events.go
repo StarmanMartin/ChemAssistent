@@ -102,7 +102,7 @@ type ImageNote struct {
 	Path    string
 }
 
-// CardAdded: a new card in the Results panel (a tab). Present: bring the Results panel forward (a card
+// CardAdded: a new card in the conversation. Present: scroll to it (a card
 // that waits for the user; an auto-run card does not).
 type CardAdded struct {
 	Card    CardView
@@ -113,9 +113,6 @@ type CardAdded struct {
 
 // CardChanged: the card's state, status or result changed (always the whole view).
 type CardChanged struct{ Card CardView }
-
-// CardRemoved: the oldest finished card above MaxResultTabs was dropped.
-type CardRemoved struct{ Number int }
 
 // Link is one entry of the Links tab (once per URL).
 type Link struct {
@@ -188,7 +185,6 @@ func (ClearActions) isEvent()   {}
 func (ImageNote) isEvent()      {}
 func (CardAdded) isEvent()      {}
 func (CardChanged) isEvent()    {}
-func (CardRemoved) isEvent()    {}
 func (LinkAdded) isEvent()      {}
 func (RatingOffer) isEvent()    {}
 func (TurnEnded) isEvent()      {}

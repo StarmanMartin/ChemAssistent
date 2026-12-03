@@ -134,6 +134,9 @@ func checkSpec(t *testing.T, label string, fx *toolsFixture, tool Tool, sha stri
 	}
 }
 
+// TestCompatToolSpecs: G10 changed tools.json on purpose (shas and specs regenerated from the Go
+// output): the tool descriptions say the user confirms the code "in the conversation" instead of "in
+// the result panel", which no longer exists.
 func TestCompatToolSpecs(t *testing.T) {
 	var fx toolsFixture
 	loadJSON(t, "tools.json", &fx)

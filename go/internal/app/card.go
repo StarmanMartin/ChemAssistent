@@ -30,10 +30,6 @@ const (
 	AutoAlways   = "always"
 )
 
-// MaxResultTabs: the oldest finished cards above this many are dropped (CardRemoved), waiting and
-// running ones stay.
-const MaxResultTabs = 10
-
 // TargetInfo is what a card says per target (app.TARGETS).
 type TargetInfo struct {
 	Default    string // the purpose when the model gave none

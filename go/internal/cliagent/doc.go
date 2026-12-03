@@ -8,7 +8,7 @@
 // own tools are switched off; their only tools come from the bridge
 // (`chem-assistent mcp-bridge <session file>`, cmd/chem-assistent/bridge.go),
 // an MCP server the CLI starts: execute_python reaches the app over ipc and
-// waits for the user's confirmation in the result panel (or runs by itself in
+// waits for the user's confirmation in the conversation (or runs by itself in
 // an auto-run mode), plus the read-only file tools and the MCP servers the
 // user added.
 //

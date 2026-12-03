@@ -250,3 +250,29 @@ func TestEmptyDocIsValid(t *testing.T) {
 		t.Errorf("%v %+v", err, back)
 	}
 }
+
+// A figure above MaxFigureBytes is not stored: the cell says so, and the note survives a re-save.
+func TestLargeFigureIsNotStored(t *testing.T) {
+	big := strings.Repeat("QUFB", MaxFigureBytes/3+10) // > MaxFigureBytes decoded
+	doc := &Doc{ID: "f", Agent: "api", Cards: []Card{{Number: 1, Target: "jupyter", State: StateDone, Code: "x", Images: []string{"small", big}}}}
+	data, err := Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(data, []byte(big[:100])) {
+		t.Fatal("the large figure was stored")
+	}
+	back, _ := Parse(data)
+	c := back.Cards[0]
+	if len(c.Images) != 1 || c.Images[0] != "small" || len(c.Omitted) != 1 || !strings.HasPrefix(c.Omitted[0], "figure not stored (") ||
+		!strings.Contains(c.Omitted[0], "MB)") {
+		t.Fatalf("%+v", c)
+	}
+	again, _ := Marshal(back)
+	if !bytes.Equal(again, data) {
+		t.Error("not stable after a re-save")
+	}
+	if len(doc.Cards[0].Images) != 2 {
+		t.Error("the caller's card was changed")
+	}
+}

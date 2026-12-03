@@ -104,13 +104,13 @@ func ExecutePythonTool(mode string, headless bool) Tool {
 		confirm = approvalByProgram
 	case mode == "readonly":
 		confirm = "Read-only code (fetching data only) runs automatically; code that creates, changes " +
-			"or deletes data, or writes files, waits for the user to confirm it in the result " +
-			"panel; they may edit it first or reject it with a reason."
+			"or deletes data, or writes files, waits for the user to confirm it in the " +
+			"conversation; they may edit it first or reject it with a reason."
 	case mode == "always":
-		confirm = "The code runs automatically; the user still sees it in the result panel. Prefer " +
+		confirm = "The code runs automatically; the user still sees it in the conversation. Prefer " +
 			"read-only code, and be careful with anything that changes or deletes data."
 	default:
-		confirm = "The user sees the code in the result panel and must confirm it before it runs; " +
+		confirm = "The user sees the code in the conversation and must confirm it before it runs; " +
 			"they may edit it first or reject it with a reason."
 	}
 	tail := " Assign what the user should see to `result`. The answer contains the printed " +
@@ -140,9 +140,9 @@ func ExecuteJupyterTool(mode string, headless bool) Tool {
 	case headless:
 		confirm = approvalByProgram
 	case mode == "always":
-		confirm = "The code runs automatically; the user still sees it in the result panel."
+		confirm = "The code runs automatically; the user still sees it in the conversation."
 	default:
-		confirm = "The user sees the code in the result panel and must confirm it before it runs; " +
+		confirm = "The user sees the code in the conversation and must confirm it before it runs; " +
 			"they may edit it first or reject it with a reason."
 	}
 	return function("execute_jupyter",
@@ -163,10 +163,10 @@ func ExecuteJupyterTool(mode string, headless bool) Tool {
 
 // StartJupyterJobTool is start_jupyter_job; confirmation as for execute_jupyter.
 func StartJupyterJobTool(mode string) Tool {
-	confirm := "The user sees the code in the result panel and must confirm it before it starts; " +
+	confirm := "The user sees the code in the conversation and must confirm it before it starts; " +
 		"they may edit it first or reject it with a reason."
 	if mode == "always" {
-		confirm = "It starts automatically; the user still sees the code in the result panel."
+		confirm = "It starts automatically; the user still sees the code in the conversation."
 	}
 	return function("start_jupyter_job",
 		"Start a long calculation in JupyterLab as a background job: for anything that may take "+
@@ -294,7 +294,7 @@ func MCPAdminTools() []Tool {
 				"server (Streamable HTTP). You cannot install software: use a command that fetches the "+
 				"server itself, e.g. command `npx` with args [\"-y\", \"<npm package>\", ...] (Node.js), "+
 				"`uvx` with [\"<PyPI package>\", ...] (Python, uv) or `docker` with [\"run\", \"-i\", \"--rm\", "+
-				"\"<image>\"]. The user sees the entry in the result panel and must confirm it (they may edit "+
+				"\"<image>\"]. The user sees the entry in the conversation and must confirm it (they may edit "+
 				"it); the app then starts the server and saves it only if it starts and lists its tools. "+
 				"The answer names its tools (mcp__<name>__<tool>), or the error, e.g. the server's output.",
 			params(obj{
@@ -310,7 +310,7 @@ func MCPAdminTools() []Tool {
 			}, "name")),
 		function("remove_mcp_server",
 			"Remove an MCP server from the settings and from this conversation; the user "+
-				"confirms it in the result panel.",
+				"confirms it in the conversation.",
 			params(obj{"name": obj{"type": "string"}}, "name")),
 	}
 }

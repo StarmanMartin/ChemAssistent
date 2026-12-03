@@ -1,4 +1,4 @@
-// Package resultview is the GTK-free part of the Results panel (app.py's result_widget, cell_text,
+// Package resultview is the GTK-free part of the result pages under the cards (app.py's result_widget, cell_text,
 // result_page, exchange_section, the tab and Links texts): which widget kind a result gets, the
 // columns, the cell texts, the clipped texts. The widgets are built from these models in
 // internal/ui (results*.go).

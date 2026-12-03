@@ -94,7 +94,7 @@ func TestReplayItemsEqualPython(t *testing.T) {
 func TestConstantsEqualPython(t *testing.T) {
 	f := loadReplayFixture(t)
 	want := map[string]float64{"REPLAY_CHARS": ReplayChars, "REPLAY_ITEMS": ReplayMaxItems,
-		"REPLAY_MESSAGE_CHARS": ReplayMessageChars, "MAX_RESULT_TABS": MaxResultTabs}
+		"REPLAY_MESSAGE_CHARS": ReplayMessageChars}
 	for key, value := range want {
 		if f.Constants[key] != value {
 			t.Errorf("%s = %v in Python, %v here", key, f.Constants[key], value)
