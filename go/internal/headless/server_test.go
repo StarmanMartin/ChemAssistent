@@ -362,8 +362,10 @@ func TestPromptAttachmentChecks(t *testing.T) {
 	os.WriteFile(file, []byte("hi"), 0o644)
 	h.mustOK(h.call("prompt", map[string]any{"conversation": id, "text": "x", "attachments": []string{file}}, nil))
 	body, _ := json.Marshal(h.ai.Requests()[0])
-	quoted, _ := json.Marshal(file) // as the path appears inside the JSON request (Windows: escaped backslashes)
-	if !strings.Contains(string(body), strings.Trim(string(quoted), `"`)) {
+	// The program resolves the path (on Windows the runner's 8.3 short name RUNNER~1 becomes the long
+	// one), so compare its last two parts, JSON-escaped as they appear in the request.
+	tail, _ := json.Marshal(filepath.Join(filepath.Base(filepath.Dir(file)), "a.txt"))
+	if !strings.Contains(string(body), strings.Trim(string(tail), `"`)) {
 		t.Errorf("the attachment is not in the request: %s", body)
 	}
 }
