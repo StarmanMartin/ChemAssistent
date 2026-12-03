@@ -217,3 +217,10 @@ func TestRunAndStartDetached(t *testing.T) {
 	}
 	t.Fatal("the detached program did not run")
 }
+
+func TestBatchCommandLineDropsQuotesFromTheProgram(t *testing.T) {
+	line := BatchCommandLine(`C:\Windows\System32\cmd.exe`, `C:\x\a" & calc & ".cmd`, nil)
+	if want := `"C:\Windows\System32\cmd.exe" /d /s /c ""C:\x\a & calc & .cmd""`; line != want {
+		t.Fatalf("got  %s\nwant %s", line, want)
+	}
+}

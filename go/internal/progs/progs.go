@@ -238,7 +238,10 @@ var (
 // quoted), then every cmd.exe metacharacter with ^ — twice, because the shim passes %* on to the
 // program through cmd's parser once more.
 func BatchArg(arg string) string {
-	arg = quoteBackslashes.ReplaceAllString(arg, `$1$1\"`)
+	// MSVCRT: a run of backslashes before a quote is doubled, then every quote is escaped (two steps,
+	// so the quote escaping is a plain ReplaceAll that code scanning recognizes).
+	arg = quoteBackslashes.ReplaceAllString(arg, `$1$1"`)
+	arg = strings.ReplaceAll(arg, `"`, `\"`)
 	arg = trailingSlashes.ReplaceAllString(arg, `$1$1`)
 	arg = `"` + arg + `"`
 	arg = cmdMeta.ReplaceAllString(arg, `^$1`)
@@ -248,7 +251,9 @@ func BatchArg(arg string) string {
 // BatchCommandLine is the whole command line that runs the shim: `"<comspec>" /d /s /c "<program>
 // <args>"` (cmd /s strips the outer quotes). The program's own path is quoted, not escaped.
 func BatchCommandLine(comspec, program string, args []string) string {
-	parts := []string{`"` + program + `"`}
+	// A Windows path cannot contain a quote; dropping any keeps a crafted program name (an MCP server's
+	// command from the config) from closing the quotes and adding commands to the cmd.exe line.
+	parts := []string{`"` + strings.ReplaceAll(program, `"`, "") + `"`}
 	for _, arg := range args {
 		parts = append(parts, BatchArg(arg))
 	}
