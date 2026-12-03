@@ -482,7 +482,10 @@ func (d *Dock) updateVisibility() {
 	for _, zone := range docklayout.Zones {
 		shown[zone] = d.shown(zone, d.layout.Hidden)
 	}
+	ids := d.readZones()
 	for zone, nb := range d.zones {
+		// The conversations bring their own tab row: the panel's tab is hidden while it is alone in its zone.
+		nb.SetShowTabs(!(len(ids[zone]) == 1 && ids[zone][0] == PanelConversation && !d.dragging))
 		if d.dragging && nb.GetNPages() == 0 {
 			nb.SetSizeRequest(DropTargetSize, DropTargetSize)
 		} else {
@@ -685,13 +688,22 @@ func (d *Dock) menuKey(nb *gtk.Notebook) bool {
 // OpenMenu opens a tab's "Move to …" popover (right click; tests).
 func (d *Dock) OpenMenu(id string) { d.openMenu(id) }
 
+// OpenMenuAt is OpenMenu with the popover anchored to another widget: a panel whose own tab is hidden
+// (the conversations) offers its moves from its content's tab row.
+func (d *Dock) OpenMenuAt(id string, relativeTo gtk.IWidget) { d.popupMenu(id, relativeTo) }
+
 func (d *Dock) openMenu(id string) {
-	panel := d.panels[id]
-	if panel == nil {
+	if panel := d.panels[id]; panel != nil {
+		d.popupMenu(id, panel.label)
+	}
+}
+
+func (d *Dock) popupMenu(id string, relativeTo gtk.IWidget) {
+	if d.panels[id] == nil {
 		return
 	}
 	current := d.zoneOf(id)
-	pop, _ := gtk.PopoverNew(panel.label)
+	pop, _ := gtk.PopoverNew(relativeTo)
 	box := newBox(gtk.ORIENTATION_VERTICAL, 0)
 	box.SetMarginTop(6)
 	box.SetMarginBottom(6)

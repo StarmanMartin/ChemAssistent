@@ -2,12 +2,16 @@ package ui
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/gotk3/gotk3/gdk"
 	"github.com/gotk3/gotk3/gtk"
 
 	"github.com/StarmanMartin/ChemAssistent/go/internal/app"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/fakeapp"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/gtkx"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/replay"
 )
 
@@ -91,4 +95,48 @@ func TestG10Screenshots(t *testing.T) {
 	})
 	pumpFor(500 * time.Millisecond)
 	pw.shot(t, "g10-5-replayed-opened")
+}
+
+// The round 2 screenshots (CHEMASSISTENT_SHOT_DIR): the hidden Conversations panel tab, the close
+// confirmation of a busy tab and a conversation of the history with its cards (fakeapp).
+func TestG10Round2Screenshots(t *testing.T) {
+	dir := shotDir(t)
+	if dir == "" {
+		t.Skip("set CHEMASSISTENT_SHOT_DIR to write the screenshots")
+	}
+	layout := map[string]any{"zones": map[string]any{"left": []any{"explorer"}, "center": []any{"details"},
+		"bottom": []any{"conversation"}}, "sizes": map[string]any{"left": 0.2, "bottom": 0.62}}
+	pw := newPanelWindow(t, layout)
+	if err := pw.env.SeedHistoryWithCards("ffff6666", "Yields of the last three runs", fakeapp.ReplayCards(),
+		"What were the yields of the last three runs?", "The first reaction gave **82 %**; the third failed on a missing key."); err != nil {
+		t.Fatal(err)
+	}
+	pw.startEmpty(t)
+	first := pw.Active()
+	pumpFor(300 * time.Millisecond)
+	first.handle(app.Title{Text: "Which samples are in Main Test?"})
+	first.handle(app.UserMessage{Text: "Which samples are in my collection Main Test?"})
+	first.handle(app.Text{Delta: "Let me look."})
+	pw.shot(t, "round2-1-panel-tab-hidden")
+
+	pw.Resume("ffff6666")
+	pumpUntil(t, "the tab", func() bool { return len(pw.Tabs()) == 2 })
+	pumpUntil(t, "ShowSaved", func() bool { return !pw.Active().Loading() })
+	pumpFor(500 * time.Millisecond)
+	pw.shot(t, "round2-2-replayed-with-cards")
+
+	pw.SelectTab(first)
+	first.handle(app.Busy{Busy: true, Status: "Working…"})
+	first.label.close.Clicked()
+	pumpFor(1500 * time.Millisecond)
+	t.Logf("confirm visible %v, mapped %v", first.confirm.pop.GetVisible(), first.confirm.pop.GetMapped())
+	path := filepath.Join(dir, "round2-3-close-confirmation.png")
+	if screen, err := gdk.ScreenGetDefault(); err == nil {
+		if root, err := screen.GetRootWindow(); err == nil {
+			if err := gtkx.WindowPNG(root, path); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	first.confirm.keep.Clicked()
 }

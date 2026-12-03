@@ -24,6 +24,10 @@ type Options struct {
 	OpenSettings func()
 	// OnClosed runs when the window is gone (all its conversations are closed).
 	OnClosed func(*Window)
+	// NotifyCard raises a desktop notification for a code card that waits in a tab the user does not see
+	// (a background tab, or the window without the focus; T33); its action selects the conversation.
+	// nil: none.
+	NotifyCard func(conversation, purpose string)
 	// Source is the ELN for the Explorer and the Details panel (the binary: *eln.Source; nil: "Chemotion is
 	// not set up").
 	Source uilogic.Source

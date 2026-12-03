@@ -6,6 +6,7 @@ package fakeapp
 import (
 	"context"
 	"encoding/json"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/notebook"
 	"io"
 	"log/slog"
 	"os"
@@ -146,4 +147,38 @@ func (e *Env) SeedHistory(id, title string, pairs ...string) error {
 		messages = append(messages, map[string]any{"role": role, "content": text})
 	}
 	return history.Save(id, title, e.Config.AIModel, messages, nil, "api", "")
+}
+
+// SeedHistoryWithCards is SeedHistory plus code cards (their Turn places them after that many user
+// messages), saved the way the app saves a conversation, so that continuing it replays the cards.
+func (e *Env) SeedHistoryWithCards(id, title string, cards []notebook.Card, pairs ...string) error {
+	var messages []map[string]any
+	for i, text := range pairs {
+		role := "user"
+		if i%2 == 1 {
+			role = "assistant"
+		}
+		messages = append(messages, map[string]any{"role": role, "content": text})
+	}
+	_, err := history.SaveWith(id, title, e.Config.AIModel, messages, nil, "api", "", history.Extras{Cards: cards})
+	return err
+}
+
+// ReplayCards are three sample cards for SeedHistoryWithCards: one that ran with a result, one that was
+// rejected and one that failed.
+func ReplayCards() []notebook.Card {
+	t, f := true, false
+	d := 0.9
+	return []notebook.Card{
+		{Number: 1, Turn: 1, Purpose: "List the last three reactions", RawPurpose: "List the last three reactions", Target: "chemotion",
+			Language: "python", Time: "10:15:02", State: "done", Status: "Ran in 0.9 s.", Decision: "run", DurationS: &d, OK: &t,
+			Code: "result = [r.short_label for r in reactions[:3]]", Stdout: "3 reactions\n",
+			Result: json.RawMessage(`[{"short_label": "API-R51", "url": "http://eln.test/r/51"}, {"short_label": "API-R52", "url": "http://eln.test/r/52"}]`)},
+		{Number: 2, Turn: 1, Purpose: "Delete the old samples", RawPurpose: "Delete the old samples", Target: "chemotion",
+			Language: "python", Time: "10:15:20", State: "rejected", Status: "Rejected: not now. The code did not run.", Decision: "rejected",
+			Code: "for s in old: s.delete()"},
+		{Number: 3, Turn: 1, Purpose: "Compute the yields", RawPurpose: "Compute the yields", Target: "chemotion",
+			Language: "python", Time: "10:15:40", State: "failed", Status: "Failed after 0.2 s.", Decision: "run", OK: &f,
+			Code: "result = {'API-R51': 0.82}", Error: "KeyError: 'API-R52'\n"},
+	}
 }
