@@ -161,51 +161,74 @@ function Install-ChemAssistent([string]$Package, [bool]$NoAutostart, [bool]$With
         }
 
         # --- Replace the application ------------------------------------------------------
+        # The previous version moves aside to $OldDir and is deleted only after the new one passed its
+        # self-test; on a failure it is put back and started again (a broken build never leaves the
+        # user without an app).
         Write-Host "Installing to $AppDir ..."
+        $OldDir = "$AppDir.old"
+        Remove-Item $OldDir -Recurse -Force -ErrorAction SilentlyContinue
         if (Test-Path $AppDir) {
-            Remove-Item $AppDir -Recurse -Force -ErrorAction SilentlyContinue
-            if (Test-Path $AppDir) {
+            try { Move-Item $AppDir $OldDir -ErrorAction Stop }
+            catch {
                 # Antivirus may hold a file briefly; try once more.
                 Start-Sleep -Seconds 3
-                Remove-Item $AppDir -Recurse -Force -ErrorAction SilentlyContinue
-            }
-            if (Test-Path $AppDir) {
-                throw ("Could not delete the old version in $AppDir - a file in it is still in use. " +
-                    "Close ChemAssistent (right-click the tray icon > Quit) and run this script again.")
+                try { Move-Item $AppDir $OldDir -ErrorAction Stop }
+                catch {
+                    throw ("Could not move the old version in $AppDir aside - a file in it is still in use. " +
+                        "Close ChemAssistent (right-click the tray icon > Quit) and run this script again.")
+                }
             }
         }
         Move-Item $NewDir $AppDir
+        $oldWorkspace = Join-Path $OldDir "workspace"
+        if (Test-Path $oldWorkspace) { Move-Item $oldWorkspace (Join-Path $AppDir "workspace") }
         $buildInfo = Join-Path $AppDir "build.json"
         if (Test-Path $buildInfo) {
             $info = Get-Content $buildInfo -Raw | ConvertFrom-Json
             Write-Host "Build: app $($info.app_commit), built $($info.built), $($info.go), GTK $($info.gtk)"
         }
 
+        # --- Self-test (the gate for keeping this version and for deleting the Python version) ---
+        # Against throwaway folders and an in-memory keyring: the user's own data is not touched. It runs
+        # before anything else uses the new program; failing here puts the previous version back and
+        # starts again whatever ran before (the shortcuts are not changed yet).
+        $migrating = Test-Path (Join-Path $PythonAppDir "ChemAssistent.exe")
+        $testFailed = ""
+        try {
+            & $ConsoleExe self-test
+            if ($LASTEXITCODE -ne 0) { $testFailed = "The self-test of the installed app failed (exit code $LASTEXITCODE)." }
+        } catch {
+            $testFailed = ("Windows refused to start $ConsoleExe ($($_.Exception.Message)). If it mentions an " +
+                "application control policy, Smart App Control blocks the unsigned app; see the README.")
+        }
+        if ($testFailed) {
+            $newWorkspace = Join-Path $AppDir "workspace"
+            Remove-Item $AppDir -Recurse -Force -ErrorAction SilentlyContinue
+            if (Test-Path $OldDir) {
+                if ((Test-Path $newWorkspace) -and -not (Test-Path $oldWorkspace)) { Move-Item $newWorkspace $oldWorkspace -ErrorAction SilentlyContinue }
+                Move-Item $OldDir $AppDir -ErrorAction SilentlyContinue
+                $testFailed += " The previous version in $AppDir was put back."
+            }
+            if ($wasRunning) {
+                $previous = Join-Path $AppDir "ChemAssistentGo.exe"
+                if (-not (Test-Path $previous)) { $previous = Join-Path $PythonAppDir "ChemAssistent.exe" }
+                if (Test-Path $previous) { Start-Process -FilePath $previous -WorkingDirectory (Split-Path $previous) -ErrorAction SilentlyContinue }
+            }
+            if ($migrating) { $testFailed += " The Python version in $PythonAppDir was kept (start it from its Start-menu shortcut)." }
+            throw $testFailed
+        }
+        Remove-Item $OldDir -Recurse -Force -ErrorAction SilentlyContinue
+
         # --- Configuration -----------------------------------------------------------------
         # The AI endpoint (default: the KI-Toolbox) and its token live in the app config (shared
         # with the Python app). setup-ai takes KI_TOOLBOX_API_KEY, where older installs put it,
-        # or asks for the key.
+        # or asks for the key. A failure only warns: the app itself passed its self-test.
         $createdConfig = -not (Test-Path $ConfigFile)
         $key = [Environment]::GetEnvironmentVariable("KI_TOOLBOX_API_KEY", "User")
         if ($key -and -not $env:KI_TOOLBOX_API_KEY) { $env:KI_TOOLBOX_API_KEY = $key }
         Remove-Variable key
-        try {
-            & $ConsoleExe setup-ai
-        } catch {
-            throw ("Windows refused to start $ConsoleExe ($($_.Exception.Message)). If it mentions an " +
-                "application control policy, Smart App Control blocks the unsigned app; see the README.")
-        }
-        if ($LASTEXITCODE -ne 0) { Write-Warning "Could not set up the AI endpoint in $ConfigFile." }
-
-        # --- Self-test (the gate for deleting the Python version) ---------------------------------
-        # Against throwaway folders and an in-memory keyring: the user's own data is not touched.
-        # Failing here leaves the shortcuts (and so the Python version, if there is one) as they were.
-        $migrating = Test-Path (Join-Path $PythonAppDir "ChemAssistent.exe")
-        & $ConsoleExe self-test
-        if ($LASTEXITCODE -ne 0) {
-            $kept = if ($migrating) { " The Python version in $PythonAppDir was kept (start it from its Start-menu shortcut)." } else { "" }
-            throw "The self-test of the installed app failed (exit code $LASTEXITCODE).$kept"
-        }
+        try { & $ConsoleExe setup-ai } catch { $LASTEXITCODE = 1 }
+        if ($LASTEXITCODE -ne 0) { Write-Warning "Could not set up the AI endpoint in $ConfigFile (run: `"$ConsoleExe`" setup-ai)." }
 
         # --- Optional local JupyterLab (T17) -----------------------------------------------
         if ($WithJupyter) {
@@ -222,7 +245,8 @@ function Install-ChemAssistent([string]$Package, [bool]$NoAutostart, [bool]$With
         }
 
         # --- Shortcuts ----------------------------------------------------------------------
-        # The same names as install.ps1 uses: the Go app takes them over, so a login starts one app.
+        # The same names as the Python version's installer used: the Go app takes them over, so a login
+        # starts one app.
         $Shell = New-Object -ComObject WScript.Shell
         $IconFile = Join-Path $AppDir "chem-assistent.ico"
         function New-Shortcut([string]$Path, [string]$Arguments, [string]$Description) {

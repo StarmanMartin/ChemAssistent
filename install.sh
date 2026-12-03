@@ -91,7 +91,14 @@ main() {
       --no-apt) use_apt=0; shift ;;
       --no-start) start=0; shift ;;
       --with-jupyter) with_jupyter=1; shift ;;
-      -h|--help) sed -n '2,26p' "${BASH_SOURCE[0]:-$0}" | sed 's/^# \{0,1\}//'; return 0 ;;
+      -h|--help)
+        # through a pipe (curl | bash) there is no file to print the header from
+        if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
+          sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+        else
+          echo "install.sh [--package TARBALL] [--no-apt] [--no-start] [--with-jupyter]"
+        fi
+        return 0 ;;
       *) echo "unknown option: $1" >&2; return 2 ;;
     esac
   done
@@ -202,8 +209,35 @@ main() {
   fi
   [[ -d "$APP_DIR" ]] && mv "$APP_DIR" "$APP_DIR.old"
   mv "$APP_DIR.new" "$APP_DIR"
-  rm -rf "$APP_DIR.old"
   chmod 0755 "$APP_DIR/chem-assistent"
+
+  # --- Self-test (the gate for deleting the Python version) -----------------------------------
+  # Against throwaway folders and an in-memory keyring: the user's own data is not touched. GTK is
+  # checked only when there is a display. It runs before anything else starts the new program, so a
+  # broken build (e.g. a missing library) ends here, where the previous state is put back.
+  local selftest_args=()
+  if [[ -z "${DISPLAY:-}" && -z "${WAYLAND_DISPLAY:-}" ]]; then selftest_args+=(--no-gtk); fi
+  if ! "$APP_DIR/chem-assistent" self-test ${selftest_args[@]+"${selftest_args[@]}"}; then
+    echo "Error: the self-test of the installed app failed." >&2
+    # The previous Go version (if there was one) comes back, with its workspace/.
+    if [[ -d "$APP_DIR.old" ]]; then
+      if [[ -d "$APP_DIR/workspace" ]]; then
+        rm -rf "$APP_DIR.old/workspace"
+        mv "$APP_DIR/workspace" "$APP_DIR.old/workspace"
+      fi
+      rm -rf "$APP_DIR"
+      mv "$APP_DIR.old" "$APP_DIR"
+      echo "The previous version in $APP_DIR was put back." >&2
+    fi
+    if ((migrating)); then
+      echo "The Python version in $PYTHON_APP_DIR was kept." >&2
+      if ((have_systemd)); then systemctl --user enable "$SERVICE" >/dev/null 2>&1 || true; fi
+    fi
+    # The unit file was not replaced yet: this starts what ran before.
+    if ((have_systemd && was_active)); then systemctl --user start "$SERVICE" || true; fi
+    return 1
+  fi
+  rm -rf "$APP_DIR.old"
   echo "Installed ChemAssistent $(cat "$APP_DIR/VERSION" 2>/dev/null || echo '?')."
 
   # --- Configuration and the AI endpoint ------------------------------------------------------
@@ -215,24 +249,10 @@ main() {
     KI_TOOLBOX_API_KEY="$(sed -n 's/^KI_TOOLBOX_API_KEY=//p' "$key_file" | tail -n 1)"
     export KI_TOOLBOX_API_KEY
   fi
-  with_terminal "$APP_DIR/chem-assistent" setup-ai
-
-  # --- Self-test (the gate for deleting the Python version) -----------------------------------
-  # Against throwaway folders and an in-memory keyring: the user's own data is not touched. GTK is
-  # checked only when there is a display.
-  local selftest_args=()
-  if [[ -z "${DISPLAY:-}" && -z "${WAYLAND_DISPLAY:-}" ]]; then selftest_args+=(--no-gtk); fi
-  if ! "$APP_DIR/chem-assistent" self-test ${selftest_args[@]+"${selftest_args[@]}"}; then
-    echo "Error: the self-test of the installed app failed." >&2
-    if ((migrating)); then
-      echo "The Python version in $PYTHON_APP_DIR was kept." >&2
-      if ((have_systemd)); then
-        systemctl --user enable "$SERVICE" >/dev/null 2>&1 || true
-        if ((was_active)); then systemctl --user start "$SERVICE" || true; fi
-      fi
-    fi
-    return 1
-  fi
+  # Not fatal (as in install.ps1): the settings can do it later, and an abort here would leave the
+  # Python version's service stopped and disabled.
+  with_terminal "$APP_DIR/chem-assistent" setup-ai \
+    || echo "Warning: could not set up the AI endpoint in $CONFIG_DIR/config.json (do it in the settings)." >&2
   # The Python version's global hotkey (a GNOME shortcut that runs its hotkey.py): remove it while that
   # still exists; the Go app sets its own when it starts.
   if ((migrating)) && [[ -x "$PYTHON_APP_DIR/.venv/bin/python" && -f "$PYTHON_APP_DIR/hotkey.py" ]]; then

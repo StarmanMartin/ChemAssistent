@@ -48,17 +48,22 @@ foreach ($path in @(
     }
 }
 
-# This script runs from inside the folder it removes: a copy of the shell keeps the files busy only
-# until it ends, so delete from a different working directory.
-Set-Location $env:TEMP
-Remove-Item $AppDir -Recurse -Force -ErrorAction SilentlyContinue
-if (Test-Path $AppDir) {
-    Write-Warning "Could not delete everything in $AppDir (this script itself is in it); delete the folder by hand."
-}
+# This script lives in the folder it removes, and the shell's working directory may be in it too:
+# delete from a different one. Push/Pop, because a script's Set-Location stays in the caller's shell
+# (a failing Pop-Location is ignored when the old location was inside the deleted folder).
+Push-Location $env:TEMP
+try {
+    Remove-Item $AppDir -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path $AppDir) {
+        Write-Warning "Could not delete everything in $AppDir (this script itself is in it); delete the folder by hand."
+    }
 
-# A Python version's folder (its executable is ChemAssistent.exe) goes too.
-if (Test-Path (Join-Path $PythonAppDir "ChemAssistent.exe")) {
-    Remove-Item $PythonAppDir -Recurse -Force -ErrorAction SilentlyContinue
+    # A Python version's folder (its executable is ChemAssistent.exe) goes too.
+    if (Test-Path (Join-Path $PythonAppDir "ChemAssistent.exe")) {
+        Remove-Item $PythonAppDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+} finally {
+    try { Pop-Location -ErrorAction Stop } catch { }
 }
 
 Write-Host "Application removed."

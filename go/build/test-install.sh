@@ -105,6 +105,15 @@ mkdir -p "$APP/workspace" && echo keep > "$APP/workspace/marker"
 /repo/install.sh --package "/pkg/$TARBALL" >/dev/null
 [ "$(cat "$APP/workspace/marker")" = keep ] || fail "workspace/ lost"
 grep -q "ki-test-key" "$CFG" || fail "config lost"
+echo "--- a broken update (every subcommand fails, e.g. a missing library) keeps the previous Go app running"
+mkdir -p /tmp/broken && tar -xzf "/pkg/$TARBALL" -C /tmp/broken
+printf "#!/bin/sh\necho broken >&2\nexit 1\n" > /tmp/broken/chem-assistent/chem-assistent
+tar -czf /tmp/broken.tar.gz -C /tmp/broken chem-assistent
+if /repo/install.sh --package /tmp/broken.tar.gz > /tmp/broken.log 2>&1; then fail "a broken update succeeded"; fi
+[ "$("$APP/chem-assistent" version)" = "ChemAssistent 0.0.0-test" ] || fail "the previous Go app was not put back: $(tail -3 /tmp/broken.log)"
+[ "$(cat "$APP/workspace/marker")" = keep ] || fail "workspace/ lost by the broken update"
+[ -f /tmp/svc-active ] || fail "the service was not started again after the broken update"
+[ ! -e "$APP.old" ] || fail "$APP.old left behind"
 echo "--- --with-jupyter without Docker/Podman: a hint, the install goes on"
 /repo/install.sh --package "/pkg/$TARBALL" --with-jupyter > /tmp/jup-none.log 2>&1 || fail "install failed without docker"
 grep -q "No Docker or Podman found" /tmp/jup-none.log || fail "no hint without docker"
@@ -219,6 +228,14 @@ grep -q "self-test of the installed app failed" /tmp/bad.log || fail "no self-te
 [ -d "$PYAPP/.venv" ] && [ -f "$PYAPP/app.py" ] || fail "python app dir was touched after a failed self-test"
 grep -q "share/chem-assistent/.venv/bin/python" "$UNIT" || fail "unit changed after a failed self-test"
 [ -f /tmp/svc-enabled ] && [ -f /tmp/svc-active ] || fail "python service not restored after a failed self-test"
+
+echo "--- install.sh with a build where every subcommand fails (setup-ai too) keeps the Python app"
+printf "#!/bin/sh\necho broken >&2\nexit 1\n" > /tmp/bad/chem-assistent/chem-assistent
+tar -czf /tmp/bad2.tar.gz -C /tmp/bad chem-assistent
+if /repo/install.sh --package /tmp/bad2.tar.gz > /tmp/bad2.log 2>&1; then fail "install succeeded with a broken build"; fi
+[ -d "$PYAPP/.venv" ] && [ -f "$PYAPP/app.py" ] || fail "python app dir was touched (broken build)"
+grep -q "share/chem-assistent/.venv/bin/python" "$UNIT" || fail "unit changed (broken build)"
+[ -f /tmp/svc-enabled ] && [ -f /tmp/svc-active ] || fail "python service not restored (broken build): $(tail -3 /tmp/bad2.log)"
 
 echo "--- install.sh --package (migration)"
 : > /tmp/systemctl.log

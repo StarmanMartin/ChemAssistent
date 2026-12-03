@@ -240,6 +240,20 @@ jobs:
           }
           Start-Sleep -Seconds 5
           if (-not (Get-Process -Name ChemAssistentGo -ErrorAction SilentlyContinue)) { throw "the app is not running after the install" }
+          # A broken update (GTK DLL missing, so its self-test fails) must put the previous version back
+          # and start it again.
+          $broken = Join-Path $env:RUNNER_TEMP "broken"
+          Expand-Archive "$env:GITHUB_WORKSPACE\dist\ChemAssistentGo-windows-x64.zip" -DestinationPath $broken -Force
+          Get-ChildItem $broken -Recurse -Filter "libgtk-3-0.dll" | Remove-Item -Force
+          Compress-Archive -Path "$broken\*" -DestinationPath "$env:RUNNER_TEMP\broken.zip" -Force
+          $threw = $false
+          try { & "$env:GITHUB_WORKSPACE\install.ps1" -Package "$env:RUNNER_TEMP\broken.zip" } catch { $threw = $true; Write-Host "expected failure: $($_.Exception.Message)" }
+          if (-not $threw) { throw "the broken update did not fail" }
+          if (Test-Path "$app.old") { throw "$app.old left behind after the rollback" }
+          & "$app\chem-assistent-console.exe" version
+          if ($LASTEXITCODE -ne 0) { throw "the previous version was not put back" }
+          Start-Sleep -Seconds 5
+          if (-not (Get-Process -Name ChemAssistentGo -ErrorAction SilentlyContinue)) { throw "the previous version was not started again" }
           & "$app\uninstall.ps1"
           if (Test-Path $app) { throw "the app folder is still there after the uninstall" }
           if (Get-Process -Name ChemAssistentGo -ErrorAction SilentlyContinue) { throw "the app still runs after the uninstall" }
