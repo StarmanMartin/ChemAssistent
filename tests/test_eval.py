@@ -329,8 +329,8 @@ def test_headless_program_is_built_with_go(tmp_path, monkeypatch):
     monkeypatch.setattr(run_eval.subprocess, "run", build)
     (binary,) = run_eval.headless_program(None)
     (command, kwargs), = calls
-    assert command == ["/usr/bin/go", "build", "-o", binary, "./go/cmd/chem-assistent-headless"]
-    assert binary == str(tmp_path / headless.PROGRAM_NAME) and kwargs["cwd"] == ROOT
+    assert command == ["/usr/bin/go", "build", "-o", binary, "./cmd/chem-assistent-headless"]
+    assert binary == str(tmp_path / headless.PROGRAM_NAME) and kwargs["cwd"] == ROOT / "go"
     monkeypatch.setattr(run_eval.subprocess, "run", lambda c, **k: subprocess.CompletedProcess(c, 1, "", "boom"))
     with pytest.raises(SystemExit, match="boom"):
         run_eval.headless_program(None)

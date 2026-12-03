@@ -81,7 +81,7 @@ ELEMENT_KINDS = {"sample": ("get_samples", "samples"), "reaction": ("get_reactio
                  "wellplate": ("get_wellplates", "wellplates")}
 APPROVE_MODES = ("all", "readonly", "none")
 # Where the program's source is, for the default `go build`.
-GO_PACKAGE = "./go/cmd/chem-assistent-headless"
+GO_PACKAGE = "./cmd/chem-assistent-headless"  # in the Go module go/ (go build runs there)
 BUILD_TIMEOUT_S = 900
 NO_CACHE = {"cache": {"no-cache": True}}
 PLACEHOLDER = re.compile(r"\{(run|collection|setup\.[A-Za-z_]\w*)\}")
@@ -654,7 +654,7 @@ def headless_program(explicit: str | None) -> list[str]:
     atexit.register(shutil.rmtree, folder, True)
     target = folder / headless.PROGRAM_NAME
     print(f"Building {GO_PACKAGE} …", flush=True)
-    build = subprocess.run([go, "build", "-o", str(target), GO_PACKAGE], cwd=ROOT, capture_output=True, text=True,
+    build = subprocess.run([go, "build", "-o", str(target), GO_PACKAGE], cwd=ROOT / "go", capture_output=True, text=True,
                            timeout=BUILD_TIMEOUT_S, env=dict(os.environ, CGO_ENABLED="0"))
     if build.returncode != 0:
         raise SystemExit(f"go build {GO_PACKAGE} failed:\n{(build.stderr or build.stdout).strip()[-3000:]}")
