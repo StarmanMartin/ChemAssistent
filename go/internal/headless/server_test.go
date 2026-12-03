@@ -464,3 +464,19 @@ func TestStateImagesBecomeNotes(t *testing.T) {
 		t.Fatalf("messages of a new conversation: %s", s["messages"])
 	}
 }
+
+// jupyter=false (T20): the code still runs in a kernel, but the agent gets no execute_jupyter, no
+// exchange folder and the prompt for that case — as headless.py's jupyter=False.
+func TestWithoutJupyterNoExecuteJupyter(t *testing.T) {
+	h := newHarness(t, fakeai.Turn{Content: "Hi."})
+	h.mustOK(h.start(nil, map[string]any{"jupyter": false}))
+	id, exchange := h.newConversation()
+	if exchange != "" {
+		t.Fatalf("exchange %q without jupyter", exchange)
+	}
+	h.mustOK(h.call("prompt", map[string]any{"conversation": id, "text": "hi", "attachments": []string{}}, nil))
+	tools := toolNames(h.ai.Requests()[0])
+	if tools["execute_jupyter"] || !tools["execute_python"] {
+		t.Fatalf("tools without jupyter: %v", tools)
+	}
+}

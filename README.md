@@ -680,96 +680,62 @@ journalctl --user -u chem-assistent.service -f
 
 ## Headless Python package
 
-Install the Python interface (no GTK required) from a checkout:
+The `chemassistent` package is a thin Python interface to the Go program
+`chem-assistent-headless` (no GTK, no chemotion_api in your Python). Install it
+from a checkout:
 
 ```sh
 python -m pip install .
 ```
 
-`ChemAssistent("")` uses the desktop app's settings. Its passwords and tokens
-are usually in the system keyring, and reading the keyring on Linux needs the
-system's PyGObject. Create the virtual environment with access to it:
+It finds the program in this order: `ChemAssistent(..., program=...)`,
+`$CHEMASSISTENT_HEADLESS`, the `PATH`, then the installed Go app
+(`~/.local/share/chem-assistent-go/`, on Windows
+`%LOCALAPPDATA%\ChemAssistentGo\`; see "Try the Go app"). From a checkout:
+`cd go && CGO_ENABLED=0 go build -o ~/bin/chem-assistent-headless ./cmd/chem-assistent-headless`.
 
-```sh
-/usr/bin/python3 -m venv --system-site-packages .venv  # needs python3-gi, gir1.2-secret-1
-.venv/bin/pip install .
-```
-
-Without it, set `CHEMOTION_PASSWORD` and `KI_TOOLBOX_API_KEY` (the AI token) in
-the environment, or pass a `chemassistent.Config` (see below). The error from
-`ChemAssistent("")` names what is missing. On Windows the keyring works in
-any venv.
+**It needs a JupyterLab**: the program runs every snippet in a kernel there,
+logged in to your ELN; the kernel must run Python 3.14
+(`chem-assistent jupyter-container start` sets one up).
 
 ```python
 from chemassistent import ChemAssistent
 
-a = ChemAssistent("")  # use saved ChemAssistent settings
-c = a.conversations.new_conversation()
-p = c.prompt("What collections do I have?")
-print(p)
+with ChemAssistent("") as a:  # the saved settings (the program reads them, keyring included)
+    c = a.conversations.new_conversation()
+    print(c.prompt("What collections do I have?"))
 ```
 
-`prompt` blocks until the model finishes and returns its final answer as a
-string; further prompts on `c` share the conversation history.
-`c.prompt(text, attachments=["paper.pdf"])` lets the agent read files or
-folders like attachments in the app: a PDF's text, and its pages as images
-for a model that can see them (PDFs need the extra: `pip install ".[pdf]"`). Separate
-conversations are independent and in-memory. For a standalone configuration,
-pass `chemassistent.Config(url=..., user=..., password=..., ai_url=...,
-ai_model=..., ai_token=...)` instead of `""`. The headless interface supports
-OpenAI-compatible API and Ollama agents, not CLI agents. AI errors raise
-`chemassistent.AgentError`.
+`prompt` blocks until the model finishes and returns its final answer; further
+prompts on `c` share the conversation. `c.prompt(text, attachments=["paper.pdf"])`
+lets the agent read files or folders (a PDF's text, and its pages as images for
+a model that can see them). For a standalone configuration pass
+`chemassistent.Config(url=..., user=..., password=..., ai_url=..., ai_model=...,
+ai_token=..., jupyter_url=..., jupyter_token=...)` instead of `""`; it is used
+as given and never saved. OpenAI-compatible API and Ollama agents only. AI
+errors raise `chemassistent.AgentError`; configuration and JupyterLab problems
+`ValueError`; a missing or crashed program `chemassistent.headless.HeadlessError`.
 
-`ChemAssistent(config, approve=..., jupyter=True)` also gives the agent
-`execute_jupyter` in the config's JupyterLab (`pip install ".[jupyter]"`):
-each conversation gets its own notebook and kernel and a local exchange
-folder below `exchange_dir` (default: a new temporary folder that is kept),
-`c.exchange`, where figures and files from JupyterLab arrive. `c.close()`
-shuts the kernel down. Background jobs (`start_jupyter_job`) exist only in
-the app. The approval function decides about Jupyter code too.
+Generated code is **not executed by default**. Pass an approval function:
+`ChemAssistent(config, approve=lambda purpose, code: ...)`; it must return
+`True` to run a snippet (it may also take `read_only=` — the program's check
+whether the snippet only reads — and `target=`). Approved code runs with your
+Chemotion credentials in the kernel; this is not a sandbox. `jupyter=True`
+also offers `execute_jupyter` for analyses (figures and files arrive in
+`c.exchange` below `exchange_dir`); `c.close()` shuts the kernels down.
+`c.messages`, `c.usage`, `c.cancel()`, `on_execution=` (each executed snippet)
+and `a.run_code(code, variables, timeout_s)` (code in a logged-in kernel, as the
+evals' setup and checks use it) are there for scripts and evals. Headless
+conversations read no lessons and no saved conversations; `report_bugs=True`
+gives the agent `report_api_bug` (public GitHub issues with the config's
+`github_token`, else drafts).
 
-Generated Python is **not executed by default**. To permit specific snippets,
-pass an approval function: `ChemAssistent(config, approve=lambda purpose, code:
-...)`. It must return `True` to execute a snippet. Approved code runs with your
-Chemotion credentials and Python's permissions; this is not a security sandbox.
-Do not approve untrusted code. Each snippet's output goes to the model clipped
-to 20,000 characters. Headless conversations read the desktop app's lessons
-but cannot save new ones and cannot read its saved conversations. They report
-chemotion_api bugs only with `ChemAssistent(..., report_bugs=True)`: the agent
-then has the developer mode's `report_api_bug` and creates public GitHub
-issues with the config's `github_token` (without one it saves drafts).
-
-`chemotion_api` comes from pip, and its release line must match your ELN:
-release `XYZ.a.b` is made for ELN X.Y.Z (the version on the ELN's `/about`
-page). A plain install takes the newest line, so pin it for an older server:
-
-```sh
-pip install . "chemotion-api==312.*"   # ELN 3.1.2
-pip install . "chemotion-api==401.*"   # ELN 4.0.1
-```
-
-`ChemAssistent(...)` compares the two (the server's public `/about` page, the
-release list via `git ls-remote` when git is there) and on a mismatch issues a
-`chemassistent.ChemotionVersionWarning` naming the pip command; the text is
-also in `assistant.version_warning`. `check_version=False` skips the check.
-
-Several assistants in one process may use different `chemotion_api`
-releases: install each into its own directory (`pip install --target
-<dir>/site "chemotion-api==312.*"`) and pass `ChemAssistent(...,
-api_path="<dir>/site")`. The snippets then run with that directory first on
-`PYTHONPATH` (only in the runner's environment; `os.environ` is not changed),
-and the version check judges the release installed there.
-Give such an assistant the workspace of that release as well,
-`ChemAssistent(..., workspace="<dir>")` (a folder with `CHEMOTION_API.md`,
-the `chemotionapi/` checkout and `chemotionapi.tag`, as below): its system
-prompt, skills and file tools then use that folder instead of the package's
-workspace.
-
-The package includes a short API reference. To use a full generated workspace,
-set `CHEMASSISTENT_WORKSPACE` to its path before importing the package.
-Otherwise, a source checkout's or a Linux desktop install's workspace is used
-when its chemotionapi tag has the same major version as the installed
-`chemotion_api`.
+The chemotion_api release is chosen for your ELN's version (its `/about`
+page) and installed in the kernel (`~/.chemassistent/chemotionapi/<tag>` on the
+JupyterLab server); `ChemAssistent(..., api_tag="v402.0.1")` picks one
+yourself, `a.release` says which one runs. `api_path` is deprecated and
+ignored. A mismatch the program cannot resolve is issued as a
+`chemassistent.ChemotionVersionWarning` (`check_version=False` skips it).
 
 ## License
 

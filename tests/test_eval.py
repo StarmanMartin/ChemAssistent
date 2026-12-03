@@ -5,6 +5,7 @@ assistant is the scripted fake program of tests/fake_headless.py (the
 wrapper's protocol, see test_headless.py)."""
 import csv
 import importlib.util
+import dataclasses
 import json
 import subprocess
 import sys
@@ -262,7 +263,8 @@ def test_main_writes_results(program, config, tmp_path, monkeypatch):
 
     program.script({"answer": "hi", "usage": usage(USAGE_1)}, {"answer": "nope", "usage": usage(USAGE_2)},
                    {"answer": "hi there", "usage": usage(USAGE_2)}, {"answer": "hi", "usage": usage(USAGE_1)})
-    monkeypatch.setattr(run_eval, "build_config", lambda args: config)
+    jupyter = dataclasses.replace(config, jupyter_url="http://jl:8888", jupyter_token="t")
+    monkeypatch.setattr(run_eval, "build_config", lambda args: jupyter)
     monkeypatch.setattr(run_eval, "_git_commit", lambda: "abc123")
     out = tmp_path / "out"
     code = run_eval.main(["--model", "m1,m2", "--runs", "2", "--tasks", str(tasks), "--out", str(out),
@@ -402,19 +404,15 @@ def test_file_checks(tmp_path):
     assert not run_eval.file_checks({"files": ["*.png"]}, "")[0]["ok"]  # no exchange folder
 
 
-def test_jupyter_tasks_need_jupyter(program, config, tmp_path, monkeypatch):
-    """Without --jupyter the tasks marked "jupyter" are skipped; run_task
-    refuses them without an exchange folder."""
+def test_jupyter_is_required(program, config, tmp_path, monkeypatch):
+    """Every task runs its code in a kernel (T20): without --jupyter main() stops at once; run_task
+    refuses a jupyter task without an exchange folder."""
     tasks = tmp_path / "tasks.json"
-    tasks.write_text(json.dumps({"tasks": [
-        {"id": "plain", "prompt": "Say hi.", "expect": {"answer_contains": ["hi"]}},
-        {"id": "jl", "jupyter": True, "prompt": "Plot.", "expect": {"files": ["*.png"]}}]}))
-    program.script({"answer": "hi"})
+    tasks.write_text(json.dumps({"tasks": [{"id": "plain", "prompt": "Say hi.", "expect": {}}]}))
     monkeypatch.setattr(run_eval, "build_config", lambda args: config)
-    monkeypatch.setattr(run_eval, "_git_commit", lambda: "abc123")
-    out = tmp_path / "out"
-    assert run_eval.main(["--model", "m", "--tasks", str(tasks), "--out", str(out), "--no-chemotion"]) == 0
-    assert [r["task"] for r in json.loads((out / "results.json").read_text())["runs"]] == ["plain"]
+    with pytest.raises(SystemExit, match="--jupyter is required"):
+        run_eval.main(["--model", "m", "--tasks", str(tasks), "--out", str(tmp_path / "out"), "--no-chemotion"])
+    assert not program.received("start")  # stopped before the program was started
     record = run_eval.run_task(config, {"id": "jl", "jupyter": True, "prompt": "Plot.", "expect": {}}, "m", 1,
                                None, options(program))
     assert "needs JupyterLab" in record["error"]

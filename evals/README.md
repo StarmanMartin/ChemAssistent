@@ -1,9 +1,14 @@
 # Evals
 
 `run_eval.py` runs every task of a task file with one or more models, each
-task `--runs` times, through the headless built-in agent (same agent, tools
-and system prompt as the app, no window). Snippets run automatically, so the
-tasks need a Chemotion they may write to: by default the local test instance
+task `--runs` times, through the headless Go program `chem-assistent-headless`
+(the app's agent, tools and system prompt, no window) via the `chemassistent`
+wrapper; `--headless-bin PATH` names the program, else `$CHEMASSISTENT_HEADLESS`,
+else it is built from this tree with `go build`. Every task needs a JupyterLab
+(`--jupyter URL|saved`, required): the agent's snippets and the tasks'
+setup/check/cleanup code run in its kernels, logged in to the ELN (the kernel
+must run Python 3.14; `chem-assistent jupyter-container start`). Snippets run
+automatically, so the tasks need a Chemotion they may write to: by default the local test instance
 (chemotionapi's `tests/config.json`, `CHEMOTION_TEST_CONFIG` overrides the
 path); `--saved-chemotion` uses the app's saved Chemotion instead.
 
@@ -14,10 +19,9 @@ path); `--saved-chemotion` uses the app's saved Chemotion instead.
 
 The AI endpoint and token come from the saved settings (`--ai-url`,
 `KI_TOOLBOX_API_KEY`). Options: `--tasks FILE`, `--only ID`, `--out DIR`,
-`--jupyter URL|saved` (see below),
+`--jupyter URL|saved` (required),
 `--approve all|readonly|none`, `--timeout S` (per run), `--keep` (no cleanup),
-`--with-lessons` (default: the agent gets no saved lessons, so runs are
-comparable), `--no-transcripts`, `--no-chemotion`, `--server-cache`.
+`--with-lessons` (ignored: the headless program reads no lessons), `--no-transcripts`, `--no-chemotion`, `--server-cache`.
 Every request carries LiteLLM's `"cache": {"no-cache": true}`: the
 KI-Toolbox answers an identical request from its response cache (in 0.1 s,
 the same text), so repeated runs would otherwise only repeat the first one.

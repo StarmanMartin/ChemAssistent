@@ -81,11 +81,17 @@ func (s *Server) newConversation(raw json.RawMessage) (any, *failure) {
 	cfg := sess.cfg
 	// No save_lesson (a prompt, maybe from an untrusted document, must not write into the lessons
 	// every desktop conversation reads), no job tools, and a prompt that knows there is no window.
-	prompt := prompts.SystemPrompt(prompts.Options{Workspace: sess.workspace, Jupyter: true, Exchange: exchange,
-		SkillsDir: sess.skillsDir, Developer: cfg.DeveloperMode, Headless: true})
+	// Without `jupyter` the agent gets no execute_jupyter, no exchange folder and the prompt for that
+	// case, as headless.py's jupyter=False did (the executor still runs its code in a kernel, T20).
+	agentExchange, skills := "", ""
+	if sess.jupyter {
+		agentExchange, skills = exchange, sess.skillsDir
+	}
+	prompt := prompts.SystemPrompt(prompts.Options{Workspace: sess.workspace, Jupyter: sess.jupyter, Exchange: agentExchange,
+		SkillsDir: skills, Developer: cfg.DeveloperMode, Headless: true})
 	opts := agent.Options{
 		URL: cfg.AIURL, Token: cfg.AIToken, Model: cfg.AIModel, SystemPrompt: prompt, Execute: c,
-		OnEvent: c.onEvent, Exchange: exchange, Headless: true, Workspace: sess.workspace, SkillsDir: sess.skillsDir,
+		OnEvent: c.onEvent, Exchange: agentExchange, Headless: true, Workspace: sess.workspace, SkillsDir: skills,
 		Developer: cfg.DeveloperMode, ExtraBody: p.ExtraBody, ReportOrigin: p.ReportOrigin,
 	}
 	if cfg.DeveloperMode {
@@ -97,6 +103,9 @@ func (s *Server) newConversation(raw json.RawMessage) (any, *failure) {
 	s.mu.Lock()
 	s.convs[id] = c
 	s.mu.Unlock()
+	if !sess.jupyter {
+		return map[string]any{"conversation": id, "exchange": nil, "notebook_url": ""}, nil
+	}
 	return map[string]any{"conversation": id, "exchange": exchange, "notebook_url": runner.NotebookURL()}, nil
 }
 

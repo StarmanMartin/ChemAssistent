@@ -146,7 +146,7 @@ func TestBinaryProtocolRoundTrip(t *testing.T) {
 	r := p.ok(p.call("start", map[string]any{
 		"config": map[string]any{"url": "http://eln.test", "user": "u", "password": "p", "ai_url": ai.URL(), "ai_token": "t", "ai_model": "fake",
 			"jupyter_url": "http://127.0.0.1:1", "jupyter_token": "x"},
-		"api_tag": "v401.1.1", "check_version": false, "workspace": workspace, "exchange_dir": t.TempDir()}, nil))
+		"api_tag": "v401.1.1", "check_version": false, "workspace": workspace, "exchange_dir": t.TempDir(), "jupyter": true}, nil))
 	if p.str(r, "version") != "9.9.9" || p.str(r, "release") != "v401.1.1" {
 		t.Fatalf("start: %v", r)
 	}

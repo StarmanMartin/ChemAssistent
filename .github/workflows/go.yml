@@ -27,7 +27,7 @@ concurrency:
 env:
   CGO_ENABLED: "0"
   # The packages that need cgo and GTK; every other package must build without cgo.
-  GTK_PACKAGES: "/internal/ui$|/internal/ui/gtkx$|/internal/ui/gtksource$|/cmd/"
+  GTK_PACKAGES: "/internal/ui$|/internal/ui/gtkx$|/internal/ui/gtksource$|/cmd/chem-assistent$"
 
 jobs:
   linux:

@@ -701,8 +701,9 @@ def parse_args(argv=None):
     chemotion.add_argument("--no-chemotion", action="store_true",
                            help="no Chemotion: only tasks without setup/check/cleanup can pass")
     parser.add_argument("--jupyter", metavar="URL",
-                        help="JupyterLab for the tasks with \"jupyter\": true (…/lab?token=… or the URL with "
-                             "JUPYTER_TOKEN set), or \"saved\" for the app's; without it those tasks are skipped")
+                        help="the JupyterLab every task runs its code in (…/lab?token=… or the URL with "
+                             "JUPYTER_TOKEN set), or \"saved\" for the app's; required: the headless program runs "
+                             "Chemotion code only in a kernel (e.g. `chem-assistent jupyter-container start`)")
     parser.add_argument("--keep", action="store_true", help="do not delete what the runs created")
     parser.add_argument("--with-lessons", action="store_true",
                         help="ignored: the headless program has no lessons (kept so old command lines work)")
@@ -729,12 +730,9 @@ def main(argv=None) -> int:
     settings, tasks = load_tasks(args.tasks, args.only)
     config = build_config(args)
     if not config.jupyter:
-        skipped = [t["id"] for t in tasks if t.get("jupyter")]
-        tasks = [t for t in tasks if not t.get("jupyter")]
-        if skipped:
-            print(f"Skipped (they need --jupyter): {', '.join(skipped)}", flush=True)
-        if not tasks:
-            raise SystemExit("No tasks left to run.")
+        raise SystemExit("--jupyter is required: the headless program runs the agent's Chemotion code (and the "
+                         "tasks' setup and checks) only in a JupyterLab kernel. Give a URL, \"saved\", or start "
+                         "the app's container: chem-assistent jupyter-container start")
     program = headless_program(args.headless_bin)
     if args.with_lessons:
         print("--with-lessons has no effect: the headless program reads no lessons.", flush=True)

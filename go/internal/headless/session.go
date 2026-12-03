@@ -28,7 +28,9 @@ type session struct {
 	workspace   string
 	exchangeDir string
 	skillsDir   string
-	deps        *Deps
+	// jupyter: offer execute_jupyter (start's `jupyter`, T20); the code always runs in a kernel.
+	jupyter bool
+	deps    *Deps
 
 	mu      sync.Mutex // guards checker and codeRun
 	checker Checker
@@ -186,7 +188,7 @@ func (s *Server) start(ctx context.Context, raw json.RawMessage) (any, *failure)
 		return nil, fail(KindConfig, fmt.Sprintf("%s is missing in the workspace %s", prompts.Reference, workspace))
 	}
 
-	sess := &session{cfg: cfg, tag: tag, workspace: workspace, exchangeDir: exchangeDir, skillsDir: s.deps.SkillsDir, deps: &s.deps}
+	sess := &session{cfg: cfg, tag: tag, workspace: workspace, exchangeDir: exchangeDir, skillsDir: s.deps.SkillsDir, deps: &s.deps, jupyter: p.Jupyter}
 	s.mu.Lock()
 	s.sess = sess
 	s.mu.Unlock()
