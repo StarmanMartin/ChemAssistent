@@ -110,7 +110,7 @@ func TestCompatSystemPrompt(t *testing.T) {
 			if c.Text != "" {
 				t.Errorf("%s differs from Python:\n got: %q\nwant: %q", c.ID, got, c.Text)
 			} else {
-				t.Errorf("%s differs from Python (%d chars, want %d); `make_agent.py --prompt %s` prints Python's", c.ID, len([]rune(got)), c.Chars, c.ID)
+				t.Errorf("%s differs from Python (%d chars, want %d); `make_agent.py --prompt %s` (tag python-final) prints Python's", c.ID, len([]rune(got)), c.Chars, c.ID)
 			}
 			continue
 		}

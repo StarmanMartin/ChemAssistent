@@ -1,5 +1,5 @@
-# Runs INSIDE the Jupyter kernel. The block from MUTATING_CALLS to looks_read_only() is a verbatim copy
-# of agent.py's guard; a Go test checks that it is still in sync.
+# Runs INSIDE the Jupyter kernel. The block from MUTATING_CALLS to looks_read_only() was copied verbatim
+# from agent.py's guard (tag python-final); it is the source now.
 import ast
 
 MUTATING_CALLS = {

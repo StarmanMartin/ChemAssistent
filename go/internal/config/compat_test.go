@@ -13,10 +13,8 @@ import (
 )
 
 // Compatibility with the Python app (owner decision D6): go/testdata/compat/config/
-// holds what config.py wrote (make_config.py generate); the Go tests read it.
-// What this package writes is verified by the same script (make_config.py
-// --check DIR) after TestCompatWriteForPython wrote it into
-// CHEMASSISTENT_COMPAT_OUT.
+// holds what config.py wrote (make_config.py generate, tag python-final, see
+// go/testdata/compat/README.md); the Go tests read it.
 
 const compatDir = "../../testdata/compat/config"
 

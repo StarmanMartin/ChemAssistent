@@ -18,5 +18,10 @@ cd ../chemassistent-python-final
 .venv/bin/python go/testdata/compat/make_agent.py
 ```
 
+At `python-final` the generators import the Python modules from the repository root (the frozen copy
+came later and was identical). One difference: `make_lessons.py` there does not yet pin the lessons
+header's date and chemotionapi commit (G9 added that), so its `lessons.md` differs from the committed
+fixture in that line.
+
 A change of behavior in Go is now made by changing the Go code and updating the fixture (and the
 comment in its test saying why), not by regenerating it.

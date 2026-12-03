@@ -8,8 +8,6 @@ import (
 	"testing"
 )
 
-var compatRaw = map[string]bool{"junk": true, "old": true, "weird": true}
-
 var compatVariants = map[string]Options{
 	"default":  {Private: map[string]string{"url": "https://eln.kit.edu", "user": "martin"}, Redact: []string{"tok-123456", "ab"}},
 	"recovery": {Recovery: true, IncludeReasoning: true},

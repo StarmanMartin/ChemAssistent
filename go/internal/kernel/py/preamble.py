@@ -1,7 +1,7 @@
 # Runs INSIDE the Jupyter kernel (sent by the Go app, never on the desktop): chemotion_runner.py for a
 # kernel. Carries NO credentials: they arrive later through _ca_login, in a silent, history-less request.
-# The block between the two markers is a verbatim copy of chemotion_runner.py (MAX_ITEMS .. login());
-# a Go test checks that it is still in sync.
+# The block between the two markers was copied verbatim from chemotion_runner.py (MAX_ITEMS .. login();
+# tag python-final); it is the source now.
 from __future__ import annotations
 
 import base64 as _ca_b64
