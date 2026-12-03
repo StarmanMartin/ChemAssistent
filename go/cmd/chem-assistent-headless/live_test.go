@@ -72,7 +72,8 @@ func TestLiveProgramFakeAIJupyterELN(t *testing.T) {
 	cfg := map[string]any{"url": envOr("CHEMASSISTENT_ELN_URL", "http://0.0.0.0:3579"), "user": eln.User, "password": eln.Password,
 		"ai_url": ai.URL(), "ai_token": "t", "ai_model": "fake", "execution_timeout": 300,
 		"jupyter_url": envOr("CHEMASSISTENT_JUPYTER_URL", "http://localhost:8899"), "jupyter_token": token, "jupyter_folder": folder}
-	params := map[string]any{"config": cfg, "check_version": true, "workspace": filepath.Join(t.TempDir(), "ws"), "exchange_dir": exchange}
+	// jupyter: true offers execute_jupyter (without it the agent has only execute_python, T20 / G8).
+	params := map[string]any{"config": cfg, "check_version": true, "jupyter": true, "workspace": filepath.Join(t.TempDir(), "ws"), "exchange_dir": exchange}
 	if tag := os.Getenv("CHEMASSISTENT_API_TAG"); tag != "" {
 		params["api_tag"] = tag
 	}
