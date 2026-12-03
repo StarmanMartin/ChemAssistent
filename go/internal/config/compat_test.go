@@ -13,10 +13,8 @@ import (
 )
 
 // Compatibility with the Python app (owner decision D6): go/testdata/compat/config/
-// holds what config.py wrote (make_config.py generate); the Go tests read it.
-// What this package writes is verified by the same script (make_config.py
-// --check DIR) after TestCompatWriteForPython wrote it into
-// CHEMASSISTENT_COMPAT_OUT.
+// holds what config.py wrote (make_config.py generate, tag python-final, see
+// go/testdata/compat/README.md); the Go tests read it.
 
 const compatDir = "../../testdata/compat/config"
 
@@ -195,75 +193,4 @@ func mustRead(t *testing.T, path string) []byte {
 	b, err := os.ReadFile(path)
 	must(t, err)
 	return b
-}
-
-// TestCompatWriteForPython writes what this package saves into
-// $CHEMASSISTENT_COMPAT_OUT/config/<case>/ for make_config.py --check.
-func TestCompatWriteForPython(t *testing.T) {
-	out := os.Getenv("CHEMASSISTENT_COMPAT_OUT")
-	if out == "" {
-		t.Skip("set CHEMASSISTENT_COMPAT_OUT=<dir> to write files for make_config.py --check")
-	}
-	mcp := []any{
-		MapOf("name", "files", "command", "npx", "args", []any{"-y", "ü"}, "env", MapOf("B", "2", "A", "1")),
-		MapOf("name", "web", "url", "https://h.test/mcp", "headers", MapOf("X", "ä 日本"), "enabled", false),
-		MapOf("name", "dup", "command", "a"),
-		MapOf("name", "dup", "command", "b"),
-		MapOf("name", "bad__", "command", "a"),
-	}
-	extra := func(m *Map) *Map {
-		return with(m, "zzz_unknown", MapOf("nested", []any{json_(1), json.Number("2.5"), nil, true, MapOf("k", "ü 😀")}),
-			"aaa_unknown", "kept", "dock_layout", MapOf("sizes", MapOf("left", json.Number("0.25"))))
-	}
-	cases := []struct {
-		name    string
-		keyring bool
-		write   func()
-	}{
-		{"go_keyring", true, func() { saveCfg(t, settings()) }},
-		{"go_plain", false, func() { saveCfg(t, settings()) }},
-		{"go_keyring_off", true, func() { saveCfg(t, with(settings(), "use_keyring", false)) }},
-		{"go_mcp_unicode", true, func() { saveCfg(t, extra(with(settings(), "mcp_servers", mcp, "hotkey", "<Super>ü"))) }},
-		{"go_agents", true, func() {
-			saveCfg(t, with(settings(), "agent", "gemini", "gemini_token", "g", "gemini_model", "flash", "execution_timeout", 20, "auto_run", "readonly"))
-		}},
-		{"go_token", true, func() {
-			saveCfg(t, with(settings(), "chemotion_token", "eln-token", "restart_wait", 20))
-		}},
-		{"go_save_setting", true, func() {
-			saveCfg(t, settings())
-			must(t, SaveSetting("explorer_types", []string{"reaction", "wrk"}))
-			must(t, SaveSetting("dock_layout", MapOf("sizes", MapOf("left", json.Number("0.2")))))
-		}},
-		{"go_migrated", true, func() {
-			writeConfig(t, settings())
-			if !MigrateSecrets() {
-				t.Fatal("no migration")
-			}
-		}},
-		{"go_example", false, func() { _ = raw() }}, // a fresh config.json from Example()
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			fake := setup(t)
-			if !c.keyring {
-				nokeyring(t)
-			}
-			c.write()
-			dir := filepath.Join(out, "config", c.name)
-			must(t, os.RemoveAll(dir))
-			must(t, os.MkdirAll(dir, 0o700))
-			must(t, os.WriteFile(filepath.Join(dir, "config.json"), mustRead(t, paths.ConfigFile()), 0o600))
-			if c.keyring {
-				kb, err := json.MarshalIndent(fake.Secrets(), "", "  ")
-				must(t, err)
-				must(t, os.WriteFile(filepath.Join(dir, "keyring.json"), append(kb, '\n'), 0o600))
-			}
-			ResetForTest() // the snapshot reads the keyring again
-			snap := snapshot(t)
-			eb, err := json.MarshalIndent(snap, "", "  ")
-			must(t, err)
-			must(t, os.WriteFile(filepath.Join(dir, "expected.json"), append(eb, '\n'), 0o600))
-		})
-	}
 }

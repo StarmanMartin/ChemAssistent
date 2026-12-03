@@ -8,8 +8,6 @@ import (
 	"testing"
 )
 
-var compatRaw = map[string]bool{"junk": true, "old": true, "weird": true}
-
 var compatVariants = map[string]Options{
 	"default":  {Private: map[string]string{"url": "https://eln.kit.edu", "user": "martin"}, Redact: []string{"tok-123456", "ab"}},
 	"recovery": {Recovery: true, IncludeReasoning: true},
@@ -128,67 +126,5 @@ func TestCompatLoadPythonRecords(t *testing.T) {
 	}
 	if d.Meta["agent"] != "api" || len(d.Messages) != 5 {
 		t.Errorf("%v", d.Meta)
-	}
-}
-
-// TestCompatWrite writes what Python's `make_training.py --check <dir>` verifies. It runs only with
-// CHEMASSISTENT_COMPAT_OUT=<dir> (and never starts Python): every record is read with Load and
-// written again with Record, the unreadable files are copied as they are, and the exports of every
-// option set are written next to them.
-func TestCompatWrite(t *testing.T) {
-	out := os.Getenv("CHEMASSISTENT_COMPAT_OUT")
-	if out == "" {
-		t.Skip("CHEMASSISTENT_COMPAT_OUT is not set")
-	}
-	state := filepath.Join(out, "state")
-	t.Setenv("XDG_STATE_HOME", state)
-	t.Setenv("LOCALAPPDATA", state)
-	_ = os.RemoveAll(trainingDir())
-	_ = os.MkdirAll(trainingDir(), 0o700)
-
-	// Load from a scratch copy of the fixtures, write with Record into the real target.
-	scratch := t.TempDir()
-	t.Setenv("XDG_STATE_HOME", scratch)
-	t.Setenv("LOCALAPPDATA", scratch)
-	_ = os.MkdirAll(trainingDir(), 0o700)
-	var files []string
-	for _, file := range fixtureRecords(t) {
-		raw, _ := os.ReadFile(file)
-		_ = os.WriteFile(filepath.Join(trainingDir(), filepath.Base(file)), raw, 0o600)
-		files = append(files, file)
-	}
-	loaded := map[string]*Data{}
-	for _, file := range files {
-		id := filepath.Base(file[:len(file)-len(".json")])
-		if !compatRaw[id] {
-			if loaded[id] = Load(id); loaded[id] == nil {
-				t.Fatalf("cannot load %s", id)
-			}
-		}
-	}
-	t.Setenv("XDG_STATE_HOME", state)
-	t.Setenv("LOCALAPPDATA", state)
-	for _, file := range files {
-		id := filepath.Base(file[:len(file)-len(".json")])
-		if compatRaw[id] {
-			raw, _ := os.ReadFile(file)
-			if err := os.WriteFile(filepath.Join(trainingDir(), id+".json"), raw, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			continue
-		}
-		d := loaded[id]
-		turns := d.Turns
-		if err := Record(id, Data{Messages: d.Messages, Tools: d.Tools, Events: d.Events, Ratings: d.Ratings, Turns: turns, Meta: d.Meta}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for name, o := range compatVariants {
-		dir := filepath.Join(out, "export_"+name)
-		summary, err := Export(dir, compatOptions(o))
-		if err != nil {
-			t.Fatal(err)
-		}
-		writeSummary(t, dir, summary)
 	}
 }

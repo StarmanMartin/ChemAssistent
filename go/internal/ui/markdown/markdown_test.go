@@ -31,7 +31,7 @@ func loadCases(t *testing.T) []fixture {
 	return cases
 }
 
-// Every case is Python's output byte for byte (regenerate with go/testdata/compat/make_markdown.py).
+// Every case is Python's output byte for byte (recorded by make_markdown.py, tag python-final).
 func TestMarkupEqualsPython(t *testing.T) {
 	for _, c := range loadCases(t) {
 		t.Run(c.Name, func(t *testing.T) {

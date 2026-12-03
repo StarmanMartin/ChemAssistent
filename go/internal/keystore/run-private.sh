@@ -1,8 +1,8 @@
 #!/bin/sh
 # Runs the keystore tests that write into a real Secret Service inside a
 # PRIVATE session bus with its own gnome-keyring-daemon, so nothing here can
-# touch the user's real keyring or session bus. Adapted from
-# spike/g0/backends/keyring/run-private.sh.
+# touch the user's real keyring or session bus. Adapted from the G0
+# spike's backends/keyring/run-private.sh (removed; see git history).
 #   run-private.sh [test]      go test ./internal/keystore/... (verbose)
 #   run-private.sh compat      Python keystore.py (CHEM_ASSISTENT_PYTHON, run in CHEM_ASSISTENT_REPO) <-> Go round trip
 # Needs gnome-keyring-daemon and dbus-run-session. DISPLAY/WAYLAND_DISPLAY are

@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"testing"
 
 	"github.com/StarmanMartin/ChemAssistent/go/internal/paths"
@@ -87,41 +86,5 @@ func TestCompatReadPythonFiles(t *testing.T) {
 	}
 	if again := Load(compatID); again.Created != data.Created || again.Title != "Weiter" || len(again.Messages) != 4 {
 		t.Errorf("%+v", again)
-	}
-}
-
-// TestCompatWrite writes what Python's `make_history.py --check <dir>` verifies.
-// It runs only with CHEMASSISTENT_COMPAT_OUT=<dir> (and never starts Python).
-func TestCompatWrite(t *testing.T) {
-	out := os.Getenv("CHEMASSISTENT_COMPAT_OUT")
-	if out == "" {
-		t.Skip("CHEMASSISTENT_COMPAT_OUT is not set")
-	}
-	state := filepath.Join(out, "state")
-	t.Setenv("XDG_STATE_HOME", state)
-	t.Setenv("LOCALAPPDATA", state)
-	for _, dir := range []string{paths.HistoryDir(), paths.ExchangeDir(), paths.DownloadsDir()} {
-		_ = os.RemoveAll(dir)
-	}
-	messages := []map[string]any{
-		{"role": "user", "content": "Zeig mir die Proben äöü – \U0001f9ea\nzweite Zeile"},
-		{"role": "assistant", "content": nil, "reasoning_content": "denke",
-			"tool_calls": []any{map[string]any{"id": "call_1", "type": "function",
-				"function": map[string]any{"name": "execute_python", "arguments": "{\"code\": \"print(1)\"}"}}}},
-		{"role": "tool", "tool_call_id": "call_1", "content": "ran\n1"},
-		{"role": "assistant", "content": "Fertig: <b>&</b> \"quoted\" \\ backslash"},
-	}
-	roots := []string{"/tmp/attached.csv", "/home/x/Paper ü.pdf"}
-	for _, dir := range []string{ExchangeDir(compatID), DownloadsDir(compatID)} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		_ = os.WriteFile(filepath.Join(dir, "f.txt"), []byte("x"), 0o600)
-	}
-	if err := Save(compatID, "  Proben   anzeigen – \U0001f9ea ", "alias.complex-local", messages, roots, "claude", "sess-1"); err != nil {
-		t.Fatal(err)
-	}
-	if runtime.GOOS == "windows" {
-		t.Log("written to", out)
 	}
 }

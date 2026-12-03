@@ -1,6 +1,7 @@
 // The prompt texts, transcribed from workspace.py by go/testdata/compat/make_agent.py --go-texts (the
 // f-string/format placeholders stay as {name}). The compat tests (compat_test.go) compare the assembled
-// prompts with Python's byte for byte; when workspace.py changes, regenerate this file and the fixtures.
+// prompts with Python's byte for byte. This file is the source now (the generator is in the tag
+// python-final): a prompt change is made here and in the fixtures, see go/testdata/compat/README.md.
 
 package prompts
 

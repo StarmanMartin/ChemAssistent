@@ -1,5 +1,5 @@
-# Runs INSIDE the Jupyter kernel. The block from DIRECTIVE to build() is a verbatim copy of
-# gen_api_reference.py (without main()); a Go test checks that it is still in sync. The docstrings come
+# Runs INSIDE the Jupyter kernel. The block from DIRECTIVE to build() was copied verbatim from
+# gen_api_reference.py (without main(); tag python-final); it is the source now. The docstrings come
 # from the chemotion_api this kernel imported from the release folder (Runtime.APIReference sets it up).
 from __future__ import annotations
 

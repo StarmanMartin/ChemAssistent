@@ -49,33 +49,3 @@ func TestCompatReadPythonFile(t *testing.T) {
 		t.Errorf("%q %v", h, keys())
 	}
 }
-
-// TestCompatWrite writes what Python's `make_lessons.py --check <dir>` verifies.
-// It runs only with CHEMASSISTENT_COMPAT_OUT=<dir> (and never starts Python).
-func TestCompatWrite(t *testing.T) {
-	out := os.Getenv("CHEMASSISTENT_COMPAT_OUT")
-	if out == "" {
-		t.Skip("CHEMASSISTENT_COMPAT_OUT is not set")
-	}
-	state := filepath.Join(out, "state")
-	t.Setenv("XDG_STATE_HOME", state)
-	t.Setenv("LOCALAPPDATA", state)
-	_ = os.Remove(paths.LessonsFile())
-	if err := WriteText(compatHead); err != nil {
-		t.Fatal(err)
-	}
-	// With a commit: the entry names it like Python's does.
-	workspace := t.TempDir()
-	git := filepath.Join(workspace, "chemotionapi", ".git")
-	_ = os.MkdirAll(git, 0o755)
-	_ = os.WriteFile(filepath.Join(git, "HEAD"), []byte("0123456789abcdef0123456789abcdef01234567\n"), 0o644)
-	for _, l := range [][3]string{
-		{"sample-save-order", "chemotion_api", "Call save() before attach().\nSecond line – ü."},
-		{"rdkit-import", "package", "Import Chem from rdkit."},
-		{"sample-save-order", "chemotion_api", "Better: save() first – ü."},
-	} {
-		if _, err := SaveLesson(workspace, l[0], l[1], l[2]); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
