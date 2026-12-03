@@ -1,10 +1,13 @@
 """evals/run_eval.py and the agent's token counts, against the scripted AI.
 
-The Chemotion side (setup, checks, cleanup) is a stand-in here; the agent's
-snippets go to a fake runner, as in test_headless.py."""
+The Chemotion side (setup, checks, cleanup) is a stand-in here, and the
+assistant is the scripted fake program of tests/fake_headless.py (the
+wrapper's protocol, see test_headless.py)."""
 import csv
 import importlib.util
+import dataclasses
 import json
+import subprocess
 import sys
 import threading
 from pathlib import Path
@@ -17,6 +20,7 @@ from chemassistent import Config
 import chemassistent.headless as headless
 
 ROOT = Path(__file__).resolve().parent.parent
+FAKE = Path(__file__).resolve().with_name("fake_headless.py")
 
 spec = importlib.util.spec_from_file_location("run_eval", ROOT / "evals" / "run_eval.py")
 run_eval = importlib.util.module_from_spec(spec)
@@ -33,23 +37,38 @@ def config(fake_ai):
     return Config(url="http://example.invalid", user="test", password="test", ai_url=fake_ai.url, ai_model="test")
 
 
-class FakeRunner:
-    """subprocess.Popen for the agent's snippets (headless.py)."""
+class Program:
+    """The scripted headless program for run_eval (tests/fake_headless.py)."""
 
-    def __init__(self, args, **kwargs):
-        self.pid = 0
-        self.returncode = 0
+    def __init__(self, tmp_path, monkeypatch):
+        self.command = [sys.executable, str(FAKE)]
+        self.log_file = tmp_path / "received.jsonl"
+        self.script_file = tmp_path / "script.json"
+        monkeypatch.setenv("FAKE_HEADLESS_LOG", str(self.log_file))
+        monkeypatch.setenv("FAKE_HEADLESS_SCRIPT", str(self.script_file))
+        self.script()
 
-    def communicate(self, data, timeout=None):
-        return '{"ok": true, "result": 3}', ""
+    def script(self, *entries):
+        self.script_file.write_text(json.dumps(list(entries)))
+        Path(str(self.script_file) + ".pos").unlink(missing_ok=True)
 
-    def poll(self):
-        return 0
+    def received(self, method):
+        if not self.log_file.exists():
+            return []
+        lines = [json.loads(line)["line"] for line in self.log_file.read_text().splitlines()]
+        return [m for m in lines if m.get("method") == method]
 
 
 @pytest.fixture
-def runner(monkeypatch):
-    monkeypatch.setattr(headless.subprocess, "Popen", FakeRunner)
+def program(tmp_path, monkeypatch):
+    monkeypatch.delenv(headless.PROGRAM_ENV, raising=False)
+    made = Program(tmp_path, monkeypatch)
+    monkeypatch.setattr(run_eval, "headless_program", lambda explicit: made.command)
+    return made
+
+
+def options(program, **kwargs):
+    return run_eval.Options(program=program.command, **kwargs)
 
 
 class FakeChemotion:
@@ -78,11 +97,15 @@ TASK = {"id": "count", "setup": "SETUP", "prompt": "Count the samples labelled {
         "expect": {"answer_regex": r"(?<!\d)3(?!\d)", "answer_contains": ["samples"], "check": "CHECK"}}
 
 
-def script_two_rounds(fake_ai, final="There are 3 samples."):
-    fake_ai.script_next(
-        {"tool_calls": [{"name": "execute_python",
-                         "arguments": {"purpose": "Count", "code": "result = 3"}}], "usage": USAGE_1},
-        {"content": final, "usage": USAGE_2})
+def entry(final="There are 3 samples.", **more):
+    """One scripted prompt: a snippet the evals approve, then the answer; two
+    requests' usage in the program's usage-entry format."""
+    return {"calls": [{"purpose": "Count", "code": "result = 3", "answer": "Ran.\n\nresult = 3"}],
+            "usage": [run_eval_usage(USAGE_1, 1.5), run_eval_usage(USAGE_2, 0.5)], "answer": final, **more}
+
+
+def run_eval_usage(usage, seconds):
+    return agent_module.usage_entry("test", seconds, usage)
 
 
 def test_agent_records_usage_per_request(fake_ai, config):
@@ -118,63 +141,86 @@ def test_plain_answer_usage(fake_ai, config):
     assert agent.usage[0]["input_tokens"] == 1200
 
 
-def test_run_task_records_everything(fake_ai, config, runner):
-    script_two_rounds(fake_ai)
+def test_run_task_records_everything(program, config):
+    program.script(entry())
     chemotion = FakeChemotion()
-    record = run_eval.run_task(config, TASK, "test", 1, chemotion, run_eval.Options(collection="/Evals"))
+    record = run_eval.run_task(config, TASK, "test", 1, chemotion, options(program, collection="/Evals"))
     assert record["success"], record["reasons"]
     tag = record["run_tag"]
     assert record["prompts"] == [f"Count the samples labelled {tag}-x in /Evals."]
     assert record["answer"] == "There are 3 samples."
     tokens = record["tokens"]
     assert (tokens["requests"], tokens["input_tokens"], tokens["output_tokens"], tokens["cached_tokens"],
-            tokens["cost"]) == (2, 2200, 80, 200, 0.0025)
-    assert len(record["requests"]) == 2 and record["seconds"] >= tokens["seconds"] >= 0
+            tokens["cost"], tokens["seconds"]) == (2, 2200, 80, 200, 0.0025, 2.0)
+    assert len(record["requests"]) == 2 and record["seconds"] >= 0
     assert record["tool_calls"] == {"execute_python": 1} and record["tool_rounds"] == 1
     (execution,) = record["executions"]
+    assert set(execution) == {"target", "purpose", "code", "seconds", "ran", "ok", "answer"}
     assert execution["ok"] and execution["ran"] and execution["code"] == "result = 3"
-    assert record["executions_failed"] == 0
+    assert execution["target"] == "chemotion" and execution["purpose"] == "Count"
+    assert record["executions_failed"] == 0 and record["executions_rejected"] == 0
     assert [c["ok"] for c in record["checks"]] == [True, True, True]
+    assert record["release"] == "v401.1.1" and record["headless_version"] == "fake-0.0"
     # The check code saw the answer and the setup result; cleanup since the snapshot.
     check_variables = chemotion.codes[-1][1]
     assert check_variables["answer"] == "There are 3 samples." and check_variables["setup"] == {"label": f"{tag}-x"}
     assert chemotion.deleted_since == {"sample": [1, 2]}
     assert record["cleanup"]["deleted"] == {"sample": [3]}
     assert record["transcript"][0] == {"role": "user", "content": record["prompts"][0]}
-    assert all(body["cache"] == {"no-cache": True} for body in fake_ai.requests)  # no cached answers
+    assert record["transcript"][-1] == {"role": "assistant", "content": "There are 3 samples."}
+    # no cached answers: LiteLLM's switch goes in every request; bugs are reported by default
+    (conversation,) = program.received("new_conversation")
+    assert conversation["params"]["extra_body"] == {"cache": {"no-cache": True}}
+    assert "task `count`" in conversation["params"]["report_origin"]
+    (start,) = program.received("start")
+    assert start["params"]["config"]["ai_model"] == "test" and start["params"]["report_bugs"] is True
 
 
-def test_run_task_failure_reasons(fake_ai, config, runner):
-    script_two_rounds(fake_ai, final="I found four.")
-    record = run_eval.run_task(config, TASK, "test", 1, FakeChemotion(check="amount 0.1 g"), run_eval.Options())
+def test_run_task_failure_reasons(program, config):
+    program.script(entry(final="I found four."))
+    record = run_eval.run_task(config, TASK, "test", 1, FakeChemotion(check="amount 0.1 g"), options(program))
     assert not record["success"]
     assert record["reasons"] == ["answer contains 'samples'", r"answer matches /(?<!\d)3(?!\d)/",
                                  "check code: amount 0.1 g"]
 
 
-def test_run_task_rejected_snippets_and_ai_errors(fake_ai, config, runner):
-    fake_ai.script_next({"tool_calls": [{"name": "execute_python", "arguments": {"purpose": "p", "code": "x"}}]},
-                        {"content": "Could not run it."})
+def test_run_task_rejected_snippets_and_ai_errors(program, config):
+    program.script(entry(final="Could not run it."),
+                   {"error": {"kind": "agent", "message": "overloaded"}})
     task = {"id": "t", "prompt": "Do it."}
-    record = run_eval.run_task(config, task, "test", 1, None, run_eval.Options(approve="none"))
+    record = run_eval.run_task(config, task, "test", 1, None, options(program, approve="none"))
     assert record["success"]  # no expectations
     assert record["executions_rejected"] == 1 and not record["executions"][0]["ran"]
 
-    fake_ai.script_next({"status": 500, "message": "overloaded"})
-    record = run_eval.run_task(config, task, "test", 2, None, run_eval.Options())
+    record = run_eval.run_task(config, task, "test", 2, None, options(program))
     assert not record["success"] and "overloaded" in record["error"] and record["reasons"] == [record["error"]]
+    assert record["tokens"]["requests"] == 0
 
-    record = run_eval.run_task(config, TASK, "test", 3, None, run_eval.Options())
+    record = run_eval.run_task(config, TASK, "test", 3, None, options(program))
     assert "needs Chemotion" in record["error"]
 
 
-def test_run_task_timeout(fake_ai, config, runner):
-    release = threading.Event()
-    fake_ai.script_next({"content": "a long answer that never ends", "delay": release})
-    record = run_eval.run_task(config, {"id": "t", "prompt": "x", "timeout_s": 1}, "test", 1, None,
-                               run_eval.Options())
-    release.set()
+def test_run_task_readonly_approval_uses_the_programs_check(program, config):
+    program.script({"calls": [{"purpose": "r", "code": "result = 1", "read_only": True},
+                              {"purpose": "w", "code": "sample.save()", "read_only": False}], "answer": "done"})
+    record = run_eval.run_task(config, {"id": "t", "prompt": "Do it."}, "test", 1, None,
+                               options(program, approve="readonly"))
+    assert [(e["code"], e["ran"]) for e in record["executions"]] == [("result = 1", True), ("sample.save()", False)]
+    assert record["executions_rejected"] == 1
+
+
+def test_run_task_timeout(program, config):
+    program.script({"wait_cancel": True})
+    record = run_eval.run_task(config, {"id": "t", "prompt": "x", "timeout_s": 1}, "test", 1, None, options(program))
     assert record["timed_out"] and not record["success"] and record["error"] == "timed out after 1 s"
+    assert program.received("cancel")
+
+
+def test_run_task_survives_a_crashing_program(program, config):
+    program.script({"crash": True})
+    record = run_eval.run_task(config, {"id": "t", "prompt": "x"}, "test", 1, None, options(program))
+    assert not record["success"] and "exit code 3" in record["error"]
+    assert record["tokens"]["requests"] == 0 and record["executions"] == []
 
 
 def test_answer_checks_normalize():
@@ -208,31 +254,86 @@ def test_shipped_tasks_load():
         compile((task.get("expect") or {}).get("check") or "", task["id"], "exec")
 
 
-def test_main_writes_results(fake_ai, config, runner, tmp_path, monkeypatch):
+def test_main_writes_results(program, config, tmp_path, monkeypatch):
     tasks = tmp_path / "tasks.json"
     tasks.write_text(json.dumps({"tasks": [{"id": "hello", "prompt": "Say hi.",
                                             "expect": {"answer_contains": ["hi"]}}]}))
-    fake_ai.script_next({"content": "hi", "usage": USAGE_1}, {"content": "nope", "usage": USAGE_2},
-                        {"content": "hi there", "usage": USAGE_2}, {"content": "hi", "usage": USAGE_1})
-    monkeypatch.setattr(run_eval, "build_config", lambda args: config)
-    monkeypatch.setattr(run_eval, "_git_commit", lambda: "abc123")  # Popen is the fake runner
+    def usage(raw):
+        return run_eval_usage(raw, 0.2)
+
+    program.script({"answer": "hi", "usage": usage(USAGE_1)}, {"answer": "nope", "usage": usage(USAGE_2)},
+                   {"answer": "hi there", "usage": usage(USAGE_2)}, {"answer": "hi", "usage": usage(USAGE_1)})
+    jupyter = dataclasses.replace(config, jupyter_url="http://jl:8888", jupyter_token="t")
+    monkeypatch.setattr(run_eval, "build_config", lambda args: jupyter)
+    monkeypatch.setattr(run_eval, "_git_commit", lambda: "abc123")
     out = tmp_path / "out"
     code = run_eval.main(["--model", "m1,m2", "--runs", "2", "--tasks", str(tasks), "--out", str(out),
-                          "--no-chemotion", "--with-lessons"])
+                          "--no-chemotion", "--headless-bin", "ignored-by-the-fixture"])
     assert code == 1  # one run failed
     data = json.loads((out / "results.json").read_text())
     assert [(r["model"], r["run"], r["success"]) for r in data["runs"]] == [
         ("m1", 1, True), ("m1", 2, False), ("m2", 1, True), ("m2", 2, True)]
-    assert [body["model"] for body in fake_ai.requests] == ["m1", "m1", "m2", "m2"]
+    assert [m["params"]["config"]["ai_model"] for m in program.received("start")] == ["m1", "m1", "m2", "m2"]
     m1 = data["summary"]["m1"]["overall"]
     assert (m1["runs"], m1["passed"], m1["success_rate"], m1["pass_at_n"], m1["pass_all_n"]) == (2, 1, 0.5, 1.0, 0.0)
     assert m1["input_tokens_total"] == 2200 and m1["output_tokens"]["mean"] == 40
-    assert "cache" in fake_ai.requests[0]
-    assert data["meta"]["runs"] == 2 and data["meta"]["models"] == ["m1", "m2"] and data["meta"]["system_prompt"]
+    meta = data["meta"]
+    assert meta["runs"] == 2 and meta["models"] == ["m1", "m2"] and "system_prompt" in meta
+    assert meta["headless_version"] == "fake-0.0" and meta["chemotionapi"] == "v401.1.1"
+    assert meta["extra_body"] == {"cache": {"no-cache": True}}
     rows = list(csv.DictReader((out / "runs.csv").open()))
     assert len(rows) == 4 and rows[0]["input_tokens"] == "1000" and rows[1]["success"] == "False"
     summary = (out / "summary.md").read_text()
     assert "| m1 | hello | 1/2 | 50% |" in summary and "pass@2" in summary
+
+
+def test_results_format_keys(program, config):
+    """results.json's run records keep the keys of the in-process version."""
+    program.script(entry())
+    record = run_eval.run_task(config, TASK, "test", 1, FakeChemotion(), options(program, collection="/Evals"))
+    assert {"task", "model", "run", "run_tag", "started", "success", "reasons", "error", "timed_out", "setup",
+            "prompts", "answers", "answer", "seconds", "tokens", "requests", "tool_calls", "tool_rounds",
+            "bug_reports", "executions", "executions_failed", "executions_rejected", "checks", "cleanup",
+            "transcript"} <= set(record)
+    assert set(record["tokens"]) == {"requests", "seconds", "input_tokens", "output_tokens", "cached_tokens",
+                                     "reasoning_tokens", "cost"}
+
+
+def test_headless_program_lookup(tmp_path, monkeypatch):
+    monkeypatch.delenv(headless.PROGRAM_ENV, raising=False)
+    binary = tmp_path / "prog"
+    binary.write_text("")
+    assert run_eval.headless_program(str(binary)) == [str(binary)]
+    with pytest.raises(SystemExit, match="not a file"):
+        run_eval.headless_program(str(tmp_path / "gone"))
+    monkeypatch.setenv(headless.PROGRAM_ENV, str(binary))
+    assert run_eval.headless_program(None) == [str(binary)]
+    monkeypatch.delenv(headless.PROGRAM_ENV)
+    monkeypatch.setattr(run_eval.shutil, "which", lambda name: None)
+    with pytest.raises(SystemExit) as error:
+        run_eval.headless_program(None)
+    assert "--headless-bin" in str(error.value) and "go build" in str(error.value)
+
+
+def test_headless_program_is_built_with_go(tmp_path, monkeypatch):
+    monkeypatch.delenv(headless.PROGRAM_ENV, raising=False)
+    monkeypatch.setattr(run_eval.shutil, "which", lambda name: "/usr/bin/go")
+    monkeypatch.setattr(run_eval.tempfile, "mkdtemp", lambda prefix: str(tmp_path))
+    monkeypatch.setattr(run_eval.atexit, "register", lambda *a: None)
+    calls = []
+
+    def build(command, **kwargs):
+        calls.append((command, kwargs))
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(run_eval.subprocess, "run", build)
+    (binary,) = run_eval.headless_program(None)
+    (command, kwargs), = calls
+    assert command == ["/usr/bin/go", "build", "-o", binary, "./cmd/chem-assistent-headless"]
+    assert binary == str(tmp_path / headless.PROGRAM_NAME) and kwargs["cwd"] == ROOT / "go"
+    monkeypatch.setattr(run_eval.subprocess, "run", lambda c, **k: subprocess.CompletedProcess(c, 1, "", "boom"))
+    with pytest.raises(SystemExit, match="boom"):
+        run_eval.headless_program(None)
 
 
 def test_task_attachments(tmp_path):
@@ -259,38 +360,23 @@ def test_task_attachments(tmp_path):
     assert "Compound 3b" in text and "C8H8BrO2" in text and "bromo" not in text.lower()
 
 
-def test_run_task_reports_chemotion_api_bugs(fake_ai, config, runner, monkeypatch):
-    reported = []
-
-    def report(config, model, title, description, origin, workspace=None):
-        reported.append({"title": title, "origin": origin, "token": config.github_token})
-        return "Issue #7 created: https://github.com/x/y/issues/7."
-
-    monkeypatch.setattr(agent_module.issues, "report", report)
-    fake_ai.script_next(
-        {"tool_calls": [{"name": "report_api_bug",
-                         "arguments": {"title": "get_samples ignores per_page", "description": "Steps …"}}]},
-        {"content": "There are 3 samples. I reported a bug."})
-    chemotion = FakeChemotion()
-    record = run_eval.run_task(dataclasses_replace(config, github_token="ghp_x"), TASK, "test", 1, chemotion,
-                               run_eval.Options(collection="/Evals"))
-
+def test_run_task_reports_chemotion_api_bugs(program, config):
+    program.script(entry(tool_calls=[{
+        "name": "report_api_bug", "arguments": {"title": "get_samples ignores per_page", "description": "Steps"},
+        "answer": "Issue #7 created: https://github.com/x/y/issues/7."}]))
+    record = run_eval.run_task(dataclasses_replace(config, github_token="ghp_x"), TASK, "test", 1, FakeChemotion(),
+                               options(program, collection="/Evals"))
     assert record["bug_reports"] == [{"title": "get_samples ignores per_page",
                                       "answer": "Issue #7 created: https://github.com/x/y/issues/7."}]
-    assert reported[0]["origin"] == "in an eval run (task `count`, evals/run_eval.py)"
-    assert reported[0]["token"] == "ghp_x"
-    tools = [t["function"]["name"] for t in fake_ai.requests[0]["tools"]]
-    assert "report_api_bug" in tools
-    assert "Developer mode" in fake_ai.requests[0]["messages"][0]["content"]
+    (start,) = program.received("start")
+    assert start["params"]["report_bugs"] is True and start["params"]["config"]["github_token"] == "ghp_x"
 
 
-def test_run_task_without_bug_reports(fake_ai, config, runner):
-    script_two_rounds(fake_ai)
-    record = run_eval.run_task(config, TASK, "test", 1, FakeChemotion(),
-                               run_eval.Options(collection="/Evals", report_bugs=False))
+def test_run_task_without_bug_reports(program, config):
+    program.script(entry())
+    record = run_eval.run_task(config, TASK, "test", 1, FakeChemotion(), options(program, report_bugs=False))
     assert record["bug_reports"] == []
-    assert "report_api_bug" not in [t["function"]["name"] for t in fake_ai.requests[0]["tools"]]
-    assert "Developer mode" not in fake_ai.requests[0]["messages"][0]["content"]
+    assert program.received("start")[0]["params"]["report_bugs"] is False
 
 
 def test_github_token_for_the_reports(monkeypatch):
@@ -318,22 +404,36 @@ def test_file_checks(tmp_path):
     assert not run_eval.file_checks({"files": ["*.png"]}, "")[0]["ok"]  # no exchange folder
 
 
-def test_jupyter_tasks_need_jupyter(fake_ai, config, runner, tmp_path, monkeypatch):
-    """Without --jupyter the tasks marked "jupyter" are skipped; run_task
-    refuses them without an exchange folder."""
+def test_jupyter_is_required(program, config, tmp_path, monkeypatch):
+    """Every task runs its code in a kernel (T20): without --jupyter main() stops at once; run_task
+    refuses a jupyter task without an exchange folder."""
     tasks = tmp_path / "tasks.json"
-    tasks.write_text(json.dumps({"tasks": [
-        {"id": "plain", "prompt": "Say hi.", "expect": {"answer_contains": ["hi"]}},
-        {"id": "jl", "jupyter": True, "prompt": "Plot.", "expect": {"files": ["*.png"]}}]}))
-    fake_ai.script_next({"content": "hi"})
+    tasks.write_text(json.dumps({"tasks": [{"id": "plain", "prompt": "Say hi.", "expect": {}}]}))
     monkeypatch.setattr(run_eval, "build_config", lambda args: config)
-    monkeypatch.setattr(run_eval, "_git_commit", lambda: "abc123")
-    out = tmp_path / "out"
-    assert run_eval.main(["--model", "m", "--tasks", str(tasks), "--out", str(out), "--no-chemotion"]) == 0
-    assert [r["task"] for r in json.loads((out / "results.json").read_text())["runs"]] == ["plain"]
+    with pytest.raises(SystemExit, match="--jupyter is required"):
+        run_eval.main(["--model", "m", "--tasks", str(tasks), "--out", str(tmp_path / "out"), "--no-chemotion"])
+    assert not program.received("start")  # stopped before the program was started
     record = run_eval.run_task(config, {"id": "jl", "jupyter": True, "prompt": "Plot.", "expect": {}}, "m", 1,
-                               None, run_eval.Options())
+                               None, options(program))
     assert "needs JupyterLab" in record["error"]
+
+
+def test_jupyter_task_gets_an_exchange_folder(program, tmp_path):
+    jupyter = Config(url="u", user="", password="", jupyter_url="http://jl:8888", jupyter_token="t")
+    task = {"id": "jl", "jupyter": True, "prompt": "Plot.", "expect": {"files": ["*.png"]}}
+    record = run_eval.run_task(jupyter, task, "m", 1, None, options(program, exchange_dir=tmp_path / "ex"))
+    assert record["exchange"].startswith(str((tmp_path / "ex" / f"jl_{record['run_tag']}").resolve()))
+    assert [c["ok"] for c in record["checks"]] == [False]  # no figure there
+
+
+def test_chemotion_runs_code_in_the_programs_kernel(program, config):
+    chemotion = run_eval.Chemotion(config, program=program.command)
+    outcome = chemotion.run("result = 1", {"run": "r", "collection": "/c", "setup": {}, "answer": ""})
+    assert outcome["ok"] and outcome["result"]["code"].endswith("result = 1")
+    assert outcome["result"]["code"].startswith("_vars = variables")  # the prelude
+    assert outcome["result"]["variables"]["run"] == "r"
+    chemotion.close()
+    assert chemotion.run("1", {})["ok"]  # started again
 
 
 def test_jupyter_option(monkeypatch):

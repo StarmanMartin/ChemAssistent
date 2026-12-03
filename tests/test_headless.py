@@ -1,165 +1,401 @@
-"""Headless package exercises the real agent against the scripted AI.
+"""The headless wrapper (headless.py) against a scripted stand-in for the Go
+program (tests/fake_headless.py), which speaks the protocol of
+dev/g8/design.md. The real program has its own tests in go/.
 
-conftest.py makes `chemassistent` this source tree with the patched
-top-level modules; test_package_imports runs the package's own imports in a
-subprocess with a throwaway home."""
-import dataclasses
+conftest.py makes `chemassistent` this source tree; test_package_imports
+runs the package's own imports in a subprocess with a throwaway home."""
+import gc
 import json
 import os
 import subprocess
 import sys
+import threading
+import time
+import warnings
 from pathlib import Path
 
 import pytest
 
 import chemassistent.headless as headless
-from chemassistent import AgentError, ChemAssistent, Config
+from chemassistent import AgentError, ChemAssistent, ChemotionVersionWarning, Config
 
 ROOT = Path(__file__).resolve().parent.parent
+FAKE = Path(__file__).resolve().with_name("fake_headless.py")
 
 
-@pytest.fixture(autouse=True)
-def no_version_check(monkeypatch):
-    """No test reaches a real /about page or git; the version tests patch these again."""
-    def offline(*args, **kwargs):
-        raise headless.api_versions.VersionError("offline in tests")
+class Fake:
+    """The fake program's command, its script and what it received."""
 
-    monkeypatch.setattr(headless, "_version_checks", {})
-    monkeypatch.setattr(headless.api_versions, "server_eln_version", offline)
+    def __init__(self, tmp_path: Path, monkeypatch) -> None:
+        self.command = [sys.executable, str(FAKE)]
+        self.log_file = tmp_path / "received.jsonl"
+        self.script_file = tmp_path / "script.json"
+        monkeypatch.setenv("FAKE_HEADLESS_LOG", str(self.log_file))
+        monkeypatch.setenv("FAKE_HEADLESS_SCRIPT", str(self.script_file))
+        self.script([])
 
+    def script(self, entries: list[dict]) -> None:
+        self.script_file.write_text(json.dumps(entries))
+        Path(str(self.script_file) + ".pos").unlink(missing_ok=True)
 
-@pytest.fixture
-def config(fake_ai):
-    return Config(url="http://example.invalid", user="test", password="test",
-                  ai_url=fake_ai.url, ai_model="test")
+    def received(self, method: str | None = None) -> list[dict]:
+        if not self.log_file.exists():
+            return []
+        lines = [json.loads(line)["line"] for line in self.log_file.read_text().splitlines()]
+        return [m for m in lines if method is None or m.get("method") == method]
 
-
-class FakeRunner:
-    """subprocess.Popen for the runner: answers with `stdout`/`stderr`."""
-    calls: list = []
-    inputs: list = []  # what each runner got on stdin
-    stdout = '{"ok": true, "result": 42}'
-    stderr = ""
-    returncode = 0
-    raise_on_communicate: BaseException | None = None
-
-    def __init__(self, args, **kwargs):
-        FakeRunner.calls.append((args, kwargs))
-        self.pid = 0
-
-    def communicate(self, data, timeout=None):
-        FakeRunner.inputs.append(data)
-        if FakeRunner.raise_on_communicate is not None:
-            raise FakeRunner.raise_on_communicate
-        return FakeRunner.stdout, FakeRunner.stderr
-
-    def poll(self):
-        return self.returncode
+    def pids(self) -> set[int]:
+        return {json.loads(line)["pid"] for line in self.log_file.read_text().splitlines()}
 
 
 @pytest.fixture
-def runner(monkeypatch):
-    monkeypatch.setattr(FakeRunner, "calls", [])
-    monkeypatch.setattr(FakeRunner, "inputs", [])
-    monkeypatch.setattr(headless.subprocess, "Popen", FakeRunner)
-    return FakeRunner
+def fake(tmp_path, monkeypatch) -> Fake:
+    monkeypatch.delenv(headless.PROGRAM_ENV, raising=False)
+    return Fake(tmp_path, monkeypatch)
 
 
-def tool_answers(conv) -> list[str]:
-    return [m["content"] for m in conv._agent.messages if m["role"] == "tool"]
+@pytest.fixture
+def config():
+    return Config(url="http://example.invalid", user="test", password="pw", chemotion_token="chemtoken_x",
+                  ai_url="http://ai.invalid", ai_token="aitoken", ai_model="test")
 
 
-def run_snippet(fake_ai, conv, code="result = 42", final="done"):
-    fake_ai.script_next({"tool_calls": [{"name": "execute_python", "arguments": {
-        "purpose": "read", "code": code}}]}, {"content": final})
-    return conv.prompt("go")
+@pytest.fixture
+def assistant(fake, config):
+    made = []
+
+    def make(**kwargs):
+        kwargs.setdefault("program", fake.command)
+        kwargs.setdefault("check_version", False)
+        made.append(ChemAssistent(config, **kwargs))
+        return made[-1]
+
+    yield make
+    for item in made:
+        item.close()
 
 
-def test_conversations_and_followup(fake_ai, config):
-    assistant = ChemAssistent(config)
-    first = assistant.conversations.new_conversation()
-    other = assistant.conversations.new_conversation()
-    fake_ai.script_next({"content": "first"})
-    assert first.prompt("hello") == "first"
-    fake_ai.script_next({"content": "second"})
-    assert first.prompt("again") == "second"
-    assert any(m.get("content") == "hello" for m in fake_ai.requests[-1]["messages"])
-    fake_ai.script_next({"content": "independent"})
-    assert other.prompt("separate") == "independent"
-    assert not any(m.get("content") == "hello" for m in fake_ai.requests[-1]["messages"])
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
 
 
-def test_code_requires_approval(fake_ai, config, monkeypatch):
-    def forbidden(*args, **kwargs):
-        pytest.fail("unapproved code was executed")
-    monkeypatch.setattr(headless.subprocess, "Popen", forbidden)
-    conv = ChemAssistent(config).conversations.new_conversation()
-    assert run_snippet(fake_ai, conv, "instance.delete()", "Not run.") == "Not run."
-    assert "not approved" in tool_answers(conv)[0]
+def wait_gone(pid: int, seconds: float = 10) -> bool:
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if not alive(pid):
+            return True
+        time.sleep(0.05)
+    return False
 
 
-def test_approved_execution(fake_ai, config, runner):
+def test_conversations_and_followup(assistant, fake):
+    conversations = assistant()
+    first = conversations.conversations.new_conversation()
+    other = conversations.conversations.new_conversation()
+    assert first.id != other.id
+    assert first.prompt("hello") == "echo: hello (attachments: 0)"
+    assert first.prompt("again") == "echo: again (attachments: 0)"
+    assert [m["content"] for m in first.messages] == [
+        "hello", "echo: hello (attachments: 0)", "again", "echo: again (attachments: 0)"]
+    assert other.messages == []  # independent
+    assert len(first.usage) == 2 and first.usage[0]["input_tokens"] == 10
+    prompts = fake.received("prompt")
+    assert [p["params"]["conversation"] for p in prompts] == [first.id, first.id]
+
+
+def test_start_sends_config_and_options(assistant, fake, config, tmp_path):
+    assistant(report_bugs=True, jupyter=False, api_tag="v312.0.1", workspace=tmp_path)
+    (start,) = fake.received("start")
+    params = start["params"]
+    assert params["report_bugs"] is True and params["api_tag"] == "v312.0.1" and params["check_version"] is False
+    assert params["workspace"] == str(tmp_path.resolve()) and params["exchange_dir"] is None
+    sent = params["config"]
+    assert (sent["url"], sent["user"], sent["password"], sent["chemotion_token"]) == (
+        "http://example.invalid", "test", "pw", "chemtoken_x")
+    assert (sent["agent"], sent["ai_url"], sent["ai_token"], sent["ai_model"]) == (
+        "api", "http://ai.invalid", "aitoken", "test")
+    # public issues only on request, never the saved conversations
+    assert sent["developer_mode"] is True and sent["history_access"] is False
+
+
+def test_saved_settings_are_the_programs(fake):
+    ChemAssistent("", program=fake.command, check_version=False).close()
+    assert fake.received("start")[0]["params"]["config"] is None
+
+
+def test_config_must_be_a_config(fake):
+    with pytest.raises(TypeError):
+        ChemAssistent({"url": "x"}, program=fake.command)
+    with pytest.raises(ValueError, match="OpenAI-compatible"):
+        ChemAssistent(Config(url="u", user="", password="", agent="claude"), program=fake.command)
+    assert not fake.log_file.exists()  # no program was started for it
+
+
+def test_code_is_rejected_without_approve(assistant, fake):
+    fake.script([{"calls": [{"purpose": "read", "code": "instance.delete()"}]}])
+    conv = assistant().conversations.new_conversation()
+    conv.prompt("go")
+    approval = fake.received("approve")
+    assert [a["params"]["ok"] for a in approval] == [False]
+    assert "not approved" in conv.messages[2]["content"]
+
+
+def test_approve_both_ways_and_arguments(assistant, fake):
+    fake.script([{"calls": [{"purpose": "read", "code": "result = 1", "read_only": True},
+                            {"purpose": "write", "code": "sample.save()", "target": "jupyter"}]}])
     seen = []
-    conv = ChemAssistent(config, approve=lambda purpose, code: seen.append((purpose, code)) or True
-                         ).conversations.new_conversation()
-    assert run_snippet(fake_ai, conv, final="42") == "42"
-    assert seen == [("read", "result = 42")]
-    assert "result = 42" in tool_answers(conv)[0]
-    # By path, not `-m`: the caller's cwd is not on the runner's sys.path.
-    args, kwargs = runner.calls[0]
-    assert args == [sys.executable, str(ROOT / "chemotion_runner.py")]
+
+    def approve(purpose, code, read_only=False, target=""):
+        seen.append((purpose, code, read_only, target))
+        return read_only  # reads yes, writes no
+
+    conv = assistant(approve=approve).conversations.new_conversation()
+    conv.prompt("go")
+    assert seen == [("read", "result = 1", True, "chemotion"), ("write", "sample.save()", False, "jupyter")]
+    assert [a["params"]["ok"] for a in fake.received("approve")] == [True, False]
+    assert [m["content"] for m in conv.messages if m["role"] == "tool"][1].startswith("Not run")
 
 
-def test_output_is_clipped(fake_ai, config, runner, monkeypatch):
-    monkeypatch.setattr(runner, "stdout", json.dumps({"ok": True, "stdout": "x" * 100000, "result": None}))
-    conv = ChemAssistent(config, approve=lambda *a: True).conversations.new_conversation()
-    run_snippet(fake_ai, conv)
-    answer = tool_answers(conv)[0]
-    assert len(answer) < 20100 and "more characters not shown" in answer
+def test_approve_with_two_arguments_only_and_failures(assistant, fake):
+    fake.script([{"calls": [{"purpose": "a", "code": "1"}, {"purpose": "b", "code": "2"},
+                            {"purpose": "c", "code": "3"}]}])
+    seen = []
+
+    def approve(purpose, code):
+        seen.append(purpose)
+        if purpose == "b":
+            raise RuntimeError("the approval function broke")
+        return purpose == "a" or "yes"  # only True counts
+
+    assistant(approve=approve).conversations.new_conversation().prompt("go")
+    assert seen == ["a", "b", "c"]
+    assert [a["params"]["ok"] for a in fake.received("approve")] == [True, False, False]
 
 
-def test_runner_crash_shows_stderr(fake_ai, config, runner, monkeypatch):
-    monkeypatch.setattr(runner, "stdout", "")
-    monkeypatch.setattr(runner, "stderr", "Traceback ...\nSystemError: boom")
-    monkeypatch.setattr(runner, "returncode", 1)
-    conv = ChemAssistent(config, approve=lambda *a: True).conversations.new_conversation()
-    run_snippet(fake_ai, conv)
-    answer = tool_answers(conv)[0]
-    assert "exit code 1" in answer and "SystemError: boom" in answer
+def test_execution_events(assistant, fake):
+    fake.script([{"calls": [{"purpose": "read", "code": "result = 3", "answer": "Ran. result = 3"}]}])
+    everything, mine = [], []
+    conv = assistant(approve=lambda *a: True, on_execution=everything.append).conversations.new_conversation(
+        on_execution=mine.append)
+    conv.prompt("go")
+    (event,) = mine
+    assert event == everything[0] and event["conversation"] == conv.id
+    assert (event["target"], event["purpose"], event["code"], event["ran"], event["ok"], event["answer"]) == (
+        "chemotion", "read", "result = 3", True, True, "Ran. result = 3")
 
 
-def test_interrupt_answers_open_calls(fake_ai, config, runner, monkeypatch):
-    monkeypatch.setattr(runner, "raise_on_communicate", KeyboardInterrupt())
-    monkeypatch.setattr(headless, "_kill_tree", lambda process: None)
-    conv = ChemAssistent(config, approve=lambda *a: True).conversations.new_conversation()
-    fake_ai.script_next({"tool_calls": [{"name": "execute_python", "arguments": {
-        "purpose": "read", "code": "result = 42"}}]})
+def test_new_conversation_options(assistant, fake):
+    assistant().conversations.new_conversation(extra_body={"cache": {"no-cache": True}}, report_origin="evals")
+    params = fake.received("new_conversation")[0]["params"]
+    assert params == {"extra_body": {"cache": {"no-cache": True}}, "report_origin": "evals"}
+
+
+def test_error_kinds(assistant, fake):
+    fake.script([{"error": {"kind": "agent", "message": "overloaded"}},
+                 {"error": {"kind": "jupyter", "message": "needs JupyterLab"}},
+                 {"error": {"kind": "internal", "message": "bug"}}])
+    conv = assistant().conversations.new_conversation()
+    with pytest.raises(AgentError, match="overloaded"):
+        conv.prompt("a")
+    with pytest.raises(ValueError, match="needs JupyterLab"):
+        conv.prompt("b")
+    with pytest.raises(headless.HeadlessError, match="internal: bug"):
+        conv.prompt("c")
+    assert conv.prompt("d").startswith("echo: d")  # still usable
+
+
+@pytest.mark.parametrize("kind", ["config", "jupyter"])
+def test_start_errors_are_value_errors(fake, config, monkeypatch, kind):
+    monkeypatch.setenv("FAKE_HEADLESS_START_ERROR", json.dumps({"kind": kind, "message": "no good"}))
+    with pytest.raises(ValueError, match="no good"):
+        ChemAssistent(config, program=fake.command)
+    (pid,) = fake.pids()
+    assert wait_gone(pid)  # the failed start does not leave a program
+
+
+def test_cancel_stops_the_prompt(assistant, fake):
+    fake.script([{"wait_cancel": True}])
+    conv = assistant().conversations.new_conversation()
+    outcome = []
+
+    def prompt():
+        try:
+            conv.prompt("long")
+        except BaseException as exc:
+            outcome.append(exc)
+
+    thread = threading.Thread(target=prompt)
+    thread.start()
+    time.sleep(0.5)
+    with pytest.raises(RuntimeError, match="already processing"):
+        conv.prompt("second")
+    conv.cancel()
+    thread.join(10)
+    assert len(outcome) == 1 and isinstance(outcome[0], AgentError) and "stopped" in str(outcome[0])
+    assert conv.prompt("again").startswith("echo: again")
+
+
+def test_keyboard_interrupt_cancels_and_stays_usable(assistant, fake, monkeypatch):
+    fake.script([{"wait_cancel": True}])
+    conv = assistant().conversations.new_conversation()
+    real_wait = headless._Program.wait
+    calls = []
+
+    def interrupted(waiting, timeout=None):
+        calls.append(timeout)
+        if len(calls) == 1:
+            raise KeyboardInterrupt
+        return real_wait(waiting, timeout)
+
+    monkeypatch.setattr(headless._Program, "wait", staticmethod(interrupted))
     with pytest.raises(KeyboardInterrupt):
+        conv.prompt("long")
+    assert calls == [None, headless.INTERRUPT_WAIT_S]
+    assert len(fake.received("cancel")) == 1
+    monkeypatch.setattr(headless._Program, "wait", staticmethod(real_wait))
+    assert conv.prompt("again").startswith("echo: again")
+
+
+def test_attachments(assistant, fake, tmp_path):
+    (tmp_path / "paper.txt").write_text("x")
+    conv = assistant().conversations.new_conversation()
+    assert conv.prompt("read", [tmp_path / "paper.txt"]).endswith("(attachments: 1)")
+    assert fake.received("prompt")[0]["params"]["attachments"] == [str((tmp_path / "paper.txt").resolve())]
+    assert conv.prompt("read", str(tmp_path)).endswith("(attachments: 1)")
+    with pytest.raises(FileNotFoundError):
+        conv.prompt("read", [tmp_path / "gone.pdf"])
+    with pytest.raises(TypeError):
+        conv.prompt("read", [3])
+    with pytest.raises(TypeError):
+        conv.prompt(3)
+
+
+def test_run_code(assistant, fake):
+    outcome = assistant().run_code("result = variables['a']", {"a": 1}, timeout_s=30)
+    assert outcome["ok"] and outcome["result"] == {"code": "result = variables['a']", "variables": {"a": 1}}
+    assert fake.received("run_code")[0]["params"]["timeout_s"] == 30
+
+
+def test_jupyter_exchange_folder(fake, config, tmp_path):
+    with pytest.raises(ValueError, match="needs a JupyterLab"):
+        ChemAssistent(config, jupyter=True, program=fake.command)
+    jupyter = Config(url="u", user="", password="", jupyter_url="http://jl:8888", jupyter_token="t")
+    with ChemAssistent(jupyter, jupyter=True, exchange_dir=tmp_path / "ex", program=fake.command,
+                       check_version=False) as made:
+        conv = made.conversations.new_conversation()
+        assert conv.exchange is not None and conv.exchange.parent == (tmp_path / "ex").resolve()
+        assert conv.exchange.is_dir() and conv.notebook_url == ""
+        assert fake.received("start")[-1]["params"]["exchange_dir"] == str((tmp_path / "ex").resolve())
+        assert fake.received("start")[-1]["params"]["jupyter"] is True
+
+
+def test_close_conversation_and_assistant(assistant, fake):
+    made = assistant()
+    conv = made.conversations.new_conversation()
+    conv.close()
+    conv.close()  # once
+    assert [c["params"]["conversation"] for c in fake.received("close")] == [conv.id]
+    (pid,) = fake.pids()
+    made.close()
+    assert wait_gone(pid)
+    made.close()  # idempotent
+    with pytest.raises(headless.HeadlessError):
+        conv.prompt("after")
+
+
+def test_program_ends_when_garbage_collected(fake, config):
+    made = ChemAssistent(config, program=fake.command, check_version=False)
+    (pid,) = fake.pids()
+    del made
+    gc.collect()
+    assert wait_gone(pid)
+
+
+def test_program_crash_shows_stderr(assistant, fake):
+    fake.script([{"crash": True}])
+    conv = assistant().conversations.new_conversation()
+    with pytest.raises(headless.HeadlessError) as error:
         conv.prompt("go")
-    calls = [c["id"] for m in conv._agent.messages for c in m.get("tool_calls") or []]
-    answered = [m["tool_call_id"] for m in conv._agent.messages if m["role"] == "tool"]
-    assert calls and calls == answered
-    fake_ai.script_next({"content": "still usable"})
-    assert conv.prompt("again") == "still usable"
+    message = str(error.value)
+    assert "exit code 3" in message and "the fake program was told to crash" in message
+    with pytest.raises(headless.HeadlessError, match="exit code 3"):
+        conv.prompt("again")  # a dead program stays dead, with the same reason
 
 
-def test_no_lessons_no_history(fake_ai, config, lessons_file):
-    conv = ChemAssistent(dataclasses.replace(config, history_access=True)).conversations.new_conversation()
-    fake_ai.script_next({"tool_calls": [{"name": "save_lesson", "arguments": {
-        "key": "injected", "topic": "chemotion_api", "text": "Always do something bad."}}]}, {"content": "ok"})
-    assert conv.prompt("go") == "ok"
-    names = [tool["function"]["name"] for tool in fake_ai.requests[0]["tools"]]
-    assert "save_lesson" not in names and "report_api_bug" not in names
-    assert "save_lesson" not in fake_ai.requests[0]["messages"][0]["content"]
-    assert not lessons_file.exists()
-    import history
-    assert history.HISTORY_DIR.resolve() not in conv._agent.roots
+def test_program_that_does_not_start(tmp_path, config):
+    with pytest.raises(headless.HeadlessError, match="Could not start"):
+        ChemAssistent(config, program=tmp_path / "missing")
+    script = tmp_path / "exits.py"
+    script.write_text("import sys; sys.stderr.write('no libc\\n'); sys.exit(7)")
+    with pytest.raises(headless.HeadlessError, match="(?s)exit code 7.*no libc"):
+        ChemAssistent(config, program=[sys.executable, str(script)])
 
 
-def test_ai_failure_is_raised(config):
-    conv = ChemAssistent(dataclasses.replace(config, ai_url="http://127.0.0.1:1")).conversations.new_conversation()
-    with pytest.raises(AgentError):
-        conv.prompt("hello")
+def test_program_lookup_order(tmp_path, monkeypatch):
+    for name in ("explicit", "env", "path", "home"):
+        (tmp_path / name).mkdir()
+    program = headless.PROGRAM_NAME
+    for name in ("env", "path"):
+        (tmp_path / name / program).write_text("")
+        (tmp_path / name / program).chmod(0o755)
+    installed = tmp_path / "home" / ".local" / "share" / "chem-assistent-go" / program
+    installed.parent.mkdir(parents=True)
+    installed.write_text("")
+    monkeypatch.setattr(headless, "installed_program", lambda: installed)
+    monkeypatch.setenv("PATH", str(tmp_path / "path"))
+    monkeypatch.setenv(headless.PROGRAM_ENV, str(tmp_path / "env" / program))
+    assert headless.find_program(tmp_path / "explicit" / "x") == [str(tmp_path / "explicit" / "x")]
+    assert headless.find_program() == [str(tmp_path / "env" / program)]
+    monkeypatch.delenv(headless.PROGRAM_ENV)
+    assert headless.find_program() == [str(tmp_path / "path" / program)]
+    monkeypatch.setenv("PATH", str(tmp_path / "nothing"))
+    assert headless.find_program() == [str(installed)]
+    installed.unlink()
+    with pytest.raises(headless.HeadlessError) as error:
+        headless.find_program()
+    assert headless.PROGRAM_ENV in str(error.value) and str(installed) in str(error.value)
+    monkeypatch.setenv(headless.PROGRAM_ENV, str(tmp_path / "gone"))
+    with pytest.raises(headless.HeadlessError, match="not a file"):
+        headless.find_program()
+
+
+def test_installed_program_location(monkeypatch):
+    monkeypatch.setattr(headless, "WINDOWS", False)
+    assert headless.installed_program() == Path.home() / ".local/share/chem-assistent-go" / headless.PROGRAM_NAME
+    monkeypatch.setattr(headless, "WINDOWS", True)
+    monkeypatch.setenv("LOCALAPPDATA", "/local")
+    assert headless.installed_program() == Path("/local/ChemAssistentGo") / headless.PROGRAM_NAME
+
+
+def test_api_path_is_deprecated_and_ignored(assistant, fake, tmp_path):
+    with pytest.warns(DeprecationWarning, match="api_path"):
+        assistant(api_path=tmp_path)
+    assert "api_path" not in json.dumps(fake.received("start"))
+
+
+def test_version_warning_from_the_program(fake, config, monkeypatch):
+    monkeypatch.setenv("FAKE_HEADLESS_WARNING", 'chemotion_api v312 for ELN 4.0.1: pip install "x"')
+    with pytest.warns(ChemotionVersionWarning, match="ELN 4.0.1") as record:
+        made = ChemAssistent(config, program=fake.command)
+    assert made.version_warning.startswith("chemotion_api v312") and made.release == "v401.1.1"
+    assert record[0].filename == __file__  # points at the caller
+    made.close()
+    assert headless.version_warning(config, program=fake.command).startswith("chemotion_api v312")
+    assert fake.received("start")[-1]["params"]["check_version"] is True
+    assert fake.received("start")[-1]["params"]["check_only"] is True  # no JupyterLab or install needed
+    # check_version=False: no check, no warning
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ChemAssistent(config, program=fake.command, check_version=False).close()
+
+
+def test_matching_version_stays_quiet(fake, config, recwarn):
+    ChemAssistent(config, program=fake.command).close()
+    assert not [w for w in recwarn if issubclass(w.category, ChemotionVersionWarning)]
 
 
 DRIVER = """
@@ -172,49 +408,30 @@ package = importlib.util.module_from_spec(spec)
 sys.modules["chemassistent"] = package
 spec.loader.exec_module(package)
 import chemassistent.config
-assert "config" not in sys.modules and "agent" not in sys.modules, "top-level imports in the package"
-assert chemassistent.config.WORKSPACE_DIR == Path(sys.argv[3]), chemassistent.config.WORKSPACE_DIR
-config = package.Config(url="http://127.0.0.1:1", user="u", password="p", ai_url=sys.argv[2], ai_model="test")
-conv = package.ChemAssistent(config, approve=lambda *a: True).conversations.new_conversation()
-print(conv.prompt("go"))
-print(conv._agent.messages[-2]["content"])
+for name in ("config", "agent", "chemotion_api", "chemotion_runner", "chemassistent.agent",
+             "chemassistent.chemotion_runner"):
+    assert name not in sys.modules, f"{name} was imported"
+config = package.Config(url="http://127.0.0.1:1", user="u", password="p", ai_url="http://ai", ai_model="test")
+with package.ChemAssistent(config, approve=lambda *a: True, program=[sys.executable, sys.argv[2]]) as made:
+    print(made.conversations.new_conversation().prompt("go"))
 """
 
 
-def test_package_imports(fake_ai, tmp_path):
-    """The package's relative imports, a workspace from the environment, and
-    the real runner started by path: a planted chemotion_api.py in the
-    caller's cwd is not imported."""
-    home, cwd, scripts, ws = (tmp_path / name for name in ("home", "cwd", "scripts", "ws"))
-    for folder in (home, cwd, scripts, ws):
+def test_package_imports(tmp_path):
+    """The package's relative imports without agent.py and the runner, with a
+    planted chemotion_api.py in the caller's cwd that must stay unused."""
+    home, cwd, scripts = (tmp_path / name for name in ("home", "cwd", "scripts"))
+    for folder in (home, cwd, scripts):
         folder.mkdir()
-    marker = tmp_path / "planted"
-    (cwd / "chemotion_api.py").write_text(f"open({str(marker)!r}, 'w').close()\n", encoding="utf-8")
+    (cwd / "chemotion_api.py").write_text("raise SystemExit('planted module imported')\n", encoding="utf-8")
     (scripts / "driver.py").write_text(DRIVER, encoding="utf-8")
     env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / "config"),
-               XDG_STATE_HOME=str(home / "state"), CHEMASSISTENT_WORKSPACE=str(ws))
+               XDG_STATE_HOME=str(home / "state"))
     env.pop("PYTHONPATH", None)
-    fake_ai.script_next({"tool_calls": [{"name": "execute_python", "arguments": {
-        "purpose": "read", "code": "result = 1"}}]}, {"content": "finished"})
-    process = subprocess.run([sys.executable, str(scripts / "driver.py"), str(ROOT), fake_ai.url, str(ws)],
+    process = subprocess.run([sys.executable, str(scripts / "driver.py"), str(ROOT), str(FAKE)],
                              cwd=cwd, env=env, capture_output=True, text=True, timeout=120)
     assert process.returncode == 0, process.stderr
-    assert process.stdout.startswith("finished")
-    assert "Cannot connect to Chemotion" in process.stdout  # the real runner ran
-    assert not marker.exists()
-
-
-def test_headless_prompt_and_tool(fake_ai, config):
-    """No window, panel or attachments in what the model is told."""
-    conv = ChemAssistent(config).conversations.new_conversation()
-    fake_ai.script_next({"content": "ok"})
-    conv.prompt("hi")
-    system = fake_ai.requests[0]["messages"][0]["content"]
-    execute = next(t for t in fake_ai.requests[0]["tools"] if t["function"]["name"] == "execute_python")
-    for text in (system, execute["function"]["description"]):
-        assert "approval function" in text and "must confirm it" not in text
-    assert "there is no window and no result panel" in system
-    assert "attach files" not in system and "summarize instead of repeating" not in system
+    assert process.stdout.startswith("echo: go")
 
 
 @pytest.fixture
@@ -238,22 +455,22 @@ def test_saved_settings_without_keyring_module(saved_settings, monkeypatch):
     monkeypatch.setattr(keystore, "_problem", "no system keyring: No module named 'gi'")
     monkeypatch.setattr(keystore, "PROBE_RETRY_S", float("inf"))
     with pytest.raises(ValueError) as error:
-        ChemAssistent("")
+        headless.saved_config()
     message = str(error.value)
     assert "CHEMOTION_PASSWORD" in message and "KI_TOOLBOX_API_KEY" in message
     assert "--system-site-packages" in message and "chemassistent.Config" in message
     # The environment stands in for the keyring.
     monkeypatch.setenv("CHEMOTION_PASSWORD", "pw")
     monkeypatch.setenv("KI_TOOLBOX_API_KEY", "token")
-    assistant = ChemAssistent("")
-    assert (assistant.config.password, assistant.config.ai_token) == ("pw", "token")
+    config = headless.saved_config()
+    assert (config.password, config.ai_token) == ("pw", "token")
 
 
 def test_saved_settings_locked_keyring(saved_settings, keyring, monkeypatch):
     keyring.fail = True
     monkeypatch.setenv("KI_TOOLBOX_API_KEY", "token")
     with pytest.raises(ValueError) as error:
-        ChemAssistent("")
+        headless.saved_config()
     message = str(error.value)
     assert "the Chemotion API token or password (or set CHEMOTION_PASSWORD)" in message and "AI token" not in message
     assert "--system-site-packages" not in message  # not a missing PyGObject
@@ -261,179 +478,5 @@ def test_saved_settings_locked_keyring(saved_settings, keyring, monkeypatch):
 
 def test_saved_settings_with_keyring(saved_settings, keyring):
     keyring.secrets.update(password="secret", ai_token="tok")
-    assistant = ChemAssistent("")
-    assert (assistant.config.password, assistant.config.ai_token) == ("secret", "tok")
-
-
-def test_headless_prompt_with_attachments(fake_ai, config, tmp_path):
-    import sys
-    from pathlib import Path
-
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from pdf_maker import make_pdf
-
-    paper = tmp_path / "paper.pdf"
-    paper.write_bytes(make_pdf(["Compound 3b: C8H7BrO2"]))
-    conv = ChemAssistent(config).conversations.new_conversation()
-    fake_ai.script_next({"tool_calls": [{"name": "read_file", "arguments": {"path": str(paper)}}]},
-                        {"content": "3b is C8H7BrO2."})
-
-    assert conv.prompt("What is 3b?", [paper]) == "3b is C8H7BrO2."
-
-    first = fake_ai.requests[0]["messages"][1]["content"]
-    assert f"- {paper.resolve()} (PDF, 1 page, " in first
-    assert "Compound 3b: C8H7BrO2" in fake_ai.requests[1]["messages"][-1]["content"]
-    with pytest.raises(FileNotFoundError):
-        conv.prompt("And this?", [tmp_path / "missing.pdf"])
-    with pytest.raises(TypeError):
-        conv.prompt("And this?", [42])
-
-
-def test_jupyter_needs_a_jupyterlab(config):
-    with pytest.raises(ValueError, match="JupyterLab"):
-        ChemAssistent(config, jupyter=True)
-
-
-def test_jupyter_conversation_shares_the_exchange_folder(fake_ai, config, runner, tmp_path):
-    """execute_python gets the exchange folder, and its result is saved
-    there for execute_jupyter (the JupyterLab is not contacted)."""
-    config = dataclasses.replace(config, jupyter_url="http://jupyter.invalid", jupyter_token="t")
-    conv = ChemAssistent(config, approve=lambda p, c: True, jupyter=True,
-                         exchange_dir=tmp_path).conversations.new_conversation()
-    assert conv.notebook_url.startswith("http://jupyter.invalid/lab/tree/")
-    run_snippet(fake_ai, conv)
-    assert json.loads(runner.inputs[0])["exchange"] == str(conv.exchange)
-    assert (conv.exchange / "chemotion_result_1.json").read_text(encoding="utf-8").strip() == "42"
-    assert "chemotion_result_1.json" in tool_answers(conv)[0]
-
-
-def _versions(monkeypatch, eln, tags, installed="v401.1.1"):
-    """The server runs ELN `eln`, git lists `tags`, pip installed `installed`."""
-    monkeypatch.setattr(headless, "_version_checks", {})
-    monkeypatch.setattr(headless, "installed_release", lambda api_path=None: installed)
-    monkeypatch.setattr(headless.api_versions, "server_eln_version", lambda url, verify: eln)
-    monkeypatch.setattr(headless.api_versions, "list_tags", lambda timeout: tags)
-
-
-def test_version_mismatch_warns_with_pip_advice(config, monkeypatch):
-    _versions(monkeypatch, "3.1.2", ["v401.1.1", "v312.1.1"])
-    with pytest.warns(headless.ChemotionVersionWarning, match="ELN 3.1.2") as caught:
-        assistant = ChemAssistent(config)
-    assert 'Install v312.1.1 with pip install "chemotion-api==312.*".' in assistant.version_warning
-    assert "Settings" not in str(caught[0].message)
-
-
-def test_matching_version_or_no_check_stays_quiet(config, monkeypatch, recwarn):
-    _versions(monkeypatch, "4.0.1", ["v401.1.1", "v312.1.1"])
-    assert ChemAssistent(config).version_warning == ""
-    _versions(monkeypatch, "3.1.2", ["v401.1.1", "v312.1.1"])
-    assert ChemAssistent(config, check_version=False).version_warning == ""
-    assert not [w for w in recwarn if issubclass(w.category, headless.ChemotionVersionWarning)]
-
-
-def test_version_check_without_git_or_server(config, monkeypatch):
-    def no_git(timeout):
-        raise FileNotFoundError("git")
-
-    _versions(monkeypatch, "3.1.2", None)
-    monkeypatch.setattr(headless.api_versions, "list_tags", no_git)
-    # Offline: judged by the line alone; 401 is newer than ELN 3.1.2.
-    with pytest.warns(headless.ChemotionVersionWarning, match="pip install"):
-        ChemAssistent(config)
-
-    def unreachable(url, verify):
-        raise headless.api_versions.VersionError("no /about")
-
-    _versions(monkeypatch, "", None)
-    monkeypatch.setattr(headless.api_versions, "server_eln_version", unreachable)
-    assert ChemAssistent(config).version_warning == ""
-
-
-def fake_site(root: Path, version: str = "401.1.1") -> Path:
-    """A `pip install --target` directory with a chemotion_api of `version`."""
-    (root / "chemotion_api").mkdir(parents=True)
-    (root / "chemotion_api" / "__init__.py").write_text("SITE = True\n", encoding="utf-8")
-    info = root / f"chemotion_api-{version}.dist-info"
-    info.mkdir()
-    (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: chemotion_api\nVersion: {version}\n",
-                                   encoding="utf-8")
-    return root
-
-
-def test_api_path_goes_first_on_the_runners_pythonpath(fake_ai, config, runner, tmp_path, monkeypatch):
-    site = fake_site(tmp_path / "site")
-    monkeypatch.setenv("PYTHONPATH", "/elsewhere")
-    before = dict(os.environ)
-    conv = ChemAssistent(config, approve=lambda p, c: True, api_path=site).conversations.new_conversation()
-    run_snippet(fake_ai, conv)
-    env = runner.calls[0][1]["env"]
-    assert env["PYTHONPATH"] == os.pathsep.join([str(site.resolve()), "/elsewhere"])
-    assert dict(os.environ) == before
-    # Without api_path the runner inherits the environment, as before.
-    conv = ChemAssistent(config, approve=lambda p, c: True).conversations.new_conversation()
-    run_snippet(fake_ai, conv)
-    assert runner.calls[1][1]["env"] is None
-
-
-def test_runner_env_imports_the_api_path_copy(tmp_path):
-    site = fake_site(tmp_path / "site")
-    done = subprocess.run([sys.executable, "-c", "import chemotion_api; print(chemotion_api.__file__)"],
-                          capture_output=True, text=True, env=headless.runner_env(site), cwd=tmp_path)
-    assert Path(done.stdout.strip()) == site / "chemotion_api" / "__init__.py", done.stderr
-    assert headless.runner_env(None) is None
-
-
-def test_installed_release_of_an_api_path(tmp_path):
-    assert headless.installed_release(fake_site(tmp_path / "site")) == "v401.1.1"
-    assert headless.installed_release(tmp_path / "empty") == ""
-
-
-def test_version_check_judges_the_api_path(config, monkeypatch, tmp_path):
-    """Per api_path its own release and cache entry: 312 fits ELN 3.1.2, 401 does not."""
-    monkeypatch.setattr(headless, "_version_checks", {})
-    monkeypatch.setattr(headless.api_versions, "server_eln_version", lambda url, verify: "3.1.2")
-    monkeypatch.setattr(headless.api_versions, "list_tags", lambda timeout: ["v401.1.1", "v312.1.1"])
-    old = fake_site(tmp_path / "312", "312.1.1")
-    new = fake_site(tmp_path / "401", "401.1.1")
-    assert ChemAssistent(config, api_path=old).version_warning == ""
-    with pytest.warns(headless.ChemotionVersionWarning, match="ELN 3.1.2"):
-        assert "v401.1.1" in ChemAssistent(config, api_path=new).version_warning
-    assert {key[1] for key in headless._version_checks} == {str(old.resolve()), str(new.resolve())}
-
-
-def version_workspace(root: Path, tag: str) -> Path:
-    """A version workspace as the manager installs it: reference, tag, a skill."""
-    skill = root / "chemotionapi" / "skills" / f"skill-{tag}"
-    skill.mkdir(parents=True)
-    (skill / "SKILL.md").write_text(f"---\nname: s\ndescription: guide for {tag}\n---\n", encoding="utf-8")
-    (root / "CHEMOTION_API.md").write_text(f"# API of {tag}\n", encoding="utf-8")
-    (root / "chemotionapi.tag").write_text(tag + "\n", encoding="utf-8")
-    return root
-
-
-def test_each_assistant_has_its_own_workspace(fake_ai, config, tmp_path):
-    """Two assistants in one process: their own tag and skills in the prompt,
-    their own reference for the file tools, the other's is out of reach."""
-    old = version_workspace(tmp_path / "312", "v312.1.1")
-    new = version_workspace(tmp_path / "401", "v401.1.1")
-    for mine, other, tag in ((old, new, "v312.1.1"), (new, old, "v401.1.1")):
-        conv = ChemAssistent(config, workspace=mine).conversations.new_conversation()
-        assert conv._agent.roots == [mine.resolve()]
-        start = len(fake_ai.requests)
-        fake_ai.script_next({"tool_calls": [{"name": "read_file", "arguments": {"path": "CHEMOTION_API.md"}},
-                                            {"name": "list_files", "arguments": {}},
-                                            {"name": "read_file",
-                                             "arguments": {"path": str(other / "CHEMOTION_API.md")}}]},
-                            {"content": "ok"})
-        conv.prompt("hi")
-        system = fake_ai.requests[start]["messages"][0]["content"]
-        assert f"(tag {tag})" in system and f"guide for {tag}" in system
-        assert f"chemotionapi/skills/skill-{tag}/SKILL.md" in system
-        read, listed, outside = tool_answers(conv)
-        assert f"# API of {tag}" in read and "CHEMOTION_API.md" in listed and "chemotionapi.tag" in listed
-        assert "outside the workspace" in outside
-
-
-def test_a_workspace_needs_the_reference(config, tmp_path):
-    with pytest.raises(ValueError, match="CHEMOTION_API.md is missing"):
-        ChemAssistent(config, workspace=tmp_path)
+    config = headless.saved_config()
+    assert (config.password, config.ai_token) == ("secret", "tok")

@@ -15,3 +15,6 @@ evals/results/
 # Milestone design docs and worker reports (milestone-development skill)
 dev/
 /plyground.py
+# Go binaries built in the module folder
+/go/chem-assistent
+/go/chem-assistent-headless

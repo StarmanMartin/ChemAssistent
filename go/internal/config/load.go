@@ -267,14 +267,32 @@ func LoadConfig(opt Options) (Config, error) {
 	if problem := ConfigProblem(data.Map); problem != "" {
 		return Config{}, &ValueError{fmt.Sprintf("%s (%s)", problem, paths.ConfigFile())}
 	}
+	return buildConfig(data.Map, false), nil
+}
+
+// ConfigFromMap is the validated config of a settings Map that did not come from config.json (the
+// headless program's config object; the caller merges it over Example() first). Nothing is read from
+// or written to disk or the keyring. It returns a *ValueError while the config is incomplete. A
+// password given in the Map wins over CHEMOTION_PASSWORD (which only fills an empty one): the
+// caller's config may name another ELN than the saved one the variable is for.
+func ConfigFromMap(data *Map) (Config, error) {
+	if problem := ConfigProblem(data); problem != "" {
+		return Config{}, &ValueError{problem}
+	}
+	return buildConfig(data, true), nil
+}
+
+// buildConfig turns a complete settings Map into a Config. givenPassword: the Map's password wins
+// over CHEMOTION_PASSWORD (else the variable overrides it, as config.py's load_config does).
+func buildConfig(data *Map, givenPassword bool) Config {
 	timeout, width := DefaultExecutionTimeout, DefaultPromptWidth
-	t, ok1 := pyInt(orDefault(data.Map, "execution_timeout", DefaultExecutionTimeout))
-	w, ok2 := pyInt(orDefault(data.Map, "prompt_width", DefaultPromptWidth))
+	t, ok1 := pyInt(orDefault(data, "execution_timeout", DefaultExecutionTimeout))
+	w, ok2 := pyInt(orDefault(data, "prompt_width", DefaultPromptWidth))
 	if ok1 && ok2 {
 		timeout, width = t, w
 	}
 	restart := DefaultRestartWait
-	if r, ok := pyInt(orDefault(data.Map, "restart_wait", DefaultRestartWait)); ok {
+	if r, ok := pyInt(orDefault(data, "restart_wait", DefaultRestartWait)); ok {
 		restart = max(1, r)
 	}
 	autoRun := strings.TrimSpace(pyStrOr(data.Value("auto_run")))
@@ -288,11 +306,11 @@ func LoadConfig(opt Options) (Config, error) {
 	if !valid {
 		autoRun = "off"
 	}
-	agent := AgentOf(data.Map)
+	agent := AgentOf(data)
 	keys := AgentKeysOf[agent]
 	trim := func(key string) string { return strings.TrimSpace(data.Str(key)) }
 	password := os.Getenv(PasswordEnv)
-	if password == "" {
+	if password == "" || (givenPassword && data.Str("password") != "") {
 		password = data.Str("password")
 	}
 	cfg := Config{
@@ -309,28 +327,28 @@ func LoadConfig(opt Options) (Config, error) {
 		AutoRun:          autoRun,
 		JupyterToken:     trim("jupyter_token"),
 		JupyterPassword:  data.Str("jupyter_password"),
-		JupyterFolder:    JupyterFolder(data.Map),
+		JupyterFolder:    JupyterFolder(data),
 		JupyterVerifyTLS: data.BoolDefault("jupyter_verify_tls", true),
 		Agent:            agent,
 		DeveloperMode:    data.BoolDefault("developer_mode", false),
 		GithubToken:      trim("github_token"),
 		HistoryAccess:    data.BoolDefault("history_access", false),
 		TrainingData:     data.BoolDefault("training_data", false),
-		MCPServers:       MCPServers(data.Map),
-		ExplorerTypes:    ExplorerTypes(data.Map),
+		MCPServers:       MCPServers(data),
+		ExplorerTypes:    ExplorerTypes(data),
 	}
 	if keys.URL != "" {
 		cfg.AIURL = strings.TrimRight(trim(keys.URL), "/")
 	}
-	cfg.AIToken = AgentToken(data.Map, agent)
+	cfg.AIToken = AgentToken(data, agent)
 	if keys.Command != "" {
 		cfg.AgentCommand = trim(keys.Command)
 	}
 	// Incomplete JupyterLab settings switch it off (JupyterProblem says why).
-	if JupyterProblem(data.Map) == "" {
+	if JupyterProblem(data) == "" {
 		cfg.JupyterURL = strings.TrimRight(trim("jupyter_url"), "/")
 	}
-	return cfg, nil
+	return cfg
 }
 
 // orDefault is data.get(key, default): the default only for a missing key.
