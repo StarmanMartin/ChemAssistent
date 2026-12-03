@@ -8,6 +8,7 @@ import (
 	"github.com/gotk3/gotk3/gtk"
 	"github.com/gotk3/gotk3/pango"
 
+	"github.com/StarmanMartin/ChemAssistent/go/internal/app"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/gtkx"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/markdown"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/replay"
@@ -49,7 +50,8 @@ type ChatPanel struct {
 	chips    *Attachments
 	busy     bool
 
-	answer        *gtk.Label // the assistant message being streamed
+	cards         map[int]*requestCard // the live cards of this conversation, by number
+	answer        *gtk.Label           // the assistant message being streamed
 	answerText    string
 	renderPending bool
 	actions       []*gtk.Button // AddNote's action buttons, until the next message
@@ -70,7 +72,7 @@ func NewChatPanel(onSend func(text string, attachments []string), onStop func())
 	if err != nil {
 		return nil, err
 	}
-	c := &ChatPanel{Box: box, onSend: onSend}
+	c := &ChatPanel{Box: box, onSend: onSend, cards: map[int]*requestCard{}}
 
 	scroller, _ := gtk.ScrolledWindowNew(nil, nil)
 	scroller.SetPolicy(gtk.POLICY_NEVER, gtk.POLICY_AUTOMATIC)
@@ -491,6 +493,43 @@ func (c *ChatPanel) AddImage(summary string, data []byte, path string) {
 	}
 }
 
+// --- code cards (inline) -----------------------------------------------------------------------
+
+// AddCard shows a new code card in the flow of the chat: expanded while it waits for the user,
+// collapsed when it runs by itself. focus puts the keyboard on its Run button (only for the visible
+// conversation: the user may be typing).
+func (c *ChatPanel) AddCard(ev app.CardAdded, focus bool) {
+	if c.answer != nil {
+		c.render()
+	}
+	c.answer = nil
+	var handle CardHandle
+	if ev.Handle != nil {
+		handle = ev.Handle
+	}
+	v := ev.Card
+	card := newRequestCard(v, handle, v.Auto == "")
+	c.cards[v.Number] = card
+	card.setResult(v)
+	c.add(card)
+	if v.Actions && focus {
+		card.run.GrabFocus()
+	}
+}
+
+// UpdateCard shows a card's new state, and once it ran its result below the code.
+func (c *ChatPanel) UpdateCard(v app.CardView) {
+	card := c.cards[v.Number]
+	if card == nil {
+		return
+	}
+	card.apply(v)
+	card.setResult(v)
+}
+
+// Card is the live card with this number (tests); nil when there is none.
+func (c *ChatPanel) Card(number int) *requestCard { return c.cards[number] }
+
 // ClearActions disables the buttons of the last note: they belong to that moment.
 func (c *ChatPanel) ClearActions() {
 	for _, b := range c.actions {
@@ -568,6 +607,13 @@ func (c *ChatPanel) replayWidgets(item replay.Item) []gtk.IWidget {
 		return userWidgets(item.Text, item.Paths, item.Selected)
 	case "note":
 		return []gtk.IWidget{noteWidget(item.Text, orDefault(item.Icon, defaultIcon), orDefault(item.CSS, defaultCSS))}
+	case "card":
+		if item.Card == nil {
+			return nil
+		}
+		card := newRequestCard(*item.Card, nil, false) // read-only (no buttons), collapsed
+		card.setResult(*item.Card)
+		return []gtk.IWidget{card}
 	}
 	label := answerLabel()
 	start, clipped := replay.Clip(item.Text, 0)

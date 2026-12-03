@@ -7,27 +7,29 @@ import (
 	"github.com/StarmanMartin/ChemAssistent/go/internal/app"
 )
 
-// buildConversation makes the chat, the Results panel and the header of the conversation.
-func (w *Window) buildConversation(conv *app.Conversation) {
-	chat, err := NewChatPanel(w.send, w.stop)
-	if err != nil {
-		panic(err) // GTK could not make a box: nothing works then
-	}
-	w.chat = chat
-	if w.opts.NewResults != nil {
-		w.results = w.opts.NewResults()
-	} else {
-		w.results = NewPlaceholderResults()
-	}
-	w.hdr = newHeader(conv, headerActions{
+// buildMain makes what all tabs share: the header and the dock (the conversation panel is the notebook
+// of tabs).
+func (w *Window) buildMain() {
+	w.tabs, _ = gtk.NotebookNew()
+	w.tabs.SetScrollable(true)
+	addClass(w.tabs, "conversation-tabs")
+	plus := iconButton("list-add-symbolic", "New conversation (a new tab)", w.NewTab)
+	plus.Show()
+	w.tabs.SetActionWidget(plus, gtk.PACK_END)
+	w.tabs.Connect("switch-page", func(_ *gtk.Notebook, page *gtk.Widget, _ int) {
+		if t := w.byPage[page.Native()]; t != nil && w.hdr != nil {
+			w.tabSelected(t)
+		}
+	})
+	w.hdr = newHeader(headerActions{
 		Close:           w.Close,
 		Minimize:        func() { w.win.Iconify() },
 		Settings:        w.openSettings,
-		NewConversation: w.newConversationRequested,
-		SetAutoRun:      conv.SetAutoRun,
-		SetModel:        conv.SetModel,
-		ReloadModels:    conv.ReloadModels,
-		CancelJob:       conv.CancelJob,
+		NewConversation: w.NewTab,
+		SetAutoRun:      func(mode string) { w.withConv(func(c *app.Conversation) { c.SetAutoRun(mode) }) },
+		SetModel:        func(model string) { w.withConv(func(c *app.Conversation) { c.SetModel(model) }) },
+		ReloadModels:    func() { w.withConv(func(c *app.Conversation) { c.ReloadModels() }) },
+		CancelJob:       func(id string) { w.withConv(func(c *app.Conversation) { c.CancelJob(id) }) },
 		BeginMove:       w.beginMove,
 		ToggleMaximize: func() {
 			if w.win.IsMaximized() {
@@ -36,17 +38,23 @@ func (w *Window) buildConversation(conv *app.Conversation) {
 				w.win.Maximize()
 			}
 		},
+		Active: w.Conversation,
+		models: func(c *app.Conversation) app.ModelsView { return w.app.ModelsState(c.Model()) },
 	})
-	w.hdr.setRunMode(conv.AutoRun())
 	w.buildPanels()
 }
 
-// conversationPage is the header above the dock.
-func (w *Window) conversationPage() gtk.IWidget {
+func (w *Window) withConv(fn func(*app.Conversation)) {
+	if c := w.Conversation(); c != nil {
+		fn(c)
+	}
+}
+
+// mainPage is the header above the dock.
+func (w *Window) mainPage() gtk.IWidget {
 	main := newBox(gtk.ORIENTATION_VERTICAL, 0)
 	addClass(main, "assistant-main")
 	main.PackStart(w.hdr.handle, false, false, 0)
-
 	main.PackStart(w.dock, true, true, 0)
 	return main
 }

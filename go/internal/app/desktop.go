@@ -51,17 +51,18 @@ type DesktopOptions struct {
 	IPC ipc.Config
 	// Main runs fn on the UI thread (the binary: glib.IdleAdd). Default: in a new goroutine.
 	Main func(fn func())
-	// ShowPrompt is open_prompt: show the running conversation or a new prompt.
+	// ShowPrompt is the top-bar "Ask Chemotion…", the hotkey and a second start (T31): the small prompt
+	// when no main window is open, else a new tab with the input focused.
 	ShowPrompt func()
-	// NewConversation closes the open conversation; then the small prompt, or with empty the empty
-	// conversation view.
+	// NewConversation is "New conversation": a new empty tab (or the empty conversation view when no main
+	// window is open). Open conversations stay open.
 	NewConversation func(empty bool)
-	// OpenConversation continues a conversation (a job of it ended).
+	// OpenConversation shows a conversation (a job of it ended): its tab when it is open, else a new tab.
 	OpenConversation func(id string)
 	OpenSettings     func()
 	Quit             func()
-	// WindowActive says whether the conversation window has the focus (a notification for the open
-	// conversation is then not needed).
+	// WindowActive says whether the main window has the focus (a notification for the conversation of the
+	// selected tab is then not needed).
 	WindowActive func() bool
 	// StatusIcon shows the Windows notification-area icon (Gtk.StatusIcon, package ui; GTK is not
 	// imported here): it is called once on the UI thread with the menu and the left click (Ask) and

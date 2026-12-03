@@ -394,3 +394,38 @@ func TestClosingTheConversationClosesTheHub(t *testing.T) {
 		t.Fatal("the hub is still open")
 	}
 }
+
+// With several tabs open a bridge call goes to the conversation whose CLI has that session token, not
+// to the active one.
+func TestBridgeCallsGoToTheConversationOfTheirToken(t *testing.T) {
+	e, _, _ := newCLIEnv(t)
+	var clis []*fakeCLI
+	e.deps.NewCLIAgent = func(spec CLISpec) (Agent, error) {
+		cli := &fakeCLI{token: "token-" + string(rune('a'+len(clis))), session: "s", spec: spec,
+			messages: []agent.Message{{"role": "system", "content": "p"}}}
+		clis = append(clis, cli)
+		return cli, nil
+	}
+	first := e.start(StartOptions{Empty: true})
+	first.Begin()
+	second := e.start(StartOptions{Empty: true})
+	second.Begin()
+	if e.app.Current() != second {
+		t.Fatal("the newest conversation is the active one")
+	}
+	ctx := context.Background()
+	done := make(chan string, 1)
+	go func() { done <- e.app.ExecuteForBridge(ctx, "token-a", "p", "result = 1", "chemotion", "") }()
+	e.col.waitFor(isCardAdded, 0)
+	if len(first.cardList()) != 1 || len(second.cardList()) != 0 {
+		t.Fatalf("cards: first %d, second %d", len(first.cardList()), len(second.cardList()))
+	}
+	first.cardList()[0].Reject("")
+	<-done
+	// closing the first one: its token is not served any more
+	first.Close()
+	first.Wait()
+	if got := e.app.ExecuteForBridge(ctx, "token-a", "p", "result = 1", "chemotion", ""); got != ClosedText {
+		t.Fatalf("after close: %q", got)
+	}
+}

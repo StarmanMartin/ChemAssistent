@@ -169,9 +169,8 @@ func TestLiveSmoke(t *testing.T) {
 	defer a.Close(10 * time.Second)
 	src := eln.NewSource(eln.Options{})
 	defer src.Close()
-	rv := NewResultsView()
 	rec := newLayoutRecorder()
-	w, err := NewWindow(a, Options{Source: src, Install: settingsform.ExplorerInstall(), NewResults: func() ResultsSink { return rv },
+	w, err := NewWindow(a, Options{Source: src, Install: settingsform.ExplorerInstall(),
 		LayoutSaver: rec.saver, LoadLayout: func() any { return nil }})
 	if err != nil {
 		t.Fatal(err)
@@ -193,17 +192,17 @@ func TestLiveSmoke(t *testing.T) {
 	w.SetPromptText("List the root collections of my Chemotion.")
 	pw.shot(t, "live-1-prompt")
 	w.Submit()
-	pumpLong(t, "the code card", 2*time.Minute, func() bool { return rv.Waiting() == 1 })
+	pumpLong(t, "the code card", 2*time.Minute, func() bool { return w.Active() != nil && w.Active().Waiting() == 1 })
 	pw.shot(t, "live-2-card")
 
 	// 2. Run: the snippet runs in the Chemotion kernel on the Jupyter server
 	onTimeout = func() {
-		t.Logf("stuck: results %v", labelTexts(rv.Widget()))
+		t.Logf("stuck: chat %v", labelTexts(w.Chat()))
 		t.Logf("stuck: chat busy=%v working=%v remaining=%d", w.Chat().Busy(), w.Conversation().Working(), fai.Remaining())
 		pw.shot(t, "live-stuck")
 	}
 	defer func() { onTimeout = nil }()
-	run := findButton(rv.Widget(), "Run")
+	run := findButton(w.Chat(), "Run")
 	if run == nil {
 		t.Fatal("no Run button")
 	}
@@ -215,8 +214,8 @@ func TestLiveSmoke(t *testing.T) {
 	if !hasText(w.win, "Your Chemotion runs ELN") { // the ELN line differs from the installed v401: the note of the start
 		t.Logf("no version note in the chat")
 	}
-	if !hasText(rv.Widget(), "Ran in") || findButton(rv.Widget(), "Copy JSON") == nil {
-		t.Errorf("the result page: %v", labelTexts(rv.Widget()))
+	if !hasText(w.Chat(), "Ran in") || findButton(w.Chat(), "Copy JSON") == nil {
+		t.Errorf("the result page: %v", labelTexts(w.Chat()))
 	}
 	// the result table's rows are not labels: the saved result file in the exchange folder has the data
 	files, _ := filepath.Glob(filepath.Join(paths.ExchangeDir(), "*", "chemotion_result_1.json"))

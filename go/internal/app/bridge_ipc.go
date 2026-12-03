@@ -9,23 +9,28 @@ import (
 )
 
 // The app's end of mcp_bridge.py (execute_for_bridge / mcp_for_bridge): a CLI agent's calls arrive over
-// ipc and become the same cards as the built-in agent's. Every call carries the session token of the
-// open conversation.
+// ipc and become the same cards as the built-in agent's. Every call carries the session token of its
+// conversation (one of the open tabs).
 
 // ClosedText answers a bridge call when its conversation is not open any more.
 const ClosedText = "Not run: this ChemAssistent conversation is closed."
 
-// bridgeConversation is the open conversation whose CLI agent has this session token (_bridge_window).
+// bridgeConversation is the open conversation (any tab) whose CLI agent has this session token
+// (_bridge_window).
 func (a *App) bridgeConversation(session string) (*Conversation, BridgeAgent) {
-	c := a.Current()
-	if c == nil || c.IsClosed() {
+	if session == "" {
 		return nil, nil
 	}
-	b, ok := c.agent.(BridgeAgent)
-	if !ok || session == "" || subtle.ConstantTimeCompare([]byte(b.SessionToken()), []byte(session)) != 1 {
-		return nil, nil
+	for _, c := range a.Conversations() {
+		if c.IsClosed() {
+			continue
+		}
+		b, ok := c.agent.(BridgeAgent)
+		if ok && subtle.ConstantTimeCompare([]byte(b.SessionToken()), []byte(session)) == 1 {
+			return c, b
+		}
 	}
-	return c, b
+	return nil, nil
 }
 
 // ExecuteForBridge is a CLI agent's execute_python or MCP call (from an ipc connection's goroutine): the
