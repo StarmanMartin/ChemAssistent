@@ -6,8 +6,12 @@ snippet, the answer and the whole transcript.
     .venv/bin/python evals/run_eval.py --model alias.complex-gpt --runs 3
     .venv/bin/python evals/run_eval.py --model a --model b --runs 5 --only create-sample
 
-The built-in agent runs headless (chemassistent.headless, the same agent,
-tools and system prompt as the app, without a window). Code runs
+The built-in agent runs headless: the Go program chem-assistent-headless
+through the Python wrapper (chemassistent.headless; the same agent, tools and
+system prompt as the Go app, without a window), with a JupyterLab (--jupyter:
+the code runs in its kernel, also the tasks' setup/check/cleanup). The
+program is built with `go build` from this tree unless --headless-bin (or
+$CHEMASSISTENT_HEADLESS) names one. Code runs
 automatically (--approve), so the tasks need a Chemotion they may write to:
 by default the local test instance (chemotionapi's tests/config.json);
 --saved-chemotion uses the app's saved Chemotion instead. Everything a run
@@ -21,6 +25,7 @@ evals/README.md.
 from __future__ import annotations
 
 import argparse
+import atexit
 import csv
 import dataclasses
 import datetime
@@ -30,9 +35,11 @@ import json
 import os
 import re
 import secrets
+import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unicodedata
@@ -55,8 +62,7 @@ def _load_package() -> None:
 if "chemassistent" not in sys.modules:
     _load_package()
 
-from chemassistent import agent as agent_module  # noqa: E402
-from chemassistent import headless, issues, lessons, workspace  # noqa: E402
+from chemassistent import headless  # noqa: E402
 from chemassistent.config import KI_TOOLBOX_URL, Config, ai_token, load_config, read_raw_config  # noqa: E402
 
 DEFAULT_TASKS = Path(__file__).resolve().with_name("tasks.json")
@@ -74,12 +80,15 @@ ELEMENT_KINDS = {"sample": ("get_samples", "samples"), "reaction": ("get_reactio
                  "research_plan": ("get_research_plans", "research_plans"),
                  "wellplate": ("get_wellplates", "wellplates")}
 APPROVE_MODES = ("all", "readonly", "none")
+# Where the program's source is, for the default `go build`.
+GO_PACKAGE = "./go/cmd/chem-assistent-headless"
+BUILD_TIMEOUT_S = 900
 NO_CACHE = {"cache": {"no-cache": True}}
 PLACEHOLDER = re.compile(r"\{(run|collection|setup\.[A-Za-z_]\w*)\}")
-# Defines the variables setup/check/cleanup code may use (see README.md).
+# Defines the variables setup/check/cleanup code may use (see README.md); the
+# values arrive as the dict `variables` of run_code.
 PRELUDE = """\
-import json as _json
-_vars = _json.loads({variables!r})
+_vars = variables
 run, collection_path, setup, answer = _vars["run"], _vars["collection"], _vars["setup"], _vars["answer"]
 from pathlib import Path as _Path
 exchange = _Path(_vars["exchange"]) if _vars.get("exchange") else None
@@ -209,35 +218,31 @@ def file_checks(expect: dict, exchange: str) -> list[dict]:
 
 # --- Chemotion side (setup, checks, cleanup) ----------------------------------
 class Chemotion:
-    """Runs setup/check/cleanup code with chemotion_runner.py (logged-in
-    `instance`, as the agent's snippets run)."""
+    """Runs setup/check/cleanup code in the headless program's kernel
+    (`run_code`: logged-in `instance`, as the agent's snippets run). One
+    program for all runs, started on first use."""
 
-    def __init__(self, config: Config, timeout_s: int = 300) -> None:
+    def __init__(self, config: Config, timeout_s: int = 300, program=None) -> None:
         self.config = config
         self.timeout_s = timeout_s
+        self.program = program
+        self._assistant = None
+
+    def close(self) -> None:
+        if self._assistant is not None:
+            self._assistant.close()
+            self._assistant = None
 
     def run(self, code: str, variables: dict) -> dict:
-        """The runner's outcome: {ok, result, stdout, error}."""
-        request = {"url": self.config.url, "user": self.config.user, "password": self.config.password,
-                   "token": self.config.chemotion_token, "verify_tls": self.config.verify_tls,
-                   "code": PRELUDE.format(variables=json.dumps(variables, ensure_ascii=False)) + code}
-        process = subprocess.Popen([sys.executable, str(headless.RUNNER)], stdin=subprocess.PIPE,
-                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
-                                   start_new_session=os.name != "nt")
+        """The kernel's outcome: {ok, result, stdout, error}."""
         try:
-            stdout, stderr = process.communicate(json.dumps(request), timeout=self.timeout_s)
-        except subprocess.TimeoutExpired:
-            headless._kill_tree(process)
-            return {"ok": False, "error": f"stopped after {self.timeout_s} s"}
-        except BaseException:
-            headless._kill_tree(process)
-            raise
-        try:
-            outcome = json.loads(stdout)
-        except ValueError:
-            return {"ok": False, "error": (stderr or stdout or "").strip()[-3000:]
-                    or f"runner exit code {process.returncode}"}
-        return outcome if isinstance(outcome, dict) else {"ok": False, "error": "the runner sent no object"}
+            if self._assistant is None:
+                self._assistant = headless.ChemAssistent(self.config, program=self.program, check_version=False)
+            outcome = self._assistant.run_code(PRELUDE.format() + code, variables, timeout_s=self.timeout_s)
+        except (headless.HeadlessError, ValueError) as exc:
+            self.close()  # a dead program is started again by the next call
+            return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        return outcome
 
     def snapshot(self, variables: dict) -> dict:
         outcome = self.run(SNAPSHOT_CODE.format(kinds=ELEMENT_KINDS), variables)
@@ -274,14 +279,26 @@ class Options:
     # Where the exchange folders of tasks with "jupyter": true go (one per
     # run); None = no JupyterLab: those tasks are skipped.
     exchange_dir: Path | None = None
+    # The headless program (a path or a command list; None = the wrapper's lookup).
+    program: object = None
 
 
 def _approver(mode: str):
     if mode == "all":
         return lambda purpose, code: True
     if mode == "readonly":
-        return lambda purpose, code: agent_module.looks_read_only(code)[0]
+        # `read_only` is the program's own check (the kernel's looks_read_only).
+        return lambda purpose, code, read_only=False: read_only
     return None
+
+
+def usage_total(entries: list[dict]) -> dict:
+    """The sum of the usage entries; a count is None if no request reported it."""
+    total: dict = {"requests": len(entries), "seconds": round(sum(e["seconds"] for e in entries), 3)}
+    for key in ("input_tokens", "output_tokens", "cached_tokens", "reasoning_tokens", "cost"):
+        values = [e[key] for e in entries if isinstance(e.get(key), (int, float))]
+        total[key] = (round(sum(values), 6) if key == "cost" else sum(values)) if values else None
+    return total
 
 
 def bug_reports(messages: list[dict]) -> list[dict]:
@@ -328,6 +345,7 @@ def run_task(config: Config, task: dict, model: str, index: int, chemotion: Chem
     before = None
     executions: list[dict] = []
     conversation = None
+    assistant = None
     started = time.monotonic()
     try:
         needs_chemotion = bool(task.get("setup") or task.get("cleanup") or expect.get("check"))
@@ -350,29 +368,34 @@ def run_task(config: Config, task: dict, model: str, index: int, chemotion: Chem
             raise RuntimeError("the task needs JupyterLab (--jupyter)")
         assistant = headless.ChemAssistent(
             dataclasses.replace(config, ai_model=model), approve=_approver(options.approve),
-            report_bugs=options.report_bugs, jupyter=jupyter,
+            report_bugs=options.report_bugs, jupyter=jupyter, check_version=False, program=options.program,
             exchange_dir=options.exchange_dir / f"{task['id']}_{run_tag}" if jupyter else None)
-        conversation = assistant.conversations.new_conversation()
+        record["release"] = assistant.release
+        record["headless_version"] = assistant.version
+
+        def recorded(event: dict) -> None:
+            executions.append({"target": event.get("target"), "purpose": event.get("purpose"),
+                               "code": event.get("code"), "seconds": event.get("seconds"),
+                               "ran": bool(event.get("ran")), "ok": bool(event.get("ok")),
+                               "answer": event.get("answer")})
+
+        conversation = assistant.conversations.new_conversation(
+            extra_body=dict(options.extra_body), on_execution=recorded,
+            report_origin=f"in an eval run (task `{task['id']}`, evals/run_eval.py)")
         if conversation.exchange is not None:
             variables["exchange"] = str(conversation.exchange)
             record["exchange"] = str(conversation.exchange)
             record["notebook_url"] = conversation.notebook_url
-        conversation._agent.extra_body = dict(options.extra_body)
-        conversation._agent.report_origin = f"in an eval run (task `{task['id']}`, evals/run_eval.py)"
-        execute = conversation._agent.execute
 
-        def recorded(purpose, code, cancelled, target, *rest):
-            begun = time.monotonic()
-            text = execute(purpose, code, cancelled, target, *rest)
-            executions.append({"target": target, "purpose": purpose, "code": code,
-                               "seconds": round(time.monotonic() - begun, 3),
-                               "ran": not text.startswith("Not run"),
-                               "ok": text.startswith(agent_module.RAN_TEXT), "answer": text})
-            return text
-        conversation._agent.execute = recorded
+        def time_out() -> None:
+            record["timed_out"] = True
+            try:
+                conversation.cancel()
+            except Exception:
+                pass
 
         timeout_s = int(task.get("timeout_s") or options.timeout_s)
-        timer = threading.Timer(timeout_s, lambda: (record.update(timed_out=True), conversation._agent.cancel()))
+        timer = threading.Timer(timeout_s, time_out)
         timer.daemon = True
         timer.start()
         answers = []
@@ -387,16 +410,22 @@ def run_task(config: Config, task: dict, model: str, index: int, chemotion: Chem
         record["error"] = (f"timed out after {int(task.get('timeout_s') or options.timeout_s)} s"
                            if record["timed_out"] else f"{type(exc).__name__}: {exc}")
     record["seconds"] = round(time.monotonic() - started, 3)
+
+    usage: list[dict] = []
+    messages: list[dict] = []
     if conversation is not None:
+        try:
+            usage, messages = conversation.usage, conversation.messages
+        except Exception as exc:  # the program died: the run's error says why
+            record["state_problem"] = f"{type(exc).__name__}: {exc}"
         try:
             conversation.close()  # its JupyterLab kernel
         except Exception as exc:
             record["kernel_problem"] = f"{type(exc).__name__}: {exc}"
-
-    usage = conversation._agent.usage if conversation is not None else []
-    record["tokens"] = agent_module.usage_total(usage)
+    if assistant is not None:
+        assistant.close()
+    record["tokens"] = usage_total(usage)
     record["requests"] = usage
-    messages = conversation._agent.messages[1:] if conversation is not None else []
     record["tool_calls"], record["tool_rounds"] = _tool_stats(messages)
     record["bug_reports"] = bug_reports(messages)
     record["executions"] = executions
@@ -433,7 +462,7 @@ def run_task(config: Config, task: dict, model: str, index: int, chemotion: Chem
                 cleanup["problems"] = [str(exc)]
         record["cleanup"] = cleanup
     if options.transcripts:
-        record["transcript"] = agent_module.without_images(messages)  # no base64 page images
+        record["transcript"] = messages  # the program sends images as text notes
     return record
 
 
@@ -605,6 +634,33 @@ def build_config(args) -> Config:
                                chemotion_token="", verify_tls=True)
 
 
+def headless_program(explicit: str | None) -> list[str]:
+    """The program the runs use: --headless-bin, else $CHEMASSISTENT_HEADLESS,
+    else `go build` of the tree's cmd/chem-assistent-headless into a
+    temporary folder (removed at exit)."""
+    if explicit:
+        if not Path(explicit).is_file():
+            raise SystemExit(f"--headless-bin: {explicit} is not a file")
+        return [explicit]
+    if os.environ.get(headless.PROGRAM_ENV):
+        return headless.find_program()
+    go = shutil.which("go")
+    if go is None:
+        raise SystemExit(
+            "The evals need the Go program chem-assistent-headless, and `go` is not installed to build it. "
+            f"Install Go (go.dev/dl), or pass --headless-bin PATH (or set ${headless.PROGRAM_ENV}) to a built "
+            f"program: go build -o {headless.PROGRAM_NAME} {GO_PACKAGE}")
+    folder = Path(tempfile.mkdtemp(prefix="chemassistent-headless-"))
+    atexit.register(shutil.rmtree, folder, True)
+    target = folder / headless.PROGRAM_NAME
+    print(f"Building {GO_PACKAGE} …", flush=True)
+    build = subprocess.run([go, "build", "-o", str(target), GO_PACKAGE], cwd=ROOT, capture_output=True, text=True,
+                           timeout=BUILD_TIMEOUT_S, env=dict(os.environ, CGO_ENABLED="0"))
+    if build.returncode != 0:
+        raise SystemExit(f"go build {GO_PACKAGE} failed:\n{(build.stderr or build.stdout).strip()[-3000:]}")
+    return [str(target)]
+
+
 def _git_commit() -> str:
     try:
         commit = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"], capture_output=True,
@@ -649,7 +705,10 @@ def parse_args(argv=None):
                              "JUPYTER_TOKEN set), or \"saved\" for the app's; without it those tasks are skipped")
     parser.add_argument("--keep", action="store_true", help="do not delete what the runs created")
     parser.add_argument("--with-lessons", action="store_true",
-                        help="give the agent the app's saved lessons (default: none, for reproducible runs)")
+                        help="ignored: the headless program has no lessons (kept so old command lines work)")
+    parser.add_argument("--headless-bin", metavar="PATH",
+                        help="the chem-assistent-headless program (default: $CHEMASSISTENT_HEADLESS, else "
+                             "built with `go build` from this tree)")
     parser.add_argument("--server-cache", action="store_true",
                         help="let the AI gateway answer from its response cache (default: bypass it with "
                              "LiteLLM's cache.no-cache; use this for servers that refuse that field)")
@@ -676,13 +735,14 @@ def main(argv=None) -> int:
             print(f"Skipped (they need --jupyter): {', '.join(skipped)}", flush=True)
         if not tasks:
             raise SystemExit("No tasks left to run.")
-    chemotion = None if args.no_chemotion else Chemotion(config)
+    program = headless_program(args.headless_bin)
+    if args.with_lessons:
+        print("--with-lessons has no effect: the headless program reads no lessons.", flush=True)
+    chemotion = None if args.no_chemotion else Chemotion(config, program=program)
     options = Options(approve=args.approve, timeout_s=args.timeout,
                       collection=str(settings.get("collection") or DEFAULT_COLLECTION), keep=args.keep,
                       transcripts=not args.no_transcripts, extra_body={} if args.server_cache else dict(NO_CACHE),
-                      report_bugs=not args.no_report_bugs)
-    if not args.with_lessons:
-        lessons.LESSONS_FILE = Path(os.devnull)  # read as empty; headless never writes it
+                      report_bugs=not args.no_report_bugs, program=program)
 
     now = datetime.datetime.now().astimezone()
     slug = re.sub(r"[^A-Za-z0-9.-]+", "-", "+".join(args.model))[:60]
@@ -696,15 +756,15 @@ def main(argv=None) -> int:
             "ai_url": config.ai_url, "chemotion_url": config.url if chemotion else "",
             "jupyter_url": config.jupyter_url,
             "collection": options.collection, "chemotionapi": _chemotionapi_label(), "commit": _git_commit(),
-            "lessons": args.with_lessons, "extra_body": options.extra_body, "python": sys.version.split()[0],
+            "lessons": False, "headless_bin": program[0], "extra_body": options.extra_body, "python": sys.version.split()[0],
             "report_bugs": options.report_bugs, "github_token": bool(config.github_token),
-            "system_prompt": workspace.system_prompt(developer=options.report_bugs, headless=True)}
+            "system_prompt": ""}  # the program's own prompt is not sent to the wrapper
     total = len(tasks) * len(args.model) * args.runs
     print(f"{total} runs: {len(tasks)} tasks × {len(args.model)} models × {args.runs} → {out}", flush=True)
     if options.report_bugs:
         print("chemotion_api bugs the agent finds: "
-              + (f"GitHub issues of {issues.REPO}" if config.github_token
-                 else f"drafts in {issues.ISSUES_DIR} (no github_token / GITHUB_TOKEN)"), flush=True)
+              + ("GitHub issues" if config.github_token
+                 else "drafts saved by the program (no github_token / GITHUB_TOKEN)"), flush=True)
     runs: list[dict] = []
     done = 0
     try:
@@ -715,6 +775,9 @@ def main(argv=None) -> int:
                     print(f"[{done}/{total}] {model} · {task['id']} · run {index} … ", end="", flush=True)
                     record = run_task(config, task, model, index, chemotion, options)
                     runs.append(record)
+                    if "headless_version" not in meta and record.get("headless_version"):
+                        meta["headless_version"] = record["headless_version"]
+                        meta["chemotionapi"] = record.get("release") or meta["chemotionapi"]  # the program's
                     t = record["tokens"]
                     print(f"{'PASS' if record['success'] else 'FAIL'} {record['seconds']:.1f} s, "
                           f"in {_number(t['input_tokens'], 0)} / out {_number(t['output_tokens'], 0)} tokens"
@@ -728,6 +791,9 @@ def main(argv=None) -> int:
     except KeyboardInterrupt:
         print("\nInterrupted; the finished runs are saved.", flush=True)
         meta["interrupted"] = True
+    finally:
+        if chemotion is not None and hasattr(chemotion, "close"):
+            chemotion.close()
     summary = write_outputs(out, meta, runs)
     if summary:
         print()
