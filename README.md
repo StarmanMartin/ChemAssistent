@@ -31,7 +31,7 @@ ran, and you can stop a run while it executes.
 
 *Screencast (1:15): from the top-bar icon to a question, the code to confirm,
 the result table, a follow-up that adds a sample and the Links tab. Click the
-picture to play it. It was recorded from the earlier (Python) version of the app, which
+picture to play it. It was recorded from the earlier (Python) version of the app, with the code and results in a separate panel (now they appear in the conversation itself, and conversations open as tabs), which
 looked the same; a new recording is planned.*
 
 ## How it works
@@ -87,10 +87,19 @@ name next to the title is a menu: switch the model for this conversation,
 e.g. when the configured one fails; an error in the chat offers **Retry**
 (the same request again, possibly with the new model) and **Change model…**.
 
-Conversations are saved after every answer in
-`~/.local/state/chem-assistent/history/` (the newest 200). The prompt lists
-the latest ones: click one to continue it (the chat comes back, the result
-tabs of earlier runs do not), the bin icon deletes it. **Clear history** in
+Each conversation opens as a tab in the main window (**+** starts another;
+closing a tab that is still working asks first), and the code the assistant
+wants to run appears as a card in the conversation, with its result below it
+once it ran. Conversations are saved after every answer as Jupyter notebooks
+in `~/.local/state/chem-assistent/history/<id>.ipynb` (the newest 200):
+your messages and the answers as text cells, every snippet as a code cell
+with its output. With JupyterLab configured, a copy goes to the
+conversation's folder there (`conversation.ipynb`), so you can read it in
+JupyterLab (the Chemotion snippets in it are a record: they need the app's
+login and are run again from the app). Conversations of older versions are
+converted once (their `.json` files stay as a backup). The prompt lists the
+latest ones: click one to continue it (the chat comes back with its code
+cards and results), the bin icon deletes it. **Clear history** in
 the settings deletes them all. With “Assistant may read earlier conversations”
 switched on in the settings (off by default), you can also ask the assistant
 about them (“which sample did I create yesterday?”): it may then search and
@@ -110,12 +119,12 @@ pandas, plots, spectra. Its code appears on the same cards (marked
   `ChemAssistent/<conversation>/`, with the notebook `analysis.ipynb`. The
   agent's code runs in that notebook's kernel (variables persist between
   steps) and each snippet is appended as a cell with its outputs: open the
-  notebook from the result tab (**Open the notebook in JupyterLab**) to look
+  notebook from its code card in the conversation (**Open the notebook in JupyterLab**) to look
   at it or continue by hand.
 - Data moves through an **exchange folder**: `exchange` in the code of both
   tools. Chemotion code saves samples, measurements or attachments there; the
   app copies new files to JupyterLab before a Jupyter snippet runs and copies
-  new files back afterwards. Figures a snippet shows appear in the result tab
+  new files back afterwards. Figures a snippet shows appear under its code card
   and are saved as `figure_<n>.png`; a Chemotion snippet's `result` is saved
   as `chemotion_result_<n>.json`.
 - **Back to Chemotion**: results (figures, tables, values) go back through a
@@ -185,7 +194,7 @@ such a turn it gets the tools `list_mcp_servers`, `add_mcp_server` and
 `remove_mcp_server`. It cannot install software, so it picks commands that
 fetch the server themselves (`npx -y <package>`, `uvx <package>`,
 `docker run -i --rm <image>`; Node.js, uv or Docker must be installed). You
-confirm each change on a card in the result panel (and may edit the entry);
+confirm each change on a code card in the conversation (and may edit the entry);
 the app starts the server and saves it only if it works.
 
 Every conversation starts its enabled servers when the assistant first needs
@@ -218,7 +227,7 @@ shows it for editing and has *Clear lessons*.
 ## Safety
 
 - The agent has a small set of tools: `execute_python`, which waits for your
-  confirmation in the result panel and is its only way to reach Chemotion,
+  confirmation on a code card in the conversation and is its only way to reach Chemotion,
   and `read_file`, `grep`, `list_files` and `view_page`, which only read the
   API reference and the chemotionapi checkout in its workspace plus the files
   and folders you attached (`view_page` shows the model a page of an attached
@@ -231,7 +240,7 @@ shows it for editing and has *Clear lessons*.
   `jupyter_jobs` only reads the state of the conversation's jobs.
   `save_lesson` writes only the lessons file (see above).
 - MCP servers you added (see [MCP servers](#mcp-servers)) bring their own
-  tools; every call is a card in the result panel under the auto-run rules,
+  tools; every call is a code card in the conversation under the auto-run rules,
   and servers are added or removed only in a `/mcp` turn, on a card you
   confirm. A server is a program running with your user rights: add only
   servers you trust. Its tool results go to the AI model.
@@ -289,8 +298,8 @@ Settings → *AI agent* chooses who answers:
   sandbox, no shell, web search, browser or apps, `approval_policy=never`).
   Instead they start `chem-assistent mcp-bridge`, an MCP server with the built-in agent's
   tools: `read_file`, `grep`, `list_files` and `view_page` (workspace and
-  attachments only) and `execute_python`, which goes to the app and becomes the same card
-  in the result panel: it waits for Run/Reject, or runs by itself in an
+  attachments only) and `execute_python`, which goes to the app and becomes the same code card
+  in the conversation: it waits for Run/Reject, or runs by itself in an
   auto-run mode. Your own CLI settings still apply (e.g. Claude Code's
   `language`, Codex's `config.toml` with its MCP servers), so keep them
   free of tools you do not want the assistant to use. The JupyterLab-only tools
