@@ -134,7 +134,8 @@ mkdir -p "$XDG_DATA_HOME" "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
 xvfb-run -a dbus-run-session -- sh -c "echo -n pw | gnome-keyring-daemon --unlock --components=secrets >/dev/null; exec \"$APP/chem-assistent\" self-test --real-keyring"
 unset XDG_DATA_HOME XDG_RUNTIME_DIR
 echo "--- uninstall.sh"
-/repo/uninstall.sh
+[ -x "$APP/uninstall.sh" ] || fail "uninstall.sh is not in the app folder"
+"$APP/uninstall.sh"
 [ ! -e "$APP" ] || fail "app dir still there"
 [ ! -e "$D/chem-assistent.desktop" ] || fail "desktop file still there"
 [ ! -e "$HOME/.config/systemd/user/chem-assistent.service" ] || fail "unit still there"

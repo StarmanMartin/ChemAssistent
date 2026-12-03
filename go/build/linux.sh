@@ -98,6 +98,8 @@ if [[ "$got" != "$VERSION" ]]; then
 fi
 
 cp -r "$REPO/skills" "$PKG/skills"
+# the uninstaller goes with the app (a curl|bash install has no checkout; Windows ships uninstall.ps1)
+install -m 755 "$REPO/uninstall.sh" "$PKG/uninstall.sh"
 find "$PKG/skills" -name '__pycache__' -prune -exec rm -rf {} +
 install -m 0644 "$HERE/linux/chem-assistent.desktop.in" "$HERE/linux/chem-assistent-settings.desktop.in" "$PKG/share/"
 install -m 0644 "$HERE/linux/chem-assistent.service" "$PKG/share/chem-assistent.service"
