@@ -97,14 +97,19 @@ func TestResumeReplaysAndContinues(t *testing.T) {
 	for _, it := range items {
 		kinds = append(kinds, it.Kind+":"+it.Text)
 	}
-	if got := strings.Join(kinds, "|"); got != "user:Please|note:Make it|assistant:All done." {
+	if got := strings.Join(kinds, "|"); got != "user:Please|card:|assistant:All done." {
 		t.Fatalf("replay = %s", got)
 	}
-	if !containsText(e.col.noteTexts(), "Continued from the history. Earlier results are not shown in the Results panel.") {
+	card := items[1].Card
+	if card == nil || card.State != StateDone || card.Purpose != "Make it" || card.Code != "result = 1" || card.Editable || card.Actions ||
+		card.Result == nil || card.Result.Stdout != "hello\n" || string(card.Result.Result) != `{"id":1}` || card.Number != 1 {
+		t.Fatalf("card = %+v result = %+v %s", card, card.Result, card.Result.Result)
+	}
+	if !containsText(e.col.noteTexts(), "Continued from the history.") {
 		t.Fatalf("notes = %v", e.col.noteTexts())
 	}
-	if again.cardList() != nil && len(again.cardList()) != 0 {
-		t.Fatal("cards came back")
+	if len(again.cardList()) != 0 {
+		t.Fatal("live cards came back")
 	}
 	if !again.Send(SendOptions{Text: "and now"}) {
 		t.Fatal("cannot send after ShowSaved")

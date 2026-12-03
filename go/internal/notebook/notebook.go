@@ -1,0 +1,593 @@
+// Package notebook is a conversation as a Jupyter notebook (G10, owner decision T27): nbformat 4.5
+// with the user's messages and the answers as markdown cells, every snippet that was run (or
+// rejected) as a code cell with its outputs, and the agent's raw messages in the notebook's metadata
+// (metadata.chemassistent.messages), from which the app restores the conversation exactly. The cells
+// are what JupyterLab shows; on reading, only the metadata and the code cells' records count (the
+// markdown cells of the messages are derived and ignored). No credentials ever reach this package:
+// it sees code, outputs and messages only (T29).
+//
+// The package imports no GTK and nothing of the app; history stores the files, app builds the Doc.
+package notebook
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/StarmanMartin/ChemAssistent/go/internal/tools"
+)
+
+// FormatVersion is metadata.chemassistent.format.
+const FormatVersion = 1
+
+// Card states of a recorded card.
+const (
+	StateDone      = "done"
+	StateFailed    = "failed"
+	StateRejected  = "rejected"
+	StateAbandoned = "abandoned"
+)
+
+// Roles of metadata.chemassistent.role of a cell.
+const (
+	RoleUser      = "user"
+	RoleAssistant = "assistant"
+	RoleNote      = "note"
+	RoleCode      = "code"
+)
+
+// Targets (executor's names; this package does not import it).
+const (
+	targetChemotion = "chemotion"
+	targetJupyter   = "jupyter"
+	targetJob       = "job"
+)
+
+// Card is the record of one execute_* call: what ran, how it was decided, what came out. The fields
+// without a json name are the code cell's source and outputs, the rest its metadata.
+type Card struct {
+	CallID       string   `json:"call_id,omitempty"` // the agent's tool call id; "" for a CLI agent's card
+	Turn         int      `json:"turn,omitempty"`    // user messages so far (places a card without a call id)
+	Number       int      `json:"number"`
+	Purpose      string   `json:"purpose"`     // as shown (the target's default when the model gave none)
+	RawPurpose   string   `json:"raw_purpose"` // as the model gave it
+	Tool         string   `json:"tool,omitempty"`
+	Target       string   `json:"target"`
+	Tag          string   `json:"tag,omitempty"`
+	Language     string   `json:"language,omitempty"` // "python" or "json"
+	Time         string   `json:"time,omitempty"`
+	Auto         string   `json:"auto,omitempty"`
+	AutoReason   string   `json:"auto_reason,omitempty"`
+	State        string   `json:"state"`
+	Status       string   `json:"status,omitempty"`
+	Decision     string   `json:"decision,omitempty"` // run, edited, rejected, auto, abandoned
+	OriginalCode string   `json:"original_code,omitempty"`
+	DurationS    *float64 `json:"duration_s,omitempty"`
+	OK           *bool    `json:"ok,omitempty"`
+	Notes        []string `json:"notes,omitempty"`
+	NotebookURL  string   `json:"notebook_url,omitempty"`
+	Job          string   `json:"job,omitempty"`
+	NewKernel    bool     `json:"new_kernel,omitempty"`
+	Files        []string `json:"files,omitempty"` // absolute paths of the run's exchanged files
+	// Synthesized: made from the agent's messages (migration), not recorded by the app.
+	Synthesized bool `json:"synthesized,omitempty"`
+
+	Code     string          `json:"-"` // the code that ran (the cell's source)
+	Stdout   string          `json:"-"`
+	Error    string          `json:"-"`
+	Result   json.RawMessage `json:"-"` // the `result` of a Chemotion snippet
+	Value    string          `json:"-"` // the value of the last expression of a JupyterLab run
+	HasValue bool            `json:"-"`
+	Images   []string        `json:"-"` // PNG figures (base64)
+}
+
+// Note is a line of the chat that is no message (a model switch): shown after `After` messages.
+type Note struct {
+	After int    `json:"after"`
+	Text  string `json:"text"`
+	Icon  string `json:"icon,omitempty"`
+	CSS   string `json:"css,omitempty"`
+}
+
+// Doc is one conversation.
+type Doc struct {
+	ID      string
+	Title   string
+	Model   string
+	Agent   string
+	Session string
+	Created float64
+	Updated float64
+	Roots   []string
+	// Messages are the agent's messages without the system prompt, as the agent wrote them.
+	Messages []json.RawMessage
+	Cards    []Card
+	Notes    []Note
+}
+
+// ErrNotNotebook: the file is no ChemAssistent conversation notebook.
+var ErrNotNotebook = errors.New("not a ChemAssistent conversation notebook")
+
+// --- the file's JSON ------------------------------------------------------------------------------
+
+type chemMeta struct {
+	Format   int               `json:"format"`
+	ID       string            `json:"id"`
+	Title    string            `json:"title"`
+	Model    string            `json:"model"`
+	Agent    string            `json:"agent"`
+	Session  string            `json:"session"`
+	Created  float64           `json:"created"`
+	Updated  float64           `json:"updated"`
+	Roots    []string          `json:"roots"`
+	Messages []json.RawMessage `json:"messages"`
+}
+
+type mdCell struct {
+	CellType string         `json:"cell_type"`
+	ID       string         `json:"id"`
+	Metadata map[string]any `json:"metadata"`
+	Source   []string       `json:"source"`
+}
+
+type codeCell struct {
+	CellType       string         `json:"cell_type"`
+	ID             string         `json:"id"`
+	Metadata       map[string]any `json:"metadata"`
+	ExecutionCount *int           `json:"execution_count"`
+	Outputs        []any          `json:"outputs"`
+	Source         []string       `json:"source"`
+}
+
+func lines(s string) []string {
+	if s == "" {
+		return []string{}
+	}
+	out := strings.SplitAfter(s, "\n")
+	if out[len(out)-1] == "" {
+		out = out[:len(out)-1]
+	}
+	return out
+}
+
+func joinSource(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var l []string
+	if json.Unmarshal(raw, &l) == nil {
+		return strings.Join(l, "")
+	}
+	return ""
+}
+
+// --- messages -------------------------------------------------------------------------------------
+
+type call struct {
+	ID, Name, Arguments string
+}
+
+type message struct {
+	Role    string
+	Text    string
+	Calls   []call
+	CallRef string // tool_call_id of a tool message
+}
+
+func decodeMessage(raw json.RawMessage) message {
+	var m map[string]any
+	if json.Unmarshal(raw, &m) != nil {
+		return message{}
+	}
+	out := message{}
+	out.Role, _ = m["role"].(string)
+	out.CallRef, _ = m["tool_call_id"].(string)
+	switch c := m["content"].(type) {
+	case string:
+		out.Text = c
+	case []any:
+		var parts []string
+		for _, p := range c {
+			if pm, ok := p.(map[string]any); ok {
+				if t, ok := pm["text"].(string); ok {
+					parts = append(parts, t)
+				}
+			}
+		}
+		out.Text = strings.Join(parts, "\n")
+	}
+	if list, ok := m["tool_calls"].([]any); ok {
+		for _, c := range list {
+			cm, _ := c.(map[string]any)
+			fn, _ := cm["function"].(map[string]any)
+			id, _ := cm["id"].(string)
+			name, _ := fn["name"].(string)
+			args, _ := fn["arguments"].(string)
+			out.Calls = append(out.Calls, call{id, name, args})
+		}
+	}
+	return out
+}
+
+// UserTurns is how many messages of the list the user wrote (typed text or attachments).
+func UserTurns(messages []json.RawMessage) int {
+	n := 0
+	for _, raw := range messages {
+		if m := decodeMessage(raw); m.Role == "user" && SplitUser(m.Text).HasUser {
+			n++
+		}
+	}
+	return n
+}
+
+var executeTargets = map[string]string{
+	"execute_python": targetChemotion, "execute_jupyter": targetJupyter, "start_jupyter_job": targetJob,
+}
+
+var defaultPurposes = map[string]string{
+	targetChemotion: "Run code against Chemotion", targetJupyter: "Run code in JupyterLab",
+	targetJob: "Start a background job in JupyterLab",
+}
+
+func decodeArgs(raw string) map[string]any {
+	if raw == "" {
+		return map[string]any{}
+	}
+	var m map[string]any
+	if json.Unmarshal([]byte(raw), &m) != nil || m == nil {
+		return map[string]any{}
+	}
+	return m
+}
+
+// synthesize makes the card of an execute_* call nobody recorded (a conversation of the old format):
+// the code from the call's arguments, the tool answer as the output.
+func synthesize(c call, answer string, hasAnswer bool, number, turn int) (Card, bool) {
+	target, ok := executeTargets[c.Name]
+	if !ok {
+		return Card{}, false
+	}
+	args := decodeArgs(c.Arguments)
+	purpose, _ := args["purpose"].(string)
+	code, _ := args["code"].(string)
+	card := Card{CallID: c.ID, Turn: turn, Number: number, RawPurpose: purpose, Purpose: purpose, Target: target,
+		Tool: c.Name, Language: "python", Code: code, Synthesized: true, Stdout: answer}
+	if purpose == "" {
+		card.Purpose = defaultPurposes[target]
+	}
+	switch target {
+	case targetJupyter:
+		card.Tag = "JupyterLab"
+	case targetJob:
+		card.Tag = "JupyterLab job"
+	}
+	switch {
+	case !hasAnswer || strings.HasPrefix(answer, "Not run:"):
+		card.State, card.Status, card.Decision = StateAbandoned, "Not run.", "abandoned"
+	case strings.HasPrefix(answer, "The user rejected the"):
+		card.State, card.Status, card.Decision = StateRejected, "Rejected. The code did not run.", "rejected"
+		card.Stdout = ""
+		card.Notes = []string{answer}
+	case strings.Contains(answer, tools.RanText):
+		card.State, card.Status = StateDone, "Ran."
+		ok := true
+		card.OK = &ok
+	default:
+		card.State, card.Status = StateFailed, "Failed."
+		ok := false
+		card.OK = &ok
+	}
+	return card, true
+}
+
+// Complete returns the cards of d plus one made from the messages for every execute_* call that has
+// none (a conversation that was saved before cards existed).
+func Complete(d *Doc) []Card {
+	cards := append([]Card(nil), d.Cards...)
+	have := map[string]int{} // recorded cards per call id (a provider may repeat ids across turns)
+	number := 0
+	for _, c := range cards {
+		if c.CallID != "" {
+			have[c.CallID]++
+		}
+		number = max(number, c.Number)
+	}
+	msgs := make([]message, len(d.Messages))
+	answers := map[string]string{}
+	for i, raw := range d.Messages {
+		msgs[i] = decodeMessage(raw)
+		if msgs[i].Role == "tool" && msgs[i].CallRef != "" {
+			answers[msgs[i].CallRef] = msgs[i].Text
+		}
+	}
+	turns := 0
+	for _, m := range msgs {
+		if m.Role == "user" && SplitUser(m.Text).HasUser {
+			turns++
+		}
+		for _, c := range m.Calls {
+			if c.ID == "" {
+				continue
+			}
+			if have[c.ID] > 0 {
+				have[c.ID]--
+				continue
+			}
+			answer, ok := answers[c.ID]
+			number++
+			if card, made := synthesize(c, answer, ok, number, turns); made {
+				cards = append(cards, card)
+			} else {
+				number--
+			}
+		}
+	}
+	return cards
+}
+
+// --- writing --------------------------------------------------------------------------------------
+
+type builder struct {
+	cells []any
+	n     int
+}
+
+func (b *builder) id() string {
+	b.n++
+	return fmt.Sprintf("cell-%d", b.n)
+}
+
+func (b *builder) markdown(role, text string, meta map[string]any) {
+	if meta == nil {
+		meta = map[string]any{}
+	}
+	meta["role"] = role
+	b.cells = append(b.cells, mdCell{"markdown", b.id(), map[string]any{"chemassistent": meta}, lines(text)})
+}
+
+func (b *builder) code(c Card) {
+	meta := map[string]any{}
+	raw, _ := json.Marshal(c)
+	_ = json.Unmarshal(raw, &meta)
+	meta["role"] = RoleCode
+	var count *int
+	if c.State == StateDone || c.State == StateFailed {
+		n := c.Number
+		count = &n
+	}
+	outputs := []any{}
+	if c.Stdout != "" {
+		outputs = append(outputs, map[string]any{"output_type": "stream", "name": "stdout", "text": lines(c.Stdout)})
+	}
+	if c.Error != "" {
+		first, _, _ := strings.Cut(c.Error, "\n")
+		outputs = append(outputs, map[string]any{"output_type": "error", "ename": "Error", "evalue": first, "traceback": []string{c.Error}})
+	}
+	if c.HasValue {
+		outputs = append(outputs, map[string]any{"output_type": "execute_result", "execution_count": count,
+			"metadata": map[string]any{}, "data": map[string]any{"text/plain": c.Value}})
+	}
+	if len(bytes.TrimSpace(c.Result)) > 0 && string(bytes.TrimSpace(c.Result)) != "null" {
+		var compact bytes.Buffer
+		_ = json.Compact(&compact, c.Result)
+		outputs = append(outputs, map[string]any{"output_type": "display_data", "metadata": map[string]any{"chemassistent": "result"},
+			"data": map[string]any{"application/json": json.RawMessage(compact.Bytes()), "text/plain": compact.String()}})
+	}
+	for _, image := range c.Images {
+		outputs = append(outputs, map[string]any{"output_type": "display_data", "metadata": map[string]any{},
+			"data": map[string]any{"image/png": image, "text/plain": "<figure>"}})
+	}
+	b.cells = append(b.cells, codeCell{"code", b.id(), map[string]any{"chemassistent": meta}, count, outputs, lines(c.Code)})
+}
+
+// Marshal is the notebook file of d (indent 1 like nbformat, ending in a newline).
+func Marshal(d *Doc) ([]byte, error) {
+	cards := Complete(d)
+	byCall := map[string][]int{} // in order: a repeated id takes its cards one after the other
+	for i, c := range cards {
+		if c.CallID != "" {
+			byCall[c.CallID] = append(byCall[c.CallID], i)
+		}
+	}
+	used := make([]bool, len(cards))
+	emitCard := func(b *builder, i int) {
+		if !used[i] {
+			used[i] = true
+			b.code(cards[i])
+		}
+	}
+	orphans := func(b *builder, turn int) {
+		for i, c := range cards {
+			if !used[i] && c.CallID == "" && c.Turn == turn {
+				emitCard(b, i)
+			}
+		}
+	}
+	notes := append([]Note(nil), d.Notes...)
+	sort.SliceStable(notes, func(i, j int) bool { return notes[i].After < notes[j].After })
+	next := 0
+	b := &builder{cells: []any{}}
+	emitNotes := func(upTo int) {
+		for next < len(notes) && notes[next].After <= upTo {
+			n := notes[next]
+			next++
+			b.markdown(RoleNote, n.Text, map[string]any{"after": n.After, "icon": n.Icon, "css": n.CSS})
+		}
+	}
+	turns := 0
+	for i, raw := range d.Messages {
+		emitNotes(i)
+		m := decodeMessage(raw)
+		switch m.Role {
+		case "user":
+			p := SplitUser(m.Text)
+			switch {
+			case p.Skip:
+			case p.Stopped:
+				b.markdown(RoleNote, "Stopped after many tool calls.", map[string]any{"derived": true})
+			default:
+				for _, report := range p.Reports {
+					b.markdown(RoleNote, report, map[string]any{"derived": true, "kind": "job-report"})
+				}
+				if p.HasUser {
+					meta := map[string]any{}
+					if len(p.Paths) > 0 {
+						meta["attachments"] = p.Paths
+					}
+					if len(p.Selected) > 0 {
+						meta["selected"] = p.Selected
+					}
+					b.markdown(RoleUser, p.Typed, meta)
+					turns++
+					orphans(b, turns)
+				}
+			}
+		case "assistant":
+			if strings.TrimSpace(m.Text) != "" {
+				b.markdown(RoleAssistant, m.Text, nil)
+			}
+			for _, c := range m.Calls {
+				if queue := byCall[c.ID]; c.ID != "" && len(queue) > 0 {
+					emitCard(b, queue[0])
+					byCall[c.ID] = queue[1:]
+				}
+			}
+		}
+	}
+	emitNotes(len(d.Messages) + 1<<30)
+	for i := range cards {
+		emitCard(b, i)
+	}
+
+	messages := d.Messages
+	if messages == nil {
+		messages = []json.RawMessage{}
+	}
+	roots := d.Roots
+	if roots == nil {
+		roots = []string{}
+	}
+	out := map[string]any{
+		"cells": b.cells,
+		"metadata": map[string]any{
+			"kernelspec":    map[string]any{"name": "python3", "display_name": "Python 3", "language": "python"},
+			"language_info": map[string]any{"name": "python"},
+			"chemassistent": chemMeta{FormatVersion, d.ID, d.Title, d.Model, d.Agent, d.Session, d.Created, d.Updated, roots, messages},
+		},
+		"nbformat": 4, "nbformat_minor": 5,
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", " ")
+	if err := enc.Encode(out); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// --- reading --------------------------------------------------------------------------------------
+
+type rawCell struct {
+	CellType string `json:"cell_type"`
+	Metadata struct {
+		Chemassistent json.RawMessage `json:"chemassistent"`
+	} `json:"metadata"`
+	Source  json.RawMessage `json:"source"`
+	Outputs []rawOutput     `json:"outputs"`
+}
+
+type rawOutput struct {
+	OutputType string                     `json:"output_type"`
+	Name       string                     `json:"name"`
+	Text       json.RawMessage            `json:"text"`
+	Data       map[string]json.RawMessage `json:"data"`
+	Metadata   map[string]json.RawMessage `json:"metadata"`
+	Evalue     string                     `json:"evalue"`
+	Traceback  []string                   `json:"traceback"`
+}
+
+// Parse reads a notebook file. Anything that is not a ChemAssistent conversation notebook gives
+// ErrNotNotebook.
+func Parse(data []byte) (*Doc, error) {
+	var nb struct {
+		NBFormat int       `json:"nbformat"`
+		Cells    []rawCell `json:"cells"`
+		Metadata struct {
+			Chemassistent *chemMeta `json:"chemassistent"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal(data, &nb); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrNotNotebook, err)
+	}
+	if nb.NBFormat != 4 || nb.Metadata.Chemassistent == nil {
+		return nil, ErrNotNotebook
+	}
+	m := nb.Metadata.Chemassistent
+	d := &Doc{ID: m.ID, Title: m.Title, Model: m.Model, Agent: m.Agent, Session: m.Session, Created: m.Created,
+		Updated: m.Updated, Roots: m.Roots, Messages: m.Messages}
+	if d.Agent == "" {
+		d.Agent = "api"
+	}
+	for _, cell := range nb.Cells {
+		if len(cell.Metadata.Chemassistent) == 0 {
+			continue
+		}
+		var role struct {
+			Role    string `json:"role"`
+			Derived bool   `json:"derived"`
+		}
+		if json.Unmarshal(cell.Metadata.Chemassistent, &role) != nil {
+			continue
+		}
+		switch {
+		case cell.CellType == "code" && role.Role == RoleCode:
+			var c Card
+			if json.Unmarshal(cell.Metadata.Chemassistent, &c) != nil {
+				continue
+			}
+			c.Code = joinSource(cell.Source)
+			readOutputs(&c, cell.Outputs)
+			d.Cards = append(d.Cards, c)
+		case cell.CellType == "markdown" && role.Role == RoleNote && !role.Derived:
+			var n Note
+			if json.Unmarshal(cell.Metadata.Chemassistent, &n) != nil {
+				continue
+			}
+			n.Text = joinSource(cell.Source)
+			d.Notes = append(d.Notes, n)
+		}
+	}
+	return d, nil
+}
+
+func readOutputs(c *Card, outputs []rawOutput) {
+	for _, o := range outputs {
+		switch o.OutputType {
+		case "stream":
+			c.Stdout += joinSource(o.Text)
+		case "error":
+			if len(o.Traceback) > 0 {
+				c.Error = strings.Join(o.Traceback, "\n")
+			} else {
+				c.Error = o.Evalue
+			}
+		case "execute_result":
+			c.HasValue = true
+			c.Value = joinSource(o.Data["text/plain"])
+		case "display_data":
+			if string(o.Metadata["chemassistent"]) == `"result"` {
+				var compact bytes.Buffer
+				if json.Compact(&compact, o.Data["application/json"]) == nil {
+					c.Result = json.RawMessage(compact.Bytes())
+				}
+			} else if img, ok := o.Data["image/png"]; ok {
+				c.Images = append(c.Images, strings.Join(strings.Fields(joinSource(img)), ""))
+			}
+		}
+	}
+}
