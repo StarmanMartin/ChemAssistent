@@ -10,7 +10,7 @@
 # --docker            build inside ubuntu:24.04 (the glibc and GTK of the oldest supported system, so the
 #                     binary runs on 24.04 and newer); without it the host's libraries are linked
 # The tarball holds the dynamically linked binary (GTK 3, GtkSourceView 4 from apt on the user's system),
-# skills/, the desktop-file and systemd templates, the icon, LICENSE and VERSION; install-go.sh unpacks it.
+# skills/, the desktop-file and systemd templates, the icon, LICENSE and VERSION; install.sh unpacks it.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -110,7 +110,7 @@ else
 fi
 echo "$VERSION" > "$PKG/VERSION"
 
-# The shared libraries the binary needs, for the record (install-go.sh installs their packages).
+# The shared libraries the binary needs, for the record (install.sh installs their packages).
 if command -v ldd >/dev/null; then
   ldd "$PKG/chem-assistent" | awk '$1 ~ /^lib/ {print $1}' | sort > "$PKG/share/needed-libraries.txt"
   if ldd "$PKG/chem-assistent" | grep -q 'not found'; then
