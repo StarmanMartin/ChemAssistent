@@ -1,0 +1,292 @@
+package headless
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/StarmanMartin/ChemAssistent/go/internal/agent"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/executor"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/issues"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/prompts"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/tools"
+)
+
+// PanelSentence ends the app's answer text; a headless run has no result panel.
+const PanelSentence = "\n\nThe user sees this output in the result panel."
+
+// readOnlyTimeout bounds the read-only check that goes into an approve event.
+const readOnlyTimeout = 60 * time.Second
+
+func newID() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// conversation is one in-memory conversation: an agent and its runtime.
+type conversation struct {
+	srv      *Server
+	id       string
+	exchange string
+	runner   Runner
+	agent    *agent.Agent
+
+	promptMu sync.Mutex // one prompt at a time
+
+	mu      sync.Mutex // guards the fields below
+	errText string
+	stopped bool
+}
+
+type newConversationParams struct {
+	ExtraBody    map[string]any `json:"extra_body"`
+	ReportOrigin string         `json:"report_origin"`
+}
+
+func (s *Server) newConversation(raw json.RawMessage) (any, *failure) {
+	sess, f := s.session()
+	if f != nil {
+		return nil, f
+	}
+	var p newConversationParams
+	if f := decode(raw, &p); f != nil {
+		return nil, f
+	}
+	s.mu.Lock()
+	stopped := s.stopped
+	s.mu.Unlock()
+	if stopped {
+		return nil, fail(KindProtocol, "the program is shutting down")
+	}
+	id := newID()
+	exchange := filepath.Join(sess.exchangeDir, id)
+	runner, err := s.deps.NewRunner(sess.cfg, executor.ConversationInfo{ID: id, ExchangeDir: exchange}, executor.Options{
+		Tag: sess.tag, Workspace: sess.workspace, Checker: sess.sharedChecker(), Logger: s.log})
+	if err != nil {
+		kind := KindInternal
+		if err == executor.ErrJupyterRequired {
+			kind = KindJupyter
+		}
+		return nil, fail(kind, err.Error())
+	}
+	c := &conversation{srv: s, id: id, exchange: exchange, runner: runner}
+	cfg := sess.cfg
+	// No save_lesson (a prompt, maybe from an untrusted document, must not write into the lessons
+	// every desktop conversation reads), no job tools, and a prompt that knows there is no window.
+	prompt := prompts.SystemPrompt(prompts.Options{Workspace: sess.workspace, Jupyter: true, Exchange: exchange,
+		SkillsDir: sess.skillsDir, Developer: cfg.DeveloperMode, Headless: true})
+	opts := agent.Options{
+		URL: cfg.AIURL, Token: cfg.AIToken, Model: cfg.AIModel, SystemPrompt: prompt, Execute: c,
+		OnEvent: c.onEvent, Exchange: exchange, Headless: true, Workspace: sess.workspace, SkillsDir: sess.skillsDir,
+		Developer: cfg.DeveloperMode, ExtraBody: p.ExtraBody, ReportOrigin: p.ReportOrigin,
+	}
+	if cfg.DeveloperMode {
+		opts.ReportAPIBug = func(args map[string]any, origin string) string {
+			return tools.ReportAPIBug(args, cfg, issues.Options{Workspace: sess.workspace, Origin: origin}, nil)
+		}
+	}
+	c.agent = agent.New(opts)
+	s.mu.Lock()
+	s.convs[id] = c
+	s.mu.Unlock()
+	return map[string]any{"conversation": id, "exchange": exchange, "notebook_url": runner.NotebookURL()}, nil
+}
+
+// onEvent keeps the outcome of the turn and passes warnings and status on to the wrapper.
+func (c *conversation) onEvent(kind string, data any) {
+	switch kind {
+	case "error":
+		c.mu.Lock()
+		c.errText = fmt.Sprint(data)
+		c.mu.Unlock()
+	case "stopped":
+		c.mu.Lock()
+		c.stopped = true
+		c.mu.Unlock()
+	case "warning", "status":
+		c.srv.w.event(kind, map[string]any{"text": fmt.Sprint(data), "conversation": c.id})
+	}
+}
+
+// cancel ends the running prompt (and rejects the code waiting for approval).
+func (c *conversation) cancel() {
+	if c.agent != nil {
+		c.agent.Cancel()
+	}
+}
+
+func (c *conversation) close(ctx context.Context) {
+	if err := c.runner.Close(ctx); err != nil {
+		c.srv.log.Warn("closing a conversation", "conversation", c.id, "error", err)
+	}
+}
+
+type promptParams struct {
+	Conversation string   `json:"conversation"`
+	Text         string   `json:"text"`
+	Attachments  []string `json:"attachments"`
+}
+
+func (s *Server) prompt(raw json.RawMessage) (any, *failure) {
+	var p promptParams
+	if f := decode(raw, &p); f != nil {
+		return nil, f
+	}
+	c, f := s.conversation(p.Conversation)
+	if f != nil {
+		return nil, f
+	}
+	for _, a := range p.Attachments {
+		if !filepath.IsAbs(a) {
+			return nil, fail(KindProtocol, "attachments must be absolute paths: "+a)
+		}
+		if _, err := os.Stat(a); err != nil {
+			return nil, fail(KindProtocol, "attachment not found: "+a)
+		}
+	}
+	if !c.promptMu.TryLock() {
+		return nil, fail(KindProtocol, "This conversation is already processing a prompt")
+	}
+	defer c.promptMu.Unlock()
+	return c.run(p)
+}
+
+func (c *conversation) run(p promptParams) (any, *failure) {
+	c.mu.Lock()
+	c.errText, c.stopped = "", false
+	c.mu.Unlock()
+	start := len(c.agent.Messages())
+	c.agent.Send(p.Text, p.Attachments)
+	c.mu.Lock()
+	errText, stopped := c.errText, c.stopped
+	c.mu.Unlock()
+	if errText != "" {
+		return nil, fail(KindAgent, errText)
+	}
+	if stopped {
+		return nil, fail(KindStopped, "The conversation was stopped.")
+	}
+	messages := c.agent.Messages()
+	for i := len(messages) - 1; i >= start && i >= 0; i-- {
+		m := messages[i]
+		if m["role"] == "assistant" && len(toolCalls(m)) == 0 {
+			return map[string]any{"answer": agent.MessageText(m["content"])}, nil
+		}
+	}
+	return map[string]any{"answer": ""}, nil
+}
+
+func toolCalls(m agent.Message) []any {
+	calls, _ := m["tool_calls"].([]any)
+	if calls == nil {
+		if typed, ok := m["tool_calls"].([]agent.Message); ok {
+			for _, t := range typed {
+				calls = append(calls, t)
+			}
+		}
+	}
+	return calls
+}
+
+// Execute is agent.Executor: ask the caller, run, answer. After every call an `execution` event goes
+// to the wrapper (the evals' list of executions).
+func (c *conversation) Execute(ctx context.Context, purpose, code, target, tool string) string {
+	started := time.Now()
+	req := executor.Request{Purpose: purpose, Code: code, Target: target, Tool: tool}
+	ran, ok := false, false
+	var answer string
+	switch {
+	case ctx.Err() != nil:
+		answer = executor.StoppedText
+	case !c.approve(ctx, req):
+		if ctx.Err() != nil {
+			answer = executor.StoppedText
+		} else {
+			answer = executor.NotApprovedText
+		}
+	default:
+		ran = true
+		res := c.runner.Run(ctx, req)
+		ok = res.OK
+		answer = HeadlessAnswer(req, res)
+	}
+	c.srv.w.event("execution", map[string]any{"conversation": c.id, "target": target, "purpose": purpose, "code": code,
+		"seconds": time.Since(started).Seconds(), "ran": ran, "ok": ok, "answer": answer})
+	return answer
+}
+
+// HeadlessAnswer is the app's answer text without its last sentence: there is no result panel.
+func HeadlessAnswer(req executor.Request, res executor.Result) string {
+	return strings.TrimSuffix(executor.AnswerText(req, res), PanelSentence)
+}
+
+// approve sends the approve event and waits for the wrapper's answer, a cancel or the end of the input.
+func (c *conversation) approve(ctx context.Context, req executor.Request) bool {
+	s := c.srv
+	readOnly := false
+	if req.Target == executor.TargetChemotion || req.Target == executor.TargetJupyter {
+		rctx, cancel := context.WithTimeout(ctx, readOnlyTimeout)
+		ro, _, err := c.runner.ReadOnly(rctx, req.Code)
+		cancel()
+		readOnly = err == nil && ro
+		if err != nil {
+			s.log.Warn("read-only check failed; the code counts as not read-only", "error", err)
+		}
+	}
+	answers := make(chan bool, 1)
+	s.mu.Lock()
+	if s.stopped {
+		s.mu.Unlock()
+		return false
+	}
+	s.approvalN++
+	id := s.approvalN
+	s.approvals[id] = answers
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.approvals, id)
+		s.mu.Unlock()
+	}()
+	s.w.event("approve", map[string]any{"request": id, "conversation": c.id, "purpose": req.Purpose, "code": req.Code,
+		"target": req.Target, "read_only": readOnly})
+	select {
+	case ok := <-answers:
+		return ok
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// ---- state ------------------------------------------------------------------------------------
+
+func (s *Server) state(raw json.RawMessage) (any, *failure) {
+	var p struct {
+		Conversation string `json:"conversation"`
+	}
+	if f := decode(raw, &p); f != nil {
+		return nil, f
+	}
+	c, f := s.conversation(p.Conversation)
+	if f != nil {
+		return nil, f
+	}
+	messages := c.agent.Messages()
+	if len(messages) > 0 && messages[0]["role"] == "system" {
+		messages = messages[1:]
+	}
+	messages = agent.WithoutImages(messages, agent.ImageGone)
+	usage := c.agent.Usage()
+	if usage == nil {
+		usage = []agent.UsageEntry{}
+	}
+	return map[string]any{"messages": messages, "usage": usage}, nil
+}

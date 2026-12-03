@@ -1,0 +1,466 @@
+package headless
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/StarmanMartin/ChemAssistent/go/internal/fakeai"
+)
+
+func exec(code string) fakeai.Turn {
+	return fakeai.Turn{ToolCalls: []fakeai.Call{{Name: "execute_python", Arguments: map[string]any{"purpose": "Read things", "code": code}}}}
+}
+
+func strOf(raw json.RawMessage) string {
+	var s string
+	_ = json.Unmarshal(raw, &s)
+	return s
+}
+
+func TestStartChoosesReleaseFromServerAndInstalls(t *testing.T) {
+	h := newHarness(t)
+	r := h.mustOK(h.start(nil, nil))
+	if strOf(r["release"]) != "v401.1.1" || strOf(r["version"]) != "test" || strOf(r["version_warning"]) != "" {
+		t.Fatalf("start result: %s", r)
+	}
+	if len(h.installs) != 1 || h.installs[0].Tag != "v401.1.1" || h.installs[0].Workspace != h.workspace || !h.installs[0].Config.Jupyter() {
+		t.Fatalf("installs: %+v", h.installs)
+	}
+	if len(h.eventsOf("status")) == 0 {
+		t.Error("expected a status event while installing")
+	}
+	// the workspace now has the release: a second program (same workspace) installs nothing
+	h2 := newHarness(t)
+	h2.workspace = h.workspace
+	h2.mustOK(h2.start(nil, nil))
+	if len(h2.installs) != 0 {
+		t.Fatalf("second start installed again: %+v", h2.installs)
+	}
+}
+
+func TestStartLowerLineWarns(t *testing.T) {
+	h := newHarness(t)
+	h.eln = "4.1.0" // no 4.1 line: the nearest lower one is used
+	r := h.mustOK(h.start(nil, nil))
+	if strOf(r["release"]) != "v402.0.1" && strOf(r["release"]) != "v401.1.1" {
+		t.Fatalf("release: %s", r["release"])
+	}
+	if !strings.Contains(strOf(r["version_warning"]), "no release for it") {
+		t.Fatalf("warning: %q", strOf(r["version_warning"]))
+	}
+}
+
+func TestStartAPITagOverridesAndChecksVersion(t *testing.T) {
+	h := newHarness(t)
+	r := h.mustOK(h.start(nil, map[string]any{"api_tag": "v312.0.1"}))
+	if strOf(r["release"]) != "v312.0.1" {
+		t.Fatalf("release: %s", r["release"])
+	}
+	w := strOf(r["version_warning"])
+	if !strings.Contains(w, "v401.1.1") || !strings.Contains(w, "ELN 4.0.1") {
+		t.Fatalf("warning: %q", w)
+	}
+	// check_version off: no warning
+	h = newHarness(t)
+	r = h.mustOK(h.start(nil, map[string]any{"api_tag": "v312.0.1", "check_version": false}))
+	if strOf(r["version_warning"]) != "" {
+		t.Fatalf("warning: %q", strOf(r["version_warning"]))
+	}
+	// not a release name
+	h = newHarness(t)
+	if m := h.start(nil, map[string]any{"api_tag": "0.3.2"}); m.errKind() != KindConfig {
+		t.Fatalf("api_tag 0.3.2: %v", m.raw)
+	}
+}
+
+func TestStartServerUnreachableFallsBackToInstalledTag(t *testing.T) {
+	h := newHarness(t)
+	h.elnErr = os.ErrDeadlineExceeded
+	if err := os.MkdirAll(filepath.Join(h.workspace, "chemotionapi", "skills"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(h.workspace, "CHEMOTION_API.md"), []byte("# API\n"), 0o644)
+	os.WriteFile(filepath.Join(h.workspace, "chemotionapi.tag"), []byte("v312.0.1\n"), 0o644)
+	r := h.mustOK(h.start(nil, nil))
+	if strOf(r["release"]) != "v312.0.1" || len(h.installs) != 0 {
+		t.Fatalf("result %s installs %d", r, len(h.installs))
+	}
+	// without an installed tag there is nothing to fall back on
+	h = newHarness(t)
+	h.elnErr = os.ErrDeadlineExceeded
+	if m := h.start(nil, nil); m.errKind() != KindConfig || !strings.Contains(m.errMessage(), "api_tag") {
+		t.Fatalf("got %v", m.raw)
+	}
+}
+
+func TestHandMadeWorkspaceIsUsedAsIs(t *testing.T) {
+	h := newHarness(t)
+	must(os.MkdirAll(h.workspace, 0o755))
+	must(os.WriteFile(filepath.Join(h.workspace, "CHEMOTION_API.md"), []byte("# API\n"), 0o644))
+	h.mustOK(h.start(nil, nil))
+	if len(h.installs) != 0 {
+		t.Fatalf("installed into a hand-made workspace: %+v", h.installs)
+	}
+}
+
+func TestStartErrorKinds(t *testing.T) {
+	cases := []struct {
+		name  string
+		extra map[string]any
+		kind  string
+		text  string
+	}{
+		{"no jupyter", map[string]any{"jupyter_url": ""}, KindJupyter, "JupyterLab is required"},
+		{"no password", map[string]any{"password": ""}, KindConfig, "password"},
+		{"no url", map[string]any{"url": ""}, KindConfig, "URL"},
+		{"cli agent", map[string]any{"agent": "claude"}, KindConfig, "OpenAI-compatible"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t)
+			m := h.start(c.extra, nil)
+			if m.errKind() != c.kind || !strings.Contains(m.errMessage(), c.text) {
+				t.Fatalf("got %s %q", m.errKind(), m.errMessage())
+			}
+		})
+	}
+}
+
+func TestProtocolErrors(t *testing.T) {
+	h := newHarness(t)
+	if m := h.call("new_conversation", map[string]any{}, nil); m.errKind() != KindProtocol {
+		t.Fatalf("before start: %v", m.raw)
+	}
+	if m := h.call("nope", nil, nil); m.errKind() != KindProtocol {
+		t.Fatalf("unknown method: %v", m.raw)
+	}
+	h.write([]byte("this is not json"))
+	if m := h.next(); m.errKind() != KindProtocol {
+		t.Fatalf("garbage line: %v", m.raw)
+	}
+	h.mustOK(h.start(nil, nil))
+	if m := h.start(nil, nil); m.errKind() != KindProtocol {
+		t.Fatalf("second start: %v", m.raw)
+	}
+	if m := h.call("prompt", map[string]any{"conversation": "zzz", "text": "x"}, nil); m.errKind() != KindProtocol {
+		t.Fatalf("unknown conversation: %v", m.raw)
+	}
+	if m := h.call("cancel", map[string]any{"conversation": "zzz"}, nil); m.errKind() != KindProtocol {
+		t.Fatalf("cancel unknown: %v", m.raw)
+	}
+}
+
+func TestPromptWithApprovalRoundTrip(t *testing.T) {
+	h := newHarness(t, exec("result = instance.get_root_collection()"), fakeai.Turn{Content: "The root has 1 collection."})
+	h.mustOK(h.start(nil, nil))
+	id, exchange := h.newConversation()
+	if exchange == "" || !strings.HasSuffix(exchange, id) {
+		t.Fatalf("exchange %q for %q", exchange, id)
+	}
+	m := h.call("prompt", map[string]any{"conversation": id, "text": "How many collections?", "attachments": []string{}},
+		func(e message) bool { return true })
+	r := h.mustOK(m)
+	if strOf(r["answer"]) != "The root has 1 collection." {
+		t.Fatalf("answer: %s", r["answer"])
+	}
+	approves := h.eventsOf("approve")
+	if len(approves) != 1 || approves[0].str("code") != "result = instance.get_root_collection()" ||
+		approves[0].str("target") != "chemotion" || !approves[0].boolean("read_only") || approves[0].str("conversation") != id ||
+		approves[0].str("purpose") != "Read things" {
+		t.Fatalf("approve events: %+v", approves)
+	}
+	execs := h.eventsOf("execution")
+	if len(execs) != 1 {
+		t.Fatalf("execution events: %d", len(execs))
+	}
+	e := execs[0]
+	if !e.boolean("ran") || !e.boolean("ok") || e.str("target") != "chemotion" || !strings.Contains(e.str("answer"), "The code ran successfully.") ||
+		!strings.Contains(e.str("answer"), "result = {\n \"n\": 1\n}") || strings.Contains(e.str("answer"), "result panel") {
+		t.Fatalf("execution event: %v answer=%q", e.raw, e.str("answer"))
+	}
+	// the answer the model got is the one in the event
+	reqs := h.ai.Requests()
+	if len(reqs) != 2 {
+		t.Fatalf("model requests: %d", len(reqs))
+	}
+	if body, _ := json.Marshal(reqs[1]); !strings.Contains(string(body), "The code ran successfully.") {
+		t.Errorf("second request lacks the tool answer: %s", body)
+	}
+	// the extra body went to the model
+	if _, ok := reqs[0]["cache"]; !ok {
+		t.Errorf("extra_body not sent: %v", reqs[0])
+	}
+	// no save_lesson, no job tools, execute_jupyter offered
+	tools := toolNames(reqs[0])
+	for _, bad := range []string{"save_lesson", "start_jupyter_job", "jupyter_jobs", "report_api_bug"} {
+		if tools[bad] {
+			t.Errorf("tool %s offered in headless mode", bad)
+		}
+	}
+	for _, want := range []string{"execute_python", "execute_jupyter", "read_file", "grep", "list_files"} {
+		if !tools[want] {
+			t.Errorf("tool %s missing: %v", want, tools)
+		}
+	}
+	if !strings.Contains(systemPrompt(reqs[0]), "no window") && !strings.Contains(strings.ToLower(systemPrompt(reqs[0])), "headless") {
+		t.Errorf("system prompt is not the headless one: %.300s", systemPrompt(reqs[0]))
+	}
+	// state: messages without the system prompt, usage list
+	s := h.mustOK(h.call("state", map[string]any{"conversation": id}, nil))
+	var msgs []map[string]any
+	if err := json.Unmarshal(s["messages"], &msgs); err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 4 || msgs[0]["role"] != "user" || msgs[1]["role"] != "assistant" || msgs[2]["role"] != "tool" || msgs[3]["role"] != "assistant" {
+		t.Fatalf("messages: %v", msgs)
+	}
+	if string(s["usage"]) == "null" {
+		t.Errorf("usage must be a list: %s", s["usage"])
+	}
+	// run request recorded
+	if rq := h.runners[0].requests; len(rq) != 1 || rq[0].Target != "chemotion" {
+		t.Fatalf("runner requests: %+v", rq)
+	}
+}
+
+func toolNames(req map[string]any) map[string]bool {
+	out := map[string]bool{}
+	list, _ := req["tools"].([]any)
+	for _, t := range list {
+		fn, _ := t.(map[string]any)["function"].(map[string]any)
+		name, _ := fn["name"].(string)
+		out[name] = true
+	}
+	return out
+}
+
+func systemPrompt(req map[string]any) string {
+	msgs, _ := req["messages"].([]any)
+	if len(msgs) == 0 {
+		return ""
+	}
+	first, _ := msgs[0].(map[string]any)
+	s, _ := first["content"].(string)
+	return s
+}
+
+func TestRejectedCodeIsNotRun(t *testing.T) {
+	h := newHarness(t, exec("instance.delete_everything()"), fakeai.Turn{Content: "Understood."})
+	h.mustOK(h.start(nil, nil))
+	id, _ := h.newConversation()
+	r := h.mustOK(h.call("prompt", map[string]any{"conversation": id, "text": "x"}, func(e message) bool {
+		return false
+	}))
+	if strOf(r["answer"]) != "Understood." {
+		t.Fatalf("answer %s", r["answer"])
+	}
+	if len(h.runners[0].requests) != 0 {
+		t.Fatal("rejected code ran")
+	}
+	e := h.eventsOf("execution")[0]
+	if e.boolean("ran") || e.boolean("ok") || e.str("answer") != "Not run: code execution was not approved by the caller." {
+		t.Fatalf("event %v", e.raw)
+	}
+	if h.eventsOf("approve")[0].boolean("read_only") {
+		t.Error("delete code reported as read-only")
+	}
+}
+
+func TestFailedRunAnswer(t *testing.T) {
+	h := newHarness(t, exec("1/0"), fakeai.Turn{Content: "It failed."})
+	h.runnerFn = func(r *fakeRunner) {
+		r.run = func(req executorRequest) executorResult {
+			return executorResult{Error: "ZeroDivisionError: division by zero", Stdout: "partial"}
+		}
+	}
+	h.mustOK(h.start(nil, nil))
+	id, _ := h.newConversation()
+	h.mustOK(h.call("prompt", map[string]any{"conversation": id, "text": "x"}, func(message) bool { return true }))
+	e := h.eventsOf("execution")[0]
+	if !e.boolean("ran") || e.boolean("ok") || !strings.Contains(e.str("answer"), "ZeroDivisionError") || !strings.Contains(e.str("answer"), "Printed output:\npartial") {
+		t.Fatalf("event %v", e.raw)
+	}
+}
+
+func TestCancelWhileWaitingForApproval(t *testing.T) {
+	h := newHarness(t, exec("result = 1"))
+	h.mustOK(h.start(nil, nil))
+	id, _ := h.newConversation()
+	pid := h.send("prompt", map[string]any{"conversation": id, "text": "x"})
+	// wait for the approve event, then cancel instead of answering
+	var approve message
+	for {
+		m := h.next()
+		if m.has("event") {
+			h.events = append(h.events, m)
+			if m.str("event") == "approve" {
+				approve = m
+				break
+			}
+		}
+	}
+	cid := h.send("cancel", map[string]any{"conversation": id})
+	got := map[int]message{}
+	for len(got) < 2 {
+		m := h.next()
+		if m.has("event") {
+			h.events = append(h.events, m)
+			continue
+		}
+		got[m.num("id")] = m
+	}
+	if m := got[cid]; m.has("error") {
+		t.Fatalf("cancel answered with an error: %v", m.raw)
+	}
+	if m := got[pid]; m.errKind() != KindStopped {
+		t.Fatalf("prompt: %v", m.raw)
+	}
+	if approve.num("request") == 0 {
+		t.Fatal("no approve request id")
+	}
+	if len(h.runners[0].requests) != 0 {
+		t.Fatal("cancelled code ran")
+	}
+	// the conversation is usable again after a cancel
+	h.ai.ScriptNext(fakeai.Turn{Content: "back"})
+	r := h.mustOK(h.call("prompt", map[string]any{"conversation": id, "text": "again"}, nil))
+	if strOf(r["answer"]) != "back" {
+		t.Fatalf("answer after cancel: %s", r["answer"])
+	}
+	// the tool call that was open got an answer: the state has no dangling call
+	s := h.mustOK(h.call("state", map[string]any{"conversation": id}, nil))
+	if !strings.Contains(string(s["messages"]), "tool_call_id") {
+		t.Errorf("the open tool call was not answered: %s", s["messages"])
+	}
+}
+
+func TestAgentErrorKind(t *testing.T) {
+	h := newHarness(t, fakeai.Turn{Status: 500, Message: "boom"})
+	h.mustOK(h.start(nil, nil))
+	id, _ := h.newConversation()
+	m := h.call("prompt", map[string]any{"conversation": id, "text": "x"}, nil)
+	if m.errKind() != KindAgent || !strings.Contains(m.errMessage(), "boom") {
+		t.Fatalf("got %v", m.raw)
+	}
+}
+
+func TestPromptAttachmentChecks(t *testing.T) {
+	h := newHarness(t, fakeai.Turn{Content: "ok"})
+	h.mustOK(h.start(nil, nil))
+	id, _ := h.newConversation()
+	if m := h.call("prompt", map[string]any{"conversation": id, "text": "x", "attachments": []string{"rel.txt"}}, nil); m.errKind() != KindProtocol {
+		t.Fatalf("relative: %v", m.raw)
+	}
+	if m := h.call("prompt", map[string]any{"conversation": id, "text": "x", "attachments": []string{filepath.Join(t.TempDir(), "gone")}}, nil); m.errKind() != KindProtocol {
+		t.Fatalf("missing: %v", m.raw)
+	}
+	file := filepath.Join(t.TempDir(), "a.txt")
+	os.WriteFile(file, []byte("hi"), 0o644)
+	h.mustOK(h.call("prompt", map[string]any{"conversation": id, "text": "x", "attachments": []string{file}}, nil))
+	body, _ := json.Marshal(h.ai.Requests()[0])
+	if !strings.Contains(string(body), file) {
+		t.Errorf("the attachment is not in the request: %s", body)
+	}
+}
+
+func TestRunCodeInjectsVariables(t *testing.T) {
+	h := newHarness(t)
+	h.runnerFn = func(r *fakeRunner) {}
+	h.mustOK(h.start(nil, nil))
+	r := h.mustOK(h.call("run_code", map[string]any{"code": "result = variables['a']", "variables": map[string]any{"a": "é\"x", "n": 3}, "timeout_s": 42}, nil))
+	if !h.boolOf(r["ok"]) || string(r["result"]) != `{"n":1}` || strOf(r["stdout"]) != "hello\n" {
+		t.Fatalf("result %v", r)
+	}
+	rq := h.runners[0].requests[0]
+	if !strings.HasPrefix(rq.Code, "variables = __import__('json').loads(\"") || !strings.HasSuffix(rq.Code, "\nresult = variables['a']") ||
+		!strings.Contains(rq.Code, `\u00e9`) || rq.Target != "chemotion" {
+		t.Fatalf("code sent: %q", rq.Code)
+	}
+	if got := h.runners[0].timeouts; len(got) != 1 || got[0] != 42 {
+		t.Fatalf("timeout_s did not reach the runner: %v", got)
+	}
+	// without variables: an empty dict
+	h.mustOK(h.call("run_code", map[string]any{"code": "pass"}, nil))
+	if c := h.runners[0].requests[1].Code; !strings.Contains(c, "loads(\"null\") or {}") {
+		t.Fatalf("code sent: %q", c)
+	}
+}
+
+func (h *harness) boolOf(raw json.RawMessage) bool { var b bool; _ = json.Unmarshal(raw, &b); return b }
+
+func TestRunCodeFailureAndNull(t *testing.T) {
+	h := newHarness(t)
+	h.runnerFn = func(r *fakeRunner) {
+		r.run = func(req executorRequest) executorResult { return executorResult{Error: "NameError"} }
+	}
+	h.mustOK(h.start(nil, nil))
+	r := h.mustOK(h.call("run_code", map[string]any{"code": "boom"}, nil))
+	if h.boolOf(r["ok"]) || string(r["result"]) != "null" || strOf(r["error"]) != "NameError" {
+		t.Fatalf("result %v", r)
+	}
+}
+
+func TestCloseAndShutdown(t *testing.T) {
+	h := newHarness(t)
+	h.mustOK(h.start(nil, nil))
+	a, _ := h.newConversation()
+	b, _ := h.newConversation()
+	h.mustOK(h.call("close", map[string]any{"conversation": a}, nil))
+	if !h.runners[0].isClosed() || h.runners[1].isClosed() {
+		t.Fatal("close closed the wrong runtime")
+	}
+	if m := h.call("state", map[string]any{"conversation": a}, nil); m.errKind() != KindProtocol {
+		t.Fatalf("state of a closed conversation: %v", m.raw)
+	}
+	h.mustOK(h.call("run_code", map[string]any{"code": "pass"}, nil))
+	h.mustOK(h.call("shutdown", nil, nil))
+	if code := h.waitExit(); code != 0 {
+		t.Fatalf("exit code %d", code)
+	}
+	_ = b
+	if !h.runners[1].isClosed() || !h.runners[2].isClosed() || !h.runners[2].removed {
+		t.Fatal("shutdown left a runtime open")
+	}
+}
+
+func TestEndOfInputCancelsAndCleansUp(t *testing.T) {
+	h := newHarness(t, exec("result = 1"))
+	h.mustOK(h.start(nil, nil))
+	id, _ := h.newConversation()
+	pid := h.send("prompt", map[string]any{"conversation": id, "text": "x"})
+	for {
+		m := h.next()
+		if m.has("event") && m.str("event") == "approve" {
+			break
+		}
+	}
+	h.in.Close() // the wrapper died
+	done := make(chan int, 1)
+	go func() { done <- h.waitExit() }()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("exit %d", code)
+		}
+	case <-time.After(wait):
+		t.Fatal("no exit")
+	}
+	_ = pid
+	if !h.runners[0].isClosed() {
+		t.Fatal("the runtime was not closed")
+	}
+}
+
+func TestStateImagesBecomeNotes(t *testing.T) {
+	h := newHarness(t)
+	h.mustOK(h.start(nil, nil))
+	id, _ := h.newConversation()
+	s := h.mustOK(h.call("state", map[string]any{"conversation": id}, nil))
+	if string(s["messages"]) != "[]" {
+		t.Fatalf("messages of a new conversation: %s", s["messages"])
+	}
+}

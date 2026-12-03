@@ -89,6 +89,13 @@ mkdir -p "$PKG/share"
 echo "Building chem-assistent $VERSION ($ARCH) ..."
 (cd "$REPO/go" && CGO_ENABLED=1 CGO_CFLAGS="${CGO_CFLAGS:--Wno-deprecated-declarations}" \
   go build -trimpath -ldflags "-s -w -X main.Version=$VERSION" -o "$PKG/chem-assistent" ./cmd/chem-assistent)
+# The headless program (the Python package `chemassistent` starts it): no cgo, no GTK, a static binary.
+(cd "$REPO/go" && CGO_ENABLED=0 \
+  go build -trimpath -ldflags "-s -w -X main.Version=$VERSION" -o "$PKG/chem-assistent-headless" ./cmd/chem-assistent-headless)
+got="$("$PKG/chem-assistent-headless" --version)"
+if [[ "$got" != "$VERSION" ]]; then
+  echo "error: chem-assistent-headless --version says '$got', expected '$VERSION'" >&2; exit 1
+fi
 
 cp -r "$REPO/skills" "$PKG/skills"
 find "$PKG/skills" -name '__pycache__' -prune -exec rm -rf {} +
