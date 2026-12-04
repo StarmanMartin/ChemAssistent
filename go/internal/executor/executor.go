@@ -307,6 +307,20 @@ func (e *Executor) release() string {
 	return apiversions.InstalledTag(workspace)
 }
 
+// ReleaseDir is chemotion_api's folder on the Jupyter server for this conversation (as
+// kernel.Runtime.ReleaseDir: "~/…"); "" when no release is chosen.
+func (e *Executor) ReleaseDir() string {
+	tag := e.release()
+	if tag == "" {
+		return ""
+	}
+	root := e.opts.Root
+	if root == "" {
+		root = kernel.DefaultRoot
+	}
+	return strings.TrimRight(root, "/") + "/" + tag
+}
+
 // ChemotionNotebook is the notebook of the Chemotion kernel's session, below the conversation's
 // jobs/ folder (never synced, so the exchange folder stays clean).
 func (e *Executor) chemotionNotebook() string {

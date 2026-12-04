@@ -71,6 +71,8 @@ type Extras struct {
 	Usage map[string]any // token usage so far (agent.UsageTotal keys), nil = unknown
 	// Subagents are the records of the subagents (G14); their cards are in Cards with Subagent set.
 	Subagents []notebook.SubagentRecord
+	// Setup (G15) are the values of the notebook's setup cell; nil keeps those of the existing file.
+	Setup *notebook.Setup
 }
 
 // Extension of a conversation file, and the marker that says the old JSON files were converted.
@@ -145,8 +147,14 @@ func SaveWith(id, title, model string, messages any, roots []string, agent, sess
 	migrate()
 	file := path(id)
 	created := nowSeconds()
-	if old := readDoc(file); old != nil && old.Created > 0 {
-		created = old.Created
+	setup := extras.Setup
+	if old := readDoc(file); old != nil {
+		if old.Created > 0 {
+			created = old.Created
+		}
+		if setup == nil {
+			setup = old.Setup
+		}
 	}
 	var list []json.RawMessage
 	if messages != nil {
@@ -160,7 +168,7 @@ func SaveWith(id, title, model string, messages any, roots []string, agent, sess
 	}
 	doc := &notebook.Doc{ID: name(id), Title: shorten(strings.Join(strings.Fields(title), " ")), Model: model,
 		Agent: agent, Session: session, Created: created, Updated: nowSeconds(), Roots: roots, Messages: list,
-		Cards: extras.Cards, Notes: extras.Notes, Usage: extras.Usage, Subagents: extras.Subagents}
+		Cards: extras.Cards, Notes: extras.Notes, Usage: extras.Usage, Subagents: extras.Subagents, Setup: setup}
 	data, err := notebook.Marshal(doc)
 	if err != nil {
 		return nil, err

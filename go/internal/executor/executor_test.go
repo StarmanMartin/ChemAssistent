@@ -511,3 +511,16 @@ func TestNoOsExecInTheNonTestFiles(t *testing.T) {
 		}
 	}
 }
+
+// G15: the release folder the notebook's setup cell puts on sys.path (kernel.Runtime.ReleaseDir).
+func TestReleaseDir(t *testing.T) {
+	if got := (&Executor{opts: Options{Tag: "v402.0.1"}}).ReleaseDir(); got != "~/.chemassistent/chemotionapi/v402.0.1" {
+		t.Errorf("default root: %q", got)
+	}
+	if got := (&Executor{opts: Options{Tag: "v402.0.1", Root: "/srv/api/"}}).ReleaseDir(); got != "/srv/api/v402.0.1" {
+		t.Errorf("own root: %q", got)
+	}
+	if got := (&Executor{opts: Options{Workspace: t.TempDir()}}).ReleaseDir(); got != "" {
+		t.Errorf("no release: %q", got)
+	}
+}
