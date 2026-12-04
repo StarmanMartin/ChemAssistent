@@ -53,3 +53,29 @@ func TestSkillLinesNeedSkills(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+func TestSubagentPrompts(t *testing.T) {
+	setLessons(t, "", false)
+	base := SystemPrompt(opts(false))
+	o := opts(false)
+	o.Subagents = true
+	main := SystemPrompt(o)
+	if !strings.Contains(main, "`delegate_task`") || strings.Contains(base, "delegate_task") {
+		t.Error("the main assistant's paragraph only with Subagents")
+	}
+	o = opts(false)
+	o.SubagentIndex, o.SubagentTask = 2, "count the samples"
+	child := SystemPrompt(o)
+	for _, want := range []string{"You are subagent 2", "Your task: count the samples", "cannot delegate"} {
+		if !strings.Contains(child, want) {
+			t.Errorf("child prompt lacks %q", want)
+		}
+	}
+	if strings.Contains(child, "`save_lesson`") || strings.Contains(child, "delegate_task") {
+		t.Error("a child is told neither to save lessons nor to delegate")
+	}
+	// Same Jupyter/workspace parts: the child's prompt starts like the main one.
+	if !strings.HasPrefix(child, base[:2000]) {
+		t.Error("child prompt shares the main prompt's start")
+	}
+}

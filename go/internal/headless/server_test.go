@@ -2,6 +2,7 @@ package headless
 
 import (
 	"encoding/json"
+	"fmt"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/paths"
 	"os"
 	"path/filepath"
@@ -541,4 +542,178 @@ func TestStartCheckOnly(t *testing.T) {
 		t.Fatalf("check_only installed: %+v", h.installs)
 	}
 	h.mustOK(h.start(nil, nil))
+}
+
+// ---- G14: subagents ----------------------------------------------------------------------------
+
+func delegates(tasks ...string) fakeai.Turn {
+	var calls []fakeai.Call
+	for i, task := range tasks {
+		calls = append(calls, fakeai.Call{Name: "delegate_task", ID: fmt.Sprintf("d%d", i+1), Arguments: map[string]any{"task": task}})
+	}
+	return fakeai.Turn{ToolCalls: calls}
+}
+
+func TestSubagentEventsAndApprovalFields(t *testing.T) {
+	h := newHarness(t,
+		delegates("count things"),                            // parent
+		exec("result = instance.get_root_collection()"),      // the child runs code
+		fakeai.Turn{Content: "There are 3 things."},          // the child's answer
+		fakeai.Turn{Content: "The subagent found 3 things."}) // the parent's answer
+	h.mustOK(h.start(nil, nil))
+	id, _ := h.newConversation()
+	r := h.mustOK(h.call("prompt", map[string]any{"conversation": id, "text": "go"}, func(e message) bool { return true }))
+	if strOf(r["answer"]) != "The subagent found 3 things." {
+		t.Fatalf("answer %s", r["answer"])
+	}
+	// delegate_task offered; the child's request has no delegate_task and a child prompt
+	reqs := h.ai.Requests()
+	if !toolNames(reqs[0])["delegate_task"] || toolNames(reqs[1])["delegate_task"] {
+		t.Fatalf("tools: parent %v child %v", toolNames(reqs[0]), toolNames(reqs[1]))
+	}
+	if !strings.Contains(systemPrompt(reqs[0]), "delegate_task") || !strings.Contains(systemPrompt(reqs[1]), "You are subagent 1") ||
+		!strings.Contains(systemPrompt(reqs[1]), "Your task: count things") {
+		t.Fatalf("prompts: %.200s / %.200s", systemPrompt(reqs[0]), systemPrompt(reqs[1]))
+	}
+	subs := h.eventsOf("subagent")
+	if len(subs) != 2 || subs[0].str("state") != "running" || subs[1].str("state") != "done" ||
+		subs[1].str("answer") != "There are 3 things." || subs[0].str("id") != "d1" || subs[0].num("index") != 1 ||
+		subs[0].str("task") != "count things" || subs[0].str("conversation") != id {
+		t.Fatalf("subagent events: %v", subs)
+	}
+	var sub struct {
+		ID    string
+		Index int
+		Task  string
+	}
+	for _, name := range []string{"approve", "execution"} {
+		evs := h.eventsOf(name)
+		if len(evs) != 1 {
+			t.Fatalf("%s events: %d", name, len(evs))
+		}
+		evs[0].into("subagent", &sub)
+		if sub.ID != "d1" || sub.Index != 1 || sub.Task != "count things" {
+			t.Fatalf("%s subagent field: %+v", name, sub)
+		}
+	}
+	// state is the parent's messages: user, assistant (delegate call), tool, assistant
+	s := h.mustOK(h.call("state", map[string]any{"conversation": id}, nil))
+	var msgs []map[string]any
+	_ = json.Unmarshal(s["messages"], &msgs)
+	if len(msgs) != 4 || !strings.HasPrefix(fmt.Sprint(msgs[2]["content"]), "Subagent 1 finished.") {
+		t.Fatalf("state: %v", msgs)
+	}
+	var usage []map[string]any
+	_ = json.Unmarshal(s["usage"], &usage)
+	if len(usage) != 4 || usage[1]["subagent"] == nil {
+		t.Fatalf("usage should hold the child's completions: %v", usage)
+	}
+}
+
+func TestMainAgentApprovalHasNullSubagent(t *testing.T) {
+	h := newHarness(t, exec("result = 1"), fakeai.Turn{Content: "ok"})
+	h.mustOK(h.start(nil, nil))
+	id, _ := h.newConversation()
+	h.mustOK(h.call("prompt", map[string]any{"conversation": id, "text": "go"}, func(e message) bool { return true }))
+	for _, name := range []string{"approve", "execution"} {
+		evs := h.eventsOf(name)
+		if len(evs) != 1 || !evs[0].has("subagent") || string(evs[0].raw["subagent"]) != "null" {
+			t.Fatalf("%s: %v", name, evs)
+		}
+	}
+}
+
+func TestSubagentsOffByParameter(t *testing.T) {
+	h := newHarness(t, fakeai.Turn{Content: "plain"})
+	h.mustOK(h.start(nil, nil))
+	r := h.mustOK(h.call("new_conversation", map[string]any{"subagents": false}, nil))
+	var id string
+	_ = json.Unmarshal(r["conversation"], &id)
+	h.mustOK(h.call("prompt", map[string]any{"conversation": id, "text": "go"}, nil))
+	req := h.ai.Requests()[0]
+	if toolNames(req)["delegate_task"] || strings.Contains(systemPrompt(req), "delegate_task") {
+		t.Fatal("subagents:false must not offer delegate_task")
+	}
+}
+
+// Two subagents wait for approval at the same time: both approve events arrive before either is answered.
+func TestTwoSubagentsAskAtOnce(t *testing.T) {
+	h := newHarness(t,
+		delegates("first", "second"),
+		exec("result = 1"), exec("result = 2"), // each child's first request (both before any approval)
+		fakeai.Turn{Content: "child done"}, fakeai.Turn{Content: "child done"},
+		fakeai.Turn{Content: "both done"})
+	h.mustOK(h.start(nil, nil))
+	id, _ := h.newConversation()
+	rid := h.send("prompt", map[string]any{"conversation": id, "text": "go"})
+	var pending []message
+	for len(pending) < 2 {
+		m := h.next()
+		if m.has("event") {
+			h.events = append(h.events, m)
+			if m.str("event") == "approve" {
+				pending = append(pending, m)
+			}
+			continue
+		}
+		t.Fatalf("response before both approvals: %v", m.raw)
+	}
+	seen := map[string]int{}
+	for _, m := range pending {
+		var sub struct{ ID string }
+		m.into("subagent", &sub)
+		seen[sub.ID]++
+	}
+	if seen["d1"] != 1 || seen["d2"] != 1 {
+		t.Fatalf("approvals from %v", seen)
+	}
+	if m, n := pending[0].num("request"), pending[1].num("request"); m == n {
+		t.Fatalf("request ids must differ: %d", m)
+	}
+	for _, m := range pending {
+		h.answer(m.num("request"), true)
+	}
+	resp := h.response(rid, func(message) bool { return true })
+	if strOf(h.mustOK(resp)["answer"]) != "both done" {
+		t.Fatalf("response %v", resp.raw)
+	}
+	if n := len(h.eventsOf("subagent")); n != 4 {
+		t.Fatalf("subagent events: %d", n)
+	}
+}
+
+func TestCancelEndsSubagentsWaitingForApproval(t *testing.T) {
+	h := newHarness(t, delegates("one"), exec("result = 1"))
+	h.mustOK(h.start(nil, nil))
+	id, _ := h.newConversation()
+	rid := h.send("prompt", map[string]any{"conversation": id, "text": "go"})
+	for { // wait for the approval request of the child
+		m := h.next()
+		if m.has("event") {
+			h.events = append(h.events, m)
+			if m.str("event") == "approve" {
+				break
+			}
+		}
+	}
+	h.send("cancel", map[string]any{"conversation": id})
+	var got message
+	for {
+		m := h.next()
+		if m.has("event") {
+			h.events = append(h.events, m)
+			continue
+		}
+		if m.num("id") == rid {
+			got = m
+			break
+		}
+	}
+	if got.errKind() != KindStopped {
+		t.Fatalf("response %v", got.raw)
+	}
+	subs := h.eventsOf("subagent")
+	if len(subs) != 2 || subs[1].str("state") != "stopped" {
+		t.Fatalf("subagent events: %v", subs)
+	}
 }

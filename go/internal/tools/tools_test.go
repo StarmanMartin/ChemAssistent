@@ -3,6 +3,7 @@ package tools
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -211,5 +212,35 @@ func TestIndentJSONKeepsTheModelsKeyOrder(t *testing.T) {
 	want := "{\n  \"z\": 1,\n  \"a\": {\n    \"y\": [\n      1,\n      2\n    ],\n    \"b\": \"ü\"\n  }\n}"
 	if got != want {
 		t.Errorf("%q", got)
+	}
+}
+
+func TestDelegateTaskTool(t *testing.T) {
+	names := func(o Options) []string {
+		var out []string
+		for _, tool := range BuildTools(o) {
+			out = append(out, ToolName(tool))
+		}
+		return out
+	}
+	off := names(Options{Mode: "off", Jupyter: true, Vision: true})
+	for _, n := range off {
+		if n == "delegate_task" {
+			t.Fatal("delegate_task is off by default")
+		}
+	}
+	on := names(Options{Mode: "off", Jupyter: true, Vision: true, Subagents: true})
+	// after the execute/job tools, before the file tools
+	want := []string{"execute_python", "execute_jupyter", "start_jupyter_job", "jupyter_jobs", "delegate_task", "read_file"}
+	if !reflect.DeepEqual(on[:6], want) {
+		t.Fatalf("order %v", on)
+	}
+	child := names(Options{Mode: "off", Jupyter: true, Vision: true, Subagents: true, Subagent: true})
+	if !reflect.DeepEqual(child, off[:len(off)-1]) { // minus save_lesson
+		t.Fatalf("child %v, main without delegate %v", child, off)
+	}
+	tool := DelegateTaskTool()["function"].(obj)["parameters"].(obj)
+	if !reflect.DeepEqual(tool["required"], []string{"task"}) {
+		t.Fatalf("required %v", tool["required"])
 	}
 }

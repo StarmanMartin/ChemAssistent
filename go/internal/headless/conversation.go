@@ -49,7 +49,12 @@ type conversation struct {
 type newConversationParams struct {
 	ExtraBody    map[string]any `json:"extra_body"`
 	ReportOrigin string         `json:"report_origin"`
+	// Subagents (G14): the model may use delegate_task; default true. false = no subagents.
+	Subagents *bool `json:"subagents"`
 }
+
+// MaxSubagents is how many subagents run at once in a headless conversation.
+const MaxSubagents = 3
 
 func (s *Server) newConversation(raw json.RawMessage) (any, *failure) {
 	sess, f := s.session()
@@ -87,12 +92,24 @@ func (s *Server) newConversation(raw json.RawMessage) (any, *failure) {
 	if sess.jupyter {
 		agentExchange, skills = exchange, sess.skillsDir
 	}
-	prompt := prompts.SystemPrompt(prompts.Options{Workspace: sess.workspace, Jupyter: sess.jupyter, Exchange: agentExchange,
-		SkillsDir: skills, Developer: cfg.DeveloperMode, Headless: true})
+	subagents := p.Subagents == nil || *p.Subagents
+	promptOptions := prompts.Options{Workspace: sess.workspace, Jupyter: sess.jupyter, Exchange: agentExchange,
+		SkillsDir: skills, Developer: cfg.DeveloperMode, Headless: true}
+	childOptions := promptOptions
+	promptOptions.Subagents = subagents
+	prompt := prompts.SystemPrompt(promptOptions)
 	opts := agent.Options{
 		URL: cfg.AIURL, Token: cfg.AIToken, Model: cfg.AIModel, SystemPrompt: prompt, Execute: c,
 		OnEvent: c.onEvent, Exchange: agentExchange, Headless: true, Workspace: sess.workspace, SkillsDir: skills,
 		Developer: cfg.DeveloperMode, ExtraBody: p.ExtraBody, ReportOrigin: p.ReportOrigin,
+	}
+	if subagents {
+		opts.MaxSubagents = MaxSubagents
+		opts.SubagentPrompt = func(sub agent.Subagent) string {
+			o := childOptions
+			o.SubagentIndex, o.SubagentTask = sub.Index, sub.Task
+			return prompts.SystemPrompt(o)
+		}
 	}
 	if cfg.DeveloperMode {
 		opts.ReportAPIBug = func(args map[string]any, origin string) string {
@@ -122,7 +139,34 @@ func (c *conversation) onEvent(kind string, data any) {
 		c.mu.Unlock()
 	case "warning", "status":
 		c.srv.w.event(kind, map[string]any{"text": fmt.Sprint(data), "conversation": c.id})
+	case agent.EventSubagentStart:
+		if sub, ok := data.(agent.Subagent); ok {
+			c.subagentEvent(sub, "running", "", "")
+		}
+	case agent.EventSubagentEnd:
+		if r, ok := data.(agent.SubagentResult); ok {
+			state := map[string]string{"done": "done", "error": "failed"}[r.Outcome]
+			if state == "" {
+				state = "stopped"
+			}
+			c.subagentEvent(r.Sub, state, r.Answer, r.Error)
+		}
 	}
+}
+
+// subagentEvent sends a `subagent` event (G14).
+func (c *conversation) subagentEvent(sub agent.Subagent, state, answer, errText string) {
+	c.srv.w.event("subagent", map[string]any{"conversation": c.id, "id": sub.ID, "index": sub.Index, "task": sub.Task,
+		"state": state, "answer": answer, "error": errText})
+}
+
+// subagentField is the "subagent" member of approve and execution events: the call's subagent or null.
+func subagentField(ctx context.Context) any {
+	_, sub := agent.CallFrom(ctx)
+	if sub == nil {
+		return nil
+	}
+	return map[string]any{"id": sub.ID, "index": sub.Index, "task": sub.Task}
 }
 
 // cancel ends the running prompt (and rejects the code waiting for approval).
@@ -231,7 +275,8 @@ func (c *conversation) Execute(ctx context.Context, purpose, code, target, tool 
 		answer = HeadlessAnswer(req, res)
 	}
 	c.srv.w.event("execution", map[string]any{"conversation": c.id, "target": target, "purpose": purpose, "code": code,
-		"seconds": time.Since(started).Seconds(), "ran": ran, "ok": ok, "answer": answer})
+		"seconds": time.Since(started).Seconds(), "ran": ran, "ok": ok, "answer": answer,
+		"subagent": subagentField(ctx)})
 	return answer
 }
 
@@ -269,7 +314,7 @@ func (c *conversation) approve(ctx context.Context, req executor.Request) bool {
 		s.mu.Unlock()
 	}()
 	s.w.event("approve", map[string]any{"request": id, "conversation": c.id, "purpose": req.Purpose, "code": req.Code,
-		"target": req.Target, "read_only": readOnly})
+		"target": req.Target, "read_only": readOnly, "subagent": subagentField(ctx)})
 	select {
 	case ok := <-answers:
 		return ok
