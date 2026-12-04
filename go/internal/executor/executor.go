@@ -185,7 +185,7 @@ func (e *Executor) Execute(ctx context.Context, purpose, code, target, tool stri
 	return AnswerText(req, e.Run(ctx, req))
 }
 
-// Run runs a decided request and returns what it produced (for the result panel; AnswerText turns
+// Run runs a decided request and returns what it produced (for the card; AnswerText turns
 // it into the model's text). It never returns an error: a failure is a Result.
 func (e *Executor) Run(ctx context.Context, req Request) Result {
 	cfg := e.cfg

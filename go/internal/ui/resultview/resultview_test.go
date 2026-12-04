@@ -111,7 +111,7 @@ func TestClipAndConstants(t *testing.T) {
 	if f.Constants.Columns != MaxTableColumns || f.Constants.Cell != MaxCellChars || f.Constants.Image != MaxImageWidth {
 		t.Errorf("constants differ: %+v", f.Constants)
 	}
-	if f.Constants.Tabs != app.MaxResultTabs || !reflect.DeepEqual(f.Constants.Sections, app.LinkSections) {
+	if !reflect.DeepEqual(f.Constants.Sections, app.LinkSections) {
 		t.Errorf("app constants differ: %+v", f.Constants)
 	}
 }

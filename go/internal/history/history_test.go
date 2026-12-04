@@ -125,13 +125,15 @@ func TestBrokenFilesAreSkipped(t *testing.T) {
 func TestLoadNeedsAMessageList(t *testing.T) {
 	stateDir(t)
 	_ = os.MkdirAll(paths.HistoryDir(), 0o700)
-	for name, text := range map[string]string{"a": `[]`, "b": `{"title": "x"}`, "c": `{"messages": null}`, "d": `{"messages": {}}`} {
+	files := map[string]string{"a": `[]`, "b": `{"title": "x"}`, "c": `{"messages": null}`, "d": `{"messages": {}}`, "ok": `{"messages": []}`}
+	for name, text := range files { // old JSON files are converted on first use
 		_ = os.WriteFile(filepath.Join(paths.HistoryDir(), name+".json"), []byte(text), 0o600)
+	}
+	for _, name := range []string{"a", "b", "c", "d"} {
 		if Load(name) != nil {
 			t.Errorf("%s loaded", name)
 		}
 	}
-	_ = os.WriteFile(filepath.Join(paths.HistoryDir(), "ok.json"), []byte(`{"messages": []}`), 0o600)
 	if got := Load("ok"); got == nil || got.Agent != "api" {
 		t.Errorf("%+v", got)
 	}
@@ -197,7 +199,7 @@ func TestClearCountsAndRemovesEverything(t *testing.T) {
 
 func TestIDsCannotLeaveTheDirectory(t *testing.T) {
 	stateDir(t)
-	if filepath.Base(path("../evil")) != "evil.json" {
+	if filepath.Base(path("../evil")) != "evil.ipynb" {
 		t.Error(path("../evil"))
 	}
 	if filepath.Dir(path("a/b")) != paths.HistoryDir() {
@@ -263,7 +265,7 @@ func TestFilesArePrivate(t *testing.T) {
 		t.Errorf("mode %o", info.Mode().Perm())
 	}
 	raw, _ := os.ReadFile(path(id))
-	if !json.Valid(raw) || !strings.HasSuffix(string(raw), "}\n") || !strings.Contains(string(raw), "\n  \"title\": ") {
+	if !json.Valid(raw) || !strings.HasSuffix(string(raw), "}\n") || !strings.Contains(string(raw), "\n   \"title\": ") {
 		t.Errorf("format: %s", raw)
 	}
 	if _, err := os.Stat(path(id) + ".tmp"); err == nil {

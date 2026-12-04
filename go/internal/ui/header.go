@@ -7,6 +7,7 @@ import (
 
 	"github.com/StarmanMartin/ChemAssistent/go/internal/app"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/config"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/resultview"
 )
 
 // RunModeIcons is the header icon for each auto-run mode (config.AutoRunModes).
@@ -20,12 +21,16 @@ type headerActions struct {
 	SetModel                                   func(model string)
 	ReloadModels                               func()
 	CancelJob                                  func(id string)
+	models                                     func(conv *app.Conversation) app.ModelsView
 	BeginMove                                  func(button uint, rootX, rootY int, ts uint32)
 	ToggleMaximize                             func()
+	// Active is the conversation the header shows (the selected tab); nil = none.
+	Active func() *app.Conversation
 }
 
-// header is the conversation page's header bar: icon, title, model button, then (right to left) close,
-// minimize, settings, new conversation, run mode, [dock zone toggles], jobs.
+// header is the main window's header bar, shared by all tabs: icon, title, model button, then (right to
+// left) close, minimize, settings, new tab, run mode, [dock zone toggles], links, jobs. Model, run mode,
+// links and jobs belong to the selected tab's conversation: bind() shows another one's.
 type header struct {
 	handle *gtk.EventBox // the window has no title bar: drag it by the header
 	box    *gtk.Box
@@ -43,13 +48,17 @@ type header struct {
 
 	jobsBtn   *gtk.MenuButton
 	jobsLabel *gtk.Label
-	jobsConv  *app.Conversation
-	// ZoneSlot is where round 3 packs the dock's four zone toggle buttons (left of the run-mode button).
+
+	linksBtn   *gtk.MenuButton
+	linksLabel *gtk.Label
+	linksPop   *gtk.Popover
+	links      *linksBox // the popover's content now
+	// ZoneSlot is where the dock's zone toggle buttons go (left of the run-mode button).
 	ZoneSlot *gtk.Box
 }
 
-func newHeader(conv *app.Conversation, act headerActions) *header {
-	h := &header{act: act, jobsConv: conv}
+func newHeader(act headerActions) *header {
+	h := &header{act: act}
 	h.box = newBox(gtk.ORIENTATION_HORIZONTAL, 8)
 	addClass(h.box, "assistant-header")
 	h.handle, _ = gtk.EventBoxNew()
@@ -75,18 +84,31 @@ func newHeader(conv *app.Conversation, act headerActions) *header {
 		}
 	}
 	h.box.PackStart(newLabel("ChemAssistent", "assistant-title", false, false), false, false, 0)
-	h.box.PackStart(h.buildModelButton(conv), false, false, 0)
-	h.box.PackEnd(iconButton("window-close-symbolic", "End the conversation and close", act.Close), false, false, 0)
+	h.box.PackStart(h.buildModelButton(), false, false, 0)
+	h.box.PackEnd(iconButton("window-close-symbolic", "Close the window (the conversations are saved)", act.Close), false, false, 0)
 	h.box.PackEnd(iconButton("window-minimize-symbolic", "Minimize (the Chemotion icon brings it back)", act.Minimize), false, false, 0)
 	h.box.PackEnd(iconButton("emblem-system-symbolic", "Settings", act.Settings), false, false, 0)
-	h.box.PackEnd(iconButton("document-new-symbolic", "New conversation", act.NewConversation), false, false, 0)
+	h.box.PackEnd(iconButton("list-add-symbolic", "New conversation (a new tab)", act.NewConversation), false, false, 0)
 	h.runMode, _ = gtk.MenuButtonNew()
 	h.runMode.SetRelief(gtk.RELIEF_NONE)
 	h.box.PackEnd(h.runMode, false, false, 0)
 	h.ZoneSlot = newBox(gtk.ORIENTATION_HORIZONTAL, 0)
 	h.box.PackEnd(h.ZoneSlot, false, false, 0)
+	h.box.PackEnd(h.buildLinksButton(), false, false, 0)
 	h.box.PackEnd(h.buildJobsButton(), false, false, 0)
 	return h
+}
+
+// bind shows conv's model, run mode, jobs and links (the selected tab changed); nil clears them.
+func (h *header) bind(conv *app.Conversation, links *linksBox) {
+	h.setLinks(links)
+	if conv == nil {
+		return
+	}
+	h.modelLabel.SetText(conv.ModelLabel(conv.Model()))
+	h.setModels(h.act.models(conv))
+	h.setRunMode(conv.AutoRun())
+	h.setJobs(conv.JobsMenu())
 }
 
 // --- auto-run mode -------------------------------------------------------------------------------
@@ -111,12 +133,12 @@ func (h *header) setRunMode(mode string) {
 
 // --- model ---------------------------------------------------------------------------------------
 
-func (h *header) buildModelButton(conv *app.Conversation) *gtk.MenuButton {
+func (h *header) buildModelButton() *gtk.MenuButton {
 	btn, _ := gtk.MenuButtonNew()
 	btn.SetRelief(gtk.RELIEF_NONE)
 	btn.SetTooltipText("Model for this conversation")
 	box := newBox(gtk.ORIENTATION_HORIZONTAL, 4)
-	h.modelLabel = newLabel(conv.ModelLabel(conv.Model()), "dim", false, false)
+	h.modelLabel = newLabel("", "dim", false, false)
 	box.PackStart(h.modelLabel, false, false, 0)
 	box.PackStart(icon("pan-down-symbolic"), false, false, 0)
 	btn.Add(box)
@@ -144,7 +166,7 @@ func (h *header) buildModelButton(conv *app.Conversation) *gtk.MenuButton {
 	h.popover.Connect("show", func() { h.models.Prepare(btn) })
 	btn.SetPopover(h.popover)
 	h.modelButton = btn
-	h.models.SetModels(nil, conv.Model())
+	h.models.SetModels(nil, "")
 	return btn
 }
 
@@ -176,8 +198,8 @@ func (h *header) buildJobsButton() *gtk.MenuButton {
 		if p, err := h.jobsBtn.GetParent(); err != nil || p == nil {
 			return false // the header is gone
 		}
-		if !h.jobsBtn.GetActive() { // not while the menu is open
-			h.setJobs(h.jobsConv.JobsMenu())
+		if conv := h.act.Active(); conv != nil && !h.jobsBtn.GetActive() { // not while the menu is open
+			h.setJobs(conv.JobsMenu())
 		}
 		return true
 	})
@@ -206,4 +228,43 @@ func (h *header) setJobs(m app.JobsMenu) {
 	if len(rows) > 0 {
 		MenuPopover(h.jobsBtn, rows)
 	}
+}
+
+// --- links ---------------------------------------------------------------------------------------
+
+func (h *header) buildLinksButton() *gtk.MenuButton {
+	btn, _ := gtk.MenuButtonNew()
+	btn.SetRelief(gtk.RELIEF_NONE)
+	btn.SetTooltipText(resultview.LinksTooltip)
+	box := newBox(gtk.ORIENTATION_HORIZONTAL, 4)
+	box.PackStart(icon("web-browser-symbolic"), false, false, 0)
+	h.linksLabel = newLabel(resultview.LinksLabel(0), "dim", false, false)
+	box.PackStart(h.linksLabel, false, false, 0)
+	btn.Add(box)
+	box.ShowAll()
+	btn.SetNoShowAll(true) // shown with the first link
+	h.linksPop, _ = gtk.PopoverNew(btn)
+	addClass(h.linksPop, "links-popover")
+	btn.SetPopover(h.linksPop)
+	h.linksBtn = btn
+	return btn
+}
+
+// setLinks shows links (the selected tab's collection) in the popover; nil or empty hides the button.
+func (h *header) setLinks(l *linksBox) {
+	if h.links != l {
+		if h.links != nil {
+			h.linksPop.Remove(h.links.Widget())
+		}
+		h.links = l
+		if l != nil {
+			h.linksPop.Add(l.Widget())
+		}
+	}
+	n := 0
+	if l != nil {
+		n = l.Count()
+	}
+	h.linksLabel.SetText(resultview.LinksLabel(n))
+	h.linksBtn.SetVisible(n > 0)
 }

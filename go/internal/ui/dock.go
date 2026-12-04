@@ -19,13 +19,13 @@ const (
 )
 
 // paneSizes: which layout size each pane's handle sets.
-var paneSizes = map[string]string{"outer": "bottom", "top": "left", "inner": "right"}
+var paneSizes = map[string]string{"outer": "bottom", "top": "left"}
 
 // ZoneTitles and ZoneIcons (Adwaita symbolic icons).
 var (
-	ZoneTitles = map[string]string{"left": "Left", "center": "Center", "right": "Right", "bottom": "Bottom"}
+	ZoneTitles = map[string]string{"left": "Left", "center": "Center", "bottom": "Bottom"}
 	ZoneIcons  = map[string]string{"left": "sidebar-show-symbolic", "center": "view-dual-symbolic",
-		"right": "sidebar-show-right-symbolic", "bottom": "go-bottom-symbolic"}
+		"bottom": "go-bottom-symbolic"}
 )
 
 // dockPanel is one docked panel: its widget and the tab label shown in a zone.
@@ -36,8 +36,8 @@ type dockPanel struct {
 	label  *gtk.EventBox
 }
 
-// Dock is dock.py's Dock: the four zones (left, center, right, bottom), each a Notebook, in nested panes:
-// outer = top | bottom zone, top = left zone | inner, inner = center zone | right zone. All notebooks share
+// Dock is dock.py's Dock: the three zones (left, center, bottom), each a Notebook, in nested panes:
+// outer = top | bottom zone, top = left zone | center zone. All notebooks share
 // one tab group, so a tab can be dragged into another zone; the tab's right click (or Menu key) popover
 // offers "Move to …". A zone without a panel or hidden by the user is not shown; the panes give its room
 // to the neighbours. docklayout does the bookkeeping (what a layout is, sizes <-> pane positions); the Dock
@@ -63,7 +63,6 @@ type Dock struct {
 	zones   map[string]*gtk.Notebook
 	outer   *gtk.Paned
 	top     *gtk.Paned
-	inner   *gtk.Paned
 	panes   map[string]*gtk.Paned
 	buttons map[string]*gtk.ToggleButton
 }
@@ -94,8 +93,7 @@ func NewDock(layout docklayout.Layout, onChange func(docklayout.Layout)) (*Dock,
 	}
 	d.outer, _ = gtk.PanedNew(gtk.ORIENTATION_VERTICAL)
 	d.top, _ = gtk.PanedNew(gtk.ORIENTATION_HORIZONTAL)
-	d.inner, _ = gtk.PanedNew(gtk.ORIENTATION_HORIZONTAL)
-	d.panes = map[string]*gtk.Paned{"outer": d.outer, "top": d.top, "inner": d.inner}
+	d.panes = map[string]*gtk.Paned{"outer": d.outer, "top": d.top}
 	for name, pane := range d.panes {
 		name, pane := name, pane
 		pane.SetWideHandle(true)
@@ -105,9 +103,7 @@ func NewDock(layout docklayout.Layout, onChange func(docklayout.Layout)) (*Dock,
 	d.outer.Pack1(d.top, true, true)
 	d.outer.Pack2(d.zones["bottom"], false, true)
 	d.top.Pack1(d.zones["left"], false, true)
-	d.top.Pack2(d.inner, true, true)
-	d.inner.Pack1(d.zones["center"], true, true)
-	d.inner.Pack2(d.zones["right"], false, true)
+	d.top.Pack2(d.zones["center"], true, true)
 	d.PackStart(d.outer, true, true, 0)
 
 	for _, zone := range docklayout.Zones {
@@ -276,9 +272,9 @@ func (d *Dock) SetZoneVisible(zone string, visible bool) bool {
 // ZoneVisible reports whether the zone is on screen.
 func (d *Dock) ZoneVisible(zone string) bool { return d.shown(zone, d.layout.Hidden) }
 
-// ToggleButtons are the four zone buttons (left, center, right, bottom) for the header.
+// ToggleButtons are the three zone buttons (left, center, bottom) for the header.
 func (d *Dock) ToggleButtons() []*gtk.ToggleButton {
-	out := make([]*gtk.ToggleButton, 0, 4)
+	out := make([]*gtk.ToggleButton, 0, 3)
 	for _, zone := range docklayout.Zones {
 		out = append(out, d.buttons[zone])
 	}
@@ -486,7 +482,10 @@ func (d *Dock) updateVisibility() {
 	for _, zone := range docklayout.Zones {
 		shown[zone] = d.shown(zone, d.layout.Hidden)
 	}
+	ids := d.readZones()
 	for zone, nb := range d.zones {
+		// The conversations bring their own tab row: the panel's tab is hidden while it is alone in its zone.
+		nb.SetShowTabs(!(len(ids[zone]) == 1 && ids[zone][0] == PanelConversation && !d.dragging))
 		if d.dragging && nb.GetNPages() == 0 {
 			nb.SetSizeRequest(DropTargetSize, DropTargetSize)
 		} else {
@@ -494,8 +493,7 @@ func (d *Dock) updateVisibility() {
 		}
 		nb.SetVisible(shown[zone])
 	}
-	d.inner.SetVisible(shown["center"] || shown["right"])
-	d.top.SetVisible(shown["left"] || d.inner.GetVisible())
+	d.top.SetVisible(shown["left"] || shown["center"])
 	d.outer.SetVisible(d.top.GetVisible() || shown["bottom"])
 }
 
@@ -570,11 +568,8 @@ func (d *Dock) applyPositions() {
 		return
 	}
 	pos := docklayout.PositionsFromFractions(d.layout.Sizes, float64(w), float64(h))
-	if !d.shown("left", d.layout.Hidden) { // right is measured against the whole width
-		pos.Inner += pos.Top
-	}
 	d.applied = [2]int{w, h}
-	want := map[string]int{"outer": pos.Outer, "top": pos.Top, "inner": pos.Inner}
+	want := map[string]int{"outer": pos.Outer, "top": pos.Top}
 	d.quiet(func() {
 		for name, pane := range d.panes {
 			if pane.GetPosition() != want[name] {
@@ -586,10 +581,7 @@ func (d *Dock) applyPositions() {
 
 // fractions are the sizes the live pane positions give.
 func (d *Dock) fractions(w, h int) docklayout.Sizes {
-	p := docklayout.Positions{Outer: d.outer.GetPosition(), Top: d.top.GetPosition(), Inner: d.inner.GetPosition()}
-	if !d.shown("left", d.layout.Hidden) { // right is measured against the whole width
-		p.Top = 0
-	}
+	p := docklayout.Positions{Outer: d.outer.GetPosition(), Top: d.top.GetPosition()}
 	return docklayout.FractionsFromPositions(p, float64(w), float64(h))
 }
 
@@ -630,7 +622,7 @@ func (d *Dock) paneMoved(name string, pane *gtk.Paned) {
 	d.timer = glib.TimeoutAdd(DragSettleMS, func() bool { return d.paneSettled() })
 }
 
-// paneSettled: the handle rests; set the other panes (right keeps its width) and report.
+// paneSettled: the handle rests; set the other panes and report.
 func (d *Dock) paneSettled() bool {
 	if d.buttonHeld() {
 		return true // still held: ask again
@@ -696,13 +688,22 @@ func (d *Dock) menuKey(nb *gtk.Notebook) bool {
 // OpenMenu opens a tab's "Move to …" popover (right click; tests).
 func (d *Dock) OpenMenu(id string) { d.openMenu(id) }
 
+// OpenMenuAt is OpenMenu with the popover anchored to another widget: a panel whose own tab is hidden
+// (the conversations) offers its moves from its content's tab row.
+func (d *Dock) OpenMenuAt(id string, relativeTo gtk.IWidget) { d.popupMenu(id, relativeTo) }
+
 func (d *Dock) openMenu(id string) {
-	panel := d.panels[id]
-	if panel == nil {
+	if panel := d.panels[id]; panel != nil {
+		d.popupMenu(id, panel.label)
+	}
+}
+
+func (d *Dock) popupMenu(id string, relativeTo gtk.IWidget) {
+	if d.panels[id] == nil {
 		return
 	}
 	current := d.zoneOf(id)
-	pop, _ := gtk.PopoverNew(panel.label)
+	pop, _ := gtk.PopoverNew(relativeTo)
 	box := newBox(gtk.ORIENTATION_VERTICAL, 0)
 	box.SetMarginTop(6)
 	box.SetMarginBottom(6)

@@ -83,6 +83,9 @@ func setLessons(t *testing.T, text string, present bool) {
 }
 
 // TestCompatSystemPrompt: the system prompt is Python's, byte for byte, for every flag combination.
+// G10 changed the fixture on purpose (regenerated from the Go output): the Results panel is gone, so
+// the texts say the code and its results appear in the conversation under the assistant's message;
+// the history texts describe the notebook files (G10 round 1).
 func TestCompatSystemPrompt(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join(agentDir, "prompts.json"))
 	if err != nil {

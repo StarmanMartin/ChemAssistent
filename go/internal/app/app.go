@@ -131,7 +131,8 @@ type App struct {
 
 	jobsMu     sync.Mutex
 	mu         sync.Mutex
-	current    *Conversation
+	convs      []*Conversation // the open conversations (the window's tabs), oldest first
+	current    *Conversation   // the active one (the selected tab)
 	checker    Checker
 	checkerKey string
 	tagsClient *apiversions.Client
@@ -197,22 +198,22 @@ func (a *App) emit(e AppEvent) {
 	}
 }
 
-// Close ends the open conversation (without waiting), stops the watcher and the checker kernel, and
+// Close ends the open conversations (without waiting), stops the watcher and the checker kernel, and
 // waits (at most wait) for the kernels' shutdown.
 func (a *App) Close(wait time.Duration) {
 	a.mu.Lock()
-	cur := a.current
+	open := append([]*Conversation(nil), a.convs...)
 	a.mu.Unlock()
-	if cur != nil {
-		cur.Close()
+	for _, c := range open {
+		c.Close()
 	}
 	a.Jobs.Stop()
 	a.cancel()
 	a.wg.Wait()
 	done := make(chan struct{})
 	go func() {
-		if cur != nil {
-			cur.Wait()
+		for _, c := range open {
+			c.Wait()
 		}
 		a.mu.Lock()
 		checker := a.checker
@@ -231,15 +232,14 @@ func (a *App) Close(wait time.Duration) {
 	}
 }
 
-// CloseCurrent closes the open conversation (the header's "New conversation" button; the UI then shows
-// the prompt, or starts an empty conversation).
+// CloseCurrent closes the active conversation (the UI then selects another tab or closes the window).
 func (a *App) CloseCurrent() {
 	if c := a.Current(); c != nil {
 		c.Close()
 	}
 }
 
-// Current is the open conversation, nil without one (or after it closed).
+// Current is the active conversation (the selected tab), nil without one.
 func (a *App) Current() *Conversation {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -249,12 +249,56 @@ func (a *App) Current() *Conversation {
 	return a.current
 }
 
+// SetCurrent makes c the active conversation (the UI calls it when another tab is selected); a closed
+// or unknown conversation is ignored.
+func (a *App) SetCurrent(c *Conversation) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, open := range a.convs {
+		if open == c {
+			a.current = c
+			return
+		}
+	}
+}
+
+// Conversations are the open conversations, oldest first.
+func (a *App) Conversations() []*Conversation {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]*Conversation(nil), a.convs...)
+}
+
+// Find is the open conversation with this id (nil when it is not open).
+func (a *App) Find(id string) *Conversation {
+	if id == "" {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, c := range a.convs {
+		if c.ID() == id && !c.IsClosed() {
+			return c
+		}
+	}
+	return nil
+}
+
 func (a *App) windowClosed(c *Conversation) {
 	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i, open := range a.convs {
+		if open == c {
+			a.convs = append(a.convs[:i:i], a.convs[i+1:]...)
+			break
+		}
+	}
 	if a.current == c {
 		a.current = nil
+		if n := len(a.convs); n > 0 {
+			a.current = a.convs[n-1]
+		}
 	}
-	a.mu.Unlock()
 }
 
 // --- settings -----------------------------------------------------------------------------
@@ -517,7 +561,7 @@ func (a *App) visionLocked(cfg config.Config, model string) *bool {
 
 func (a *App) modelsChanged() {
 	a.emit(ModelsLoaded{})
-	if c := a.Current(); c != nil {
+	for _, c := range a.Conversations() {
 		c.modelsChanged()
 	}
 }
@@ -594,13 +638,17 @@ func (a *App) CheckChemotionVersion(cfg config.Config, show func(text string)) {
 func (a *App) jobsChanged() {
 	a.jobsMu.Lock() // one at a time: the main loop in Python
 	defer a.jobsMu.Unlock()
-	conv := a.Current()
-	openID := ""
-	if conv != nil {
-		openID = conv.ID()
+	open := a.Conversations()
+	openIDs := map[string]bool{}
+	for _, c := range open {
+		openIDs[c.ID()] = true
+	}
+	activeID := ""
+	if conv := a.Current(); conv != nil {
+		activeID = conv.ID()
 	}
 	for _, job := range a.Jobs.Undelivered("") {
-		if job.Conversation != openID && history.Load(job.Conversation) == nil {
+		if !openIDs[job.Conversation] && history.Load(job.Conversation) == nil {
 			a.Jobs.MarkDelivered([]jobs.Job{job}) // its conversation was deleted
 		}
 	}
@@ -613,7 +661,7 @@ func (a *App) jobsChanged() {
 	for _, job := range notify {
 		a.Jobs.Update(job.ID, "", func(j *jobs.Job) { j.Notified = true })
 	}
-	if conv != nil {
+	for _, conv := range open {
 		conv.JobsChanged() // delivers this conversation's reports
 	}
 	for _, job := range notify {
@@ -622,7 +670,7 @@ func (a *App) jobsChanged() {
 			verb = job.State
 		}
 		a.emit(JobNotice{JobID: job.ID, Conversation: job.Conversation, Purpose: firstNonEmpty(job.Purpose, job.ID),
-			Verb: verb, InOpenConversation: job.Conversation == openID})
+			Verb: verb, InOpenConversation: activeID != "" && job.Conversation == activeID})
 	}
 	a.emit(JobItems{Items: a.JobMenuItems()})
 }
@@ -669,25 +717,16 @@ func (a *App) JobMenuItems() []MenuItem {
 
 // Open results of OpenConversation.
 const (
-	OpenPresent = "present" // it is the open conversation: show the window
-	OpenAsk     = "ask"     // the open one works or waits: a note offers "Switch to it"; show the window
-	OpenSwitch  = "switch"  // close the open conversation and NewConversation{ResumeID}
+	OpenPresent = "present" // it is open in a tab: the UI selects that tab (it is the active conversation now)
+	OpenSwitch  = "switch"  // not open: the UI opens it in a new tab (NewConversation{ResumeID})
 )
 
-// OpenConversation continues a conversation from the history (a job of it ended): the UI acts on the
-// result.
+// OpenConversation continues a conversation from the history (a job of it ended, the tray's entry): an
+// open one becomes the active conversation, any other is to be opened in a new tab.
 func (a *App) OpenConversation(id string) string {
-	conv := a.Current()
-	if conv == nil {
-		return OpenSwitch
-	}
-	if conv.ID() == id {
+	if c := a.Find(id); c != nil {
+		a.SetCurrent(c)
 		return OpenPresent
-	}
-	if conv.Working() || conv.WaitingCards() > 0 {
-		conv.note(Note{Text: "A background job of another conversation ended.", Icon: IconJob,
-			CSS: CSSDim, Actions: []Action{{Label: "Switch to it", Kind: ActionSwitch, Arg: id}}})
-		return OpenAsk
 	}
 	return OpenSwitch
 }
@@ -707,7 +746,7 @@ type StartOptions struct {
 
 // NewConversation starts a conversation: new, empty or continued. The UI builds the conversation view,
 // then calls Begin (and, once the window has grown, ShowSaved for a continued one). An error is a
-// *ProblemError for the prompt; the conversation that was open is not closed (the UI does that first).
+// *ProblemError for the prompt; the conversations that are open stay open (each is a tab).
 func (a *App) NewConversation(o StartOptions, sink Sink) (*Conversation, error) {
 	var saved *history.Conversation
 	if o.ResumeID != "" {
@@ -728,6 +767,7 @@ func (a *App) NewConversation(o StartOptions, sink Sink) (*Conversation, error) 
 		return nil, err
 	}
 	a.mu.Lock()
+	a.convs = append(a.convs, c)
 	a.current = c
 	a.mu.Unlock()
 	return c, nil

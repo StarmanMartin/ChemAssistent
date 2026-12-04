@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"github.com/StarmanMartin/ChemAssistent/go/internal/ui"
 	"os"
 	"path/filepath"
 	"time"
@@ -35,11 +34,13 @@ func runShot(dir string) error {
 	}
 	defer env.Close()
 	_ = env.SeedHistory("11111111-aaaa", "Which samples are in Main Test?", "Which samples are in Main Test?", "Three samples.")
+	_ = env.SeedHistoryWithCards("33333333-cccc", "Yields of the last three runs", fakeapp.ReplayCards(),
+		"What were the yields of the last three runs?", "The first reaction gave 82 %; the third failed on a missing key.")
 	_ = env.SeedHistory("22222222-bbbb", "Export the reactions of last week", "Export the reactions of last week", "Done.")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	s := &shell{app: env.App, source: fakeeln.New(), results: func() ui.ResultsSink { return ui.NewResultsView() }}
+	s := &shell{app: env.App, source: fakeeln.New()}
 	s.showPrompt()
 	win := s.win
 	shoot := func(name string) {
@@ -67,6 +68,8 @@ func runShot(dir string) error {
 		{4000 * time.Millisecond, func() { shoot("grown") }},
 		{0, func() { win.OpenModelMenu() }},
 		{1000 * time.Millisecond, func() { shootRoot("model-menu") }},
+		{0, func() { win.Resume("33333333-cccc") }},
+		{3000 * time.Millisecond, func() { shoot("replayed") }},
 		{0, func() { gtk.MainQuit() }},
 	}
 	var run func(i int)

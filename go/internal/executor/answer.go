@@ -57,7 +57,7 @@ type Result struct {
 	// Job is the id of a started background job.
 	Job         string
 	NotebookURL string
-	// Images are the PNG figures of a JupyterLab run (base64) for the result panel.
+	// Images are the PNG figures of a JupyterLab run (base64) for the card.
 	Images []string
 	// Figures, Saved, Uploaded and Downloaded are file names in the exchange folder.
 	Figures, Saved, Uploaded, Downloaded []string
@@ -153,7 +153,7 @@ func AnswerText(req Request, res Result) string {
 		}
 	}
 	parts = append(parts, res.Notes...)
-	parts = append(parts, "The user sees this output in the result panel.")
+	parts = append(parts, "The user sees this output under the code in the conversation.")
 	return tools.Clip(strings.Join(parts, "\n\n"))
 }
 
@@ -186,7 +186,7 @@ func mcpAnswerText(req Request, res Result) string {
 	} else {
 		parts = append(parts, "The tool call failed:\n"+res.Error)
 	}
-	parts = append(parts, "The user sees this output in the result panel.")
+	parts = append(parts, "The user sees this output under the code in the conversation.")
 	return tools.Clip(strings.Join(parts, "\n\n"))
 }
 

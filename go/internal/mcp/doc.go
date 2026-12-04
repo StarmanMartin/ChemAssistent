@@ -6,7 +6,7 @@
 // is the official go-sdk's client; this package adds what the app needs
 // around it: program lookup and process-tree handling for stdio servers,
 // header injection and error texts for Streamable HTTP, the tool naming and
-// the outcomes the result panel shows.
+// the outcomes the conversation shows.
 //
 // Transports: stdio (a program: `npx -y <package>`, `uvx <package>`,
 // `docker run -i --rm <image>`, ...) and Streamable HTTP (a URL). The old

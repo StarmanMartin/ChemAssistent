@@ -53,7 +53,7 @@ func TestUserRunsTheCard(t *testing.T) {
 		t.Fatalf("run = %+v", got)
 	}
 	answer := lastToolAnswer(e)
-	for _, want := range []string{"The code ran successfully.", "Printed output:\nhello", "result = {\n \"id\": 1\n}", "The user sees this output in the result panel."} {
+	for _, want := range []string{"The code ran successfully.", "Printed output:\nhello", "result = {\n \"id\": 1\n}", "The user sees this output under the code in the conversation."} {
 		if !strings.Contains(answer, want) {
 			t.Fatalf("answer %q lacks %q", answer, want)
 		}
@@ -391,9 +391,11 @@ func TestCardCancelButton(t *testing.T) {
 	}
 }
 
-func TestPruneKeepsWaitingCards(t *testing.T) {
+// G10: results are part of the chat, there is no limit of cards: every card stays.
+func TestEveryCardStays(t *testing.T) {
+	const cards = 13
 	var script []fakeai.Turn
-	for i := 0; i < MaxResultTabs+3; i++ {
+	for i := 0; i < cards; i++ {
 		script = append(script, toolTurn("p", "x"))
 	}
 	script = append(script, fakeai.Turn{Content: "end"})
@@ -402,63 +404,20 @@ func TestPruneKeepsWaitingCards(t *testing.T) {
 	conv := e.start(StartOptions{Text: "go"})
 	conv.Begin()
 	e.col.waitFor(isTurnEnded("done"), 0)
-	removed := 0
-	for _, ev := range e.col.all() {
-		if r, ok := ev.(CardRemoved); ok {
-			removed++
-			if r.Number != removed {
-				t.Fatalf("removed %d, want the oldest (%d)", r.Number, removed)
-			}
-		}
-	}
-	if removed != 3 || len(conv.cardList()) != MaxResultTabs {
-		t.Fatalf("removed %d, %d cards left", removed, len(conv.cardList()))
+	if len(conv.cardList()) != cards {
+		t.Fatalf("%d cards", len(conv.cardList()))
 	}
 }
 
-// A tab the user closes no longer counts for the pruning (Python counted the pages on screen); a card
-// that still waits cannot be forgotten.
-func TestForgetCardDropsAFinishedCardFromThePruningCount(t *testing.T) {
-	var script []fakeai.Turn
-	for i := 0; i < MaxResultTabs+1; i++ {
-		script = append(script, toolTurn("p", "x"))
-	}
-	script = append(script, fakeai.Turn{Content: "end"})
-	e := newEnv(t, script...)
-	e.cfg.AutoRun = "always"
-	conv := e.start(StartOptions{Text: "go"})
-	conv.Begin()
-	e.col.waitFor(isTurnEnded("done"), 0)
-	// MaxResultTabs+1 cards ran: the oldest was pruned, the rest stay
-	if n := len(conv.cardList()); n != MaxResultTabs {
-		t.Fatalf("%d cards", n)
-	}
-	first := conv.cardList()[0].Number()
-	conv.ForgetCard(first)
-	conv.ForgetCard(9999) // unknown: ignored
-	if n := len(conv.cardList()); n != MaxResultTabs-1 {
-		t.Fatalf("%d cards after forgetting one", n)
-	}
-	for _, c := range conv.cardList() {
-		if c.Number() == first {
-			t.Fatal("the forgotten card is still counted")
-		}
-	}
-}
-
-func TestForgetCardKeepsAWaitingCard(t *testing.T) {
+func TestEmptyPurposeShowsTheTargetsDefault(t *testing.T) {
 	e := newEnv(t, toolTurn("", "x"), fakeai.Turn{Content: "end"})
 	conv := e.start(StartOptions{Text: "go"})
 	conv.Begin()
 	added, pos := e.col.waitFor(isCardAdded, 0)
 	card := added.(CardAdded)
-	// no purpose from the model: Purpose shows the target's default, RawPurpose stays empty (the tab says "#1 Code")
+	// no purpose from the model: Purpose shows the target's default, RawPurpose stays empty (the card says "#1 Code")
 	if card.Card.RawPurpose != "" || card.Card.Purpose == "" {
 		t.Fatalf("purpose %q raw %q", card.Card.Purpose, card.Card.RawPurpose)
-	}
-	conv.ForgetCard(card.Card.Number)
-	if n := len(conv.cardList()); n != 1 {
-		t.Fatalf("a waiting card must stay: %d", n)
 	}
 	conv.cardList()[0].Run("x")
 	e.col.waitFor(isTurnEnded("done"), pos)
@@ -535,7 +494,7 @@ func TestBusyStatuses(t *testing.T) {
 		}
 	}
 	got := strings.Join(statuses, "|")
-	for _, want := range []string{"+Working…", "+Waiting for you to confirm or reject the code in the Results panel…", "+Writing…", "-"} {
+	for _, want := range []string{"+Working…", "+Waiting for you to confirm or reject the code in the conversation…", "+Writing…", "-"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("statuses %q lack %q", got, want)
 		}

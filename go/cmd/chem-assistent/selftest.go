@@ -521,10 +521,7 @@ func checkData(out io.Writer) int {
 		secrets[key] = raw.Str(key) != ""
 	}
 	sum := sha256.Sum256([]byte(raw.Str("ai_token")))
-	ids := []string{}
-	for _, e := range history.Entries(0) {
-		ids = append(ids, e.ID)
-	}
+	ids := append([]string{}, history.SavedIDs()...) // read only: Entries would convert old JSON files
 	_, entries := lessons.Parse(lessons.ReadText())
 	keys := []string{}
 	for _, e := range entries {

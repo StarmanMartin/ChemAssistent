@@ -51,17 +51,18 @@ type DesktopOptions struct {
 	IPC ipc.Config
 	// Main runs fn on the UI thread (the binary: glib.IdleAdd). Default: in a new goroutine.
 	Main func(fn func())
-	// ShowPrompt is open_prompt: show the running conversation or a new prompt.
+	// ShowPrompt is the top-bar "Ask Chemotion…", the hotkey and a second start (T31): the small prompt
+	// when no main window is open, else a new tab with the input focused.
 	ShowPrompt func()
-	// NewConversation closes the open conversation; then the small prompt, or with empty the empty
-	// conversation view.
+	// NewConversation is "New conversation": a new empty tab (or the empty conversation view when no main
+	// window is open). Open conversations stay open.
 	NewConversation func(empty bool)
-	// OpenConversation continues a conversation (a job of it ended).
+	// OpenConversation shows a conversation (a job of it ended): its tab when it is open, else a new tab.
 	OpenConversation func(id string)
 	OpenSettings     func()
 	Quit             func()
-	// WindowActive says whether the conversation window has the focus (a notification for the open
-	// conversation is then not needed).
+	// WindowActive says whether the main window has the focus (a notification for the conversation of the
+	// selected tab is then not needed).
 	WindowActive func() bool
 	// StatusIcon shows the Windows notification-area icon (Gtk.StatusIcon, package ui; GTK is not
 	// imported here): it is called once on the UI thread with the menu and the left click (Ask) and
@@ -74,6 +75,8 @@ type DesktopOptions struct {
 	IconDir          string
 	PanelSVG, AppSVG []byte
 	Logger           *slog.Logger
+	// ShowNotification replaces the desktop notification (tests: a fake notifier); nil = the session bus.
+	ShowNotification func(notify.Notification)
 }
 
 // Desktop is the integration; create it with NewDesktop.
@@ -301,6 +304,31 @@ func (d *Desktop) notifyJob(n JobNotice) {
 	if n.InOpenConversation && d.o.WindowActive != nil && d.o.WindowActive() {
 		return // the user sees it
 	}
+	open := func() { d.OpenConversation(n.Conversation) }
+	d.show(notify.Notification{AppName: IconID, Summary: "Background job " + n.Verb, Body: n.Purpose,
+		Actions: []notify.Action{{Key: "default", Label: "Continue", OnInvoked: open},
+			{Key: "continue", Label: "Continue the conversation", OnInvoked: open}}})
+}
+
+// NotifyCard tells the user that a code card waits for their confirmation in a conversation they are
+// not looking at (a background tab, or the window without the focus; the window decides). The action
+// selects the conversation's tab. Not on Windows (like the job notifications). Call it on the UI thread.
+func (d *Desktop) NotifyCard(conversation, purpose string) {
+	if runtime.GOOS == "windows" && d.o.ShowNotification == nil {
+		return
+	}
+	open := func() { d.OpenConversation(conversation) }
+	d.show(notify.Notification{AppName: IconID, Summary: "Code waits for your confirmation", Body: purpose,
+		Actions: []notify.Action{{Key: "default", Label: "Show", OnInvoked: open},
+			{Key: "show", Label: "Show the conversation", OnInvoked: open}}})
+}
+
+// show sends the notification (with the app's icon) through the session bus, or DesktopOptions.ShowNotification.
+func (d *Desktop) show(n notify.Notification) {
+	if d.o.ShowNotification != nil {
+		d.o.ShowNotification(n)
+		return
+	}
 	d.mu.Lock()
 	if d.closed {
 		d.mu.Unlock()
@@ -328,11 +356,8 @@ func (d *Desktop) notifyJob(n JobNotice) {
 			d.mu.Unlock()
 		}
 	}
-	open := func() { d.OpenConversation(n.Conversation) }
-	_, err := notifier.Show(notify.Notification{AppName: IconID, Icon: icon, Summary: "Background job " + n.Verb, Body: n.Purpose,
-		Actions: []notify.Action{{Key: "default", Label: "Continue", OnInvoked: open},
-			{Key: "continue", Label: "Continue the conversation", OnInvoked: open}}})
-	if err != nil {
+	n.Icon = icon
+	if _, err := notifier.Show(n); err != nil {
 		d.log.Warn("Could not show a notification", "error", err)
 	}
 }

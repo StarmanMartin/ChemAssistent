@@ -49,32 +49,36 @@ func newStatusIcon(menu []tray.Item, onActivate func()) (func([]tray.Item), func
 	return t.SetMenu, t.Close, nil
 }
 
-// newConversation is ChemAssistentApp.new_conversation: close the open conversation; then the small
-// prompt, or with empty the empty conversation view.
+// newConversation is the tray's "New conversation": with the main window open a new empty tab, else
+// the empty conversation view (which grows the window).
 func (s *shell) newConversation(empty bool) {
-	if s.win != nil && !s.win.Closed() {
-		s.win.Close() // OnClosed forgets it
+	w := s.window()
+	if w.Expanded() {
+		w.NewTab()
+		w.GtkWindow().Present()
+		return
 	}
-	s.showPrompt()
-	if empty && s.win != nil {
-		s.win.StartEmpty()
+	if empty {
+		w.OpenPrompt()
+		w.StartEmpty()
+		return
 	}
+	w.OpenPrompt()
 }
 
-// openConversation is open_conversation: continue a conversation from the history (a job of it ended).
+// openConversation is open_conversation: show a conversation of the history (a job of it ended): its tab
+// when it is open, else a new tab (or the window, if there is none).
 func (s *shell) openConversation(id string) {
-	switch s.app.OpenConversation(id) {
-	case app.OpenPresent, app.OpenAsk:
-		if s.win != nil && !s.win.Closed() {
-			s.win.GtkWindow().Present() // the "Switch to it" note is in its chat
-		}
-	default:
-		if s.win != nil && !s.win.Closed() {
-			s.win.Close()
-		}
-		s.showPrompt()
-		s.win.Resume(id)
+	w := s.window()
+	if s.app.OpenConversation(id) == app.OpenPresent {
+		w.OpenConversation(id)
+		return
 	}
+	if !w.Expanded() {
+		w.OpenPrompt() // the window's first conversation grows it from the prompt
+	}
+	w.Resume(id)
+	w.GtkWindow().Present()
 }
 
 // quit is ChemAssistentApp.quit.

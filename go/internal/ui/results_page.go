@@ -194,10 +194,11 @@ func exchangeSection(box *gtk.Box, p resultview.Page) {
 	}
 }
 
-// resultPage is app.py's result_page: the content of one result below a card, scrolled.
-func resultPage(p resultview.Page) gtk.IWidget {
+// resultContent is app.py's result_page: the content of one result below a card (output, error,
+// result, figures, exchanged files, notebook link). It does not scroll: it is part of the chat.
+func resultContent(p resultview.Page) *gtk.Box {
 	box := newBox(gtk.ORIENTATION_VERTICAL, 6)
-	box.SetBorderWidth(10)
+	addClass(box, "inline-result")
 	if p.JobNote != "" {
 		box.PackStart(newLabel(p.JobNote, "dim", true, false), false, false, 0)
 	}
@@ -227,8 +228,5 @@ func resultPage(p resultview.Page) gtk.IWidget {
 	if box.GetChildren().Length() == 0 {
 		box.PackStart(newLabel(resultview.NothingText, "dim", true, false), false, false, 0)
 	}
-	scroller, _ := gtk.ScrolledWindowNew(nil, nil)
-	scroller.SetPolicy(gtk.POLICY_NEVER, gtk.POLICY_AUTOMATIC)
-	scroller.Add(box)
-	return scroller
+	return box
 }

@@ -97,14 +97,19 @@ func TestResumeReplaysAndContinues(t *testing.T) {
 	for _, it := range items {
 		kinds = append(kinds, it.Kind+":"+it.Text)
 	}
-	if got := strings.Join(kinds, "|"); got != "user:Please|note:Make it|assistant:All done." {
+	if got := strings.Join(kinds, "|"); got != "user:Please|card:|assistant:All done." {
 		t.Fatalf("replay = %s", got)
 	}
-	if !containsText(e.col.noteTexts(), "Continued from the history. Earlier results are not shown in the Results panel.") {
+	card := items[1].Card
+	if card == nil || card.State != StateDone || card.Purpose != "Make it" || card.Code != "result = 1" || card.Editable || card.Actions ||
+		card.Result == nil || card.Result.Stdout != "hello\n" || string(card.Result.Result) != `{"id":1}` || card.Number != 1 {
+		t.Fatalf("card = %+v result = %+v %s", card, card.Result, card.Result.Result)
+	}
+	if !containsText(e.col.noteTexts(), "Continued from the history.") {
 		t.Fatalf("notes = %v", e.col.noteTexts())
 	}
-	if again.cardList() != nil && len(again.cardList()) != 0 {
-		t.Fatal("cards came back")
+	if len(again.cardList()) != 0 {
+		t.Fatal("live cards came back")
 	}
 	if !again.Send(SendOptions{Text: "and now"}) {
 		t.Fatal("cannot send after ShowSaved")
@@ -463,19 +468,24 @@ func TestOpenConversation(t *testing.T) {
 	if got := e.app.OpenConversation("other"); got != OpenSwitch {
 		t.Fatalf("idle = %q", got)
 	}
-	conv.Send(SendOptions{Text: "go"})
-	_, pos := e.col.waitFor(isCardAdded, 0)
-	e.col.waitNote("#1 p")
-	if got := e.app.OpenConversation("other"); got != OpenAsk {
-		t.Fatalf("busy = %q", got)
+	// With several tabs: an open conversation becomes the active one, any other is opened in a new tab.
+	second := e.start(StartOptions{Empty: true})
+	second.Begin()
+	if e.app.Current() != second || len(e.app.Conversations()) != 2 {
+		t.Fatalf("current = %v, open = %d", e.app.Current() == second, len(e.app.Conversations()))
 	}
-	last := e.col.notes()[len(e.col.notes())-1]
-	if last.Text != "A background job of another conversation ended." || len(last.Actions) != 1 ||
-		last.Actions[0] != (Action{Label: "Switch to it", Kind: ActionSwitch, Arg: "other"}) {
-		t.Fatalf("note = %+v", last)
+	if got := e.app.OpenConversation(conv.ID()); got != OpenPresent || e.app.Current() != conv {
+		t.Fatalf("first again = %q, current is first: %v", got, e.app.Current() == conv)
 	}
-	conv.cardList()[0].Reject("")
-	e.col.waitFor(isTurnEnded("done"), pos)
+	if e.app.Find(second.ID()) != second || e.app.Find("nope") != nil {
+		t.Fatal("Find")
+	}
+	// Closing the active one makes the other the active one.
+	conv.Close()
+	conv.Wait()
+	if e.app.Current() != second || len(e.app.Conversations()) != 1 {
+		t.Fatalf("after close: current is second %v, open %d", e.app.Current() == second, len(e.app.Conversations()))
+	}
 }
 
 func TestVersionWarning(t *testing.T) {

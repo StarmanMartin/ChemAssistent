@@ -37,7 +37,7 @@ func newTestDock(t *testing.T, saved any) (*Dock, *[]docklayout.Layout, *gtk.Win
 
 func TestDockDefaultZonesAndSizes(t *testing.T) {
 	d, changes, _ := newTestDock(t, nil)
-	for id, zone := range map[string]string{"conversation": "bottom", "results": "right", "explorer": "left", "details": "center"} {
+	for id, zone := range map[string]string{"conversation": "bottom", "explorer": "left", "details": "center"} {
 		if got := d.ZoneOf(id); got != zone {
 			t.Errorf("%s in %q, want %q", id, got, zone)
 		}
@@ -47,7 +47,7 @@ func TestDockDefaultZonesAndSizes(t *testing.T) {
 			t.Errorf("zone %s must be shown", zone)
 		}
 	}
-	// the panes follow the layout's fractions (22 % left, 32 % right, 40 % bottom)
+	// the panes follow the layout's fractions (25 % left, 40 % bottom)
 	w, h := d.GetAllocatedWidth(), d.GetAllocatedHeight()
 	want := docklayout.PositionsFromFractions(docklayout.DefaultSizes(), float64(w), float64(h))
 	if got := d.top.GetPosition(); got != want.Top {
@@ -56,9 +56,6 @@ func TestDockDefaultZonesAndSizes(t *testing.T) {
 	if got := d.outer.GetPosition(); got != want.Outer {
 		t.Errorf("bottom pane at %d, want %d", got, want.Outer)
 	}
-	if got := d.inner.GetPosition(); got != want.Inner {
-		t.Errorf("right pane at %d, want %d", got, want.Inner)
-	}
 	if len(*changes) != 0 {
 		t.Fatalf("positions we set ourselves are no change of the user's: %d reports", len(*changes))
 	}
@@ -66,22 +63,22 @@ func TestDockDefaultZonesAndSizes(t *testing.T) {
 
 func TestDockMoveAMovesThePanelAndReports(t *testing.T) {
 	d, changes, _ := newTestDock(t, nil)
-	d.Move("details", "right")
+	d.Move("details", "bottom")
 	pumpFor(100 * time.Millisecond)
-	if d.ZoneOf("details") != "right" {
+	if d.ZoneOf("details") != "bottom" {
 		t.Fatalf("details is in %q", d.ZoneOf("details"))
 	}
 	if len(*changes) == 0 {
 		t.Fatal("a move must be reported")
 	}
 	last := (*changes)[len(*changes)-1]
-	if got := last.Zones["right"]; len(got) != 2 || got[0] != "results" || got[1] != "details" {
-		t.Fatalf("right zone = %v", got)
+	if got := last.Zones["bottom"]; len(got) != 2 || got[0] != "conversation" || got[1] != "details" {
+		t.Fatalf("bottom zone = %v", got)
 	}
 	if len(last.Zones["center"]) != 0 {
 		t.Fatalf("center = %v", last.Zones["center"])
 	}
-	if last.Current["right"] != "details" {
+	if last.Current["bottom"] != "details" {
 		t.Fatalf("the moved panel is the shown tab: %v", last.Current)
 	}
 	// the center zone is empty now: not shown, its button greyed out
@@ -119,23 +116,21 @@ func TestDockHideShowZonesAndLastZoneStays(t *testing.T) {
 		t.Fatalf("hidden = %v", last.Hidden)
 	}
 	// hide all but one: the last visible zone stays and its button is insensitive
-	for _, zone := range []string{"center", "right"} {
-		if !d.SetZoneVisible(zone, false) {
-			t.Fatalf("hiding %s should work", zone)
-		}
+	if !d.SetZoneVisible("center", false) {
+		t.Fatal("hiding center should work")
 	}
 	if d.SetZoneVisible("bottom", false) {
 		t.Fatal("the last visible zone must stay")
 	}
-	if d.ToggleButtons()[3].GetSensitive() {
+	if d.ToggleButtons()[2].GetSensitive() {
 		t.Fatal("the last zone's button must be insensitive")
 	}
-	if tip, _ := d.ToggleButtons()[3].GetTooltipText(); tip != "The bottom container is the last one visible" {
+	if tip, _ := d.ToggleButtons()[2].GetTooltipText(); tip != "The bottom container is the last one visible" {
 		t.Fatalf("tooltip %q", tip)
 	}
 	// ShowAll of the window does not bring hidden zones back
 	d.ShowAll()
-	if d.zones["left"].GetVisible() || d.zones["right"].GetVisible() {
+	if d.zones["left"].GetVisible() || d.zones["center"].GetVisible() {
 		t.Fatal("ShowAll brought a hidden zone back")
 	}
 	d.SetZoneVisible("left", true)
@@ -146,39 +141,39 @@ func TestDockHideShowZonesAndLastZoneStays(t *testing.T) {
 
 func TestDockPresentShowsHiddenZoneAndReportsOnlyChanges(t *testing.T) {
 	d, changes, _ := newTestDock(t, nil)
-	d.Present("results") // already shown, current: nothing changed
+	d.Present("explorer") // already shown, current: nothing changed
 	pumpFor(50 * time.Millisecond)
 	if len(*changes) != 0 {
 		t.Fatalf("a no-op present reported %d changes", len(*changes))
 	}
-	d.SetZoneVisible("right", false)
+	d.SetZoneVisible("left", false)
 	*changes = nil
-	d.Present("results")
+	d.Present("explorer")
 	pumpFor(50 * time.Millisecond)
-	if !d.ZoneVisible("right") || len(*changes) != 1 {
+	if !d.ZoneVisible("left") || len(*changes) != 1 {
 		t.Fatalf("present must show the zone and report once (%d)", len(*changes))
 	}
 }
 
 func TestDockKeepsSavedLayoutTabsAndSizes(t *testing.T) {
 	saved := map[string]any{
-		"zones":   map[string]any{"left": []any{"details", "explorer"}, "center": []any{"conversation"}, "right": []any{"results"}, "bottom": []any{}},
+		"zones":   map[string]any{"left": []any{"details", "explorer"}, "center": []any{"conversation"}, "bottom": []any{}},
 		"current": map[string]any{"left": "explorer"},
-		"hidden":  []any{"right"},
-		"sizes":   map[string]any{"left": 0.3, "right": 0.25, "bottom": 0.4},
+		"hidden":  []any{"bottom"},
+		"sizes":   map[string]any{"left": 0.3, "bottom": 0.4},
 	}
 	d, _, _ := newTestDock(t, saved)
 	if d.ZoneOf("details") != "left" || d.ZoneOf("conversation") != "center" {
 		t.Fatal("zones from the saved layout")
 	}
-	if d.ZoneVisible("right") || d.ZoneVisible("bottom") {
-		t.Fatal("right is hidden by the user, bottom is empty")
+	if d.ZoneVisible("bottom") {
+		t.Fatal("bottom is empty")
 	}
 	l := d.Layout()
 	if l.Current["left"] != "explorer" || l.Zones["left"][0] != "details" || l.Zones["left"][1] != "explorer" {
 		t.Fatalf("layout %+v", l)
 	}
-	if l.Hidden[0] != "right" || l.Sizes["left"] != 0.3 {
+	if l.Hidden[0] != "bottom" || l.Sizes["left"] != 0.3 {
 		t.Fatalf("layout %+v", l)
 	}
 	w := float64(d.GetAllocatedWidth())
@@ -208,7 +203,7 @@ func TestDockTabMenuOffersMoves(t *testing.T) {
 			rows = append(rows, w)
 		}
 	}
-	want := []string{"Move to Left", "Move to Center", "Move to Right", "Move to Bottom"}
+	want := []string{"Move to Left", "Move to Center", "Move to Bottom"}
 	for i := range want {
 		if i >= len(texts) || texts[i] != want[i] {
 			t.Fatalf("menu = %v", texts)
@@ -217,25 +212,25 @@ func TestDockTabMenuOffersMoves(t *testing.T) {
 	if rows[0].GetSensitive() {
 		t.Fatal("the zone the panel is in cannot be chosen")
 	}
-	rows[3].Emit("clicked", glib.TYPE_NONE)
+	rows[2].Emit("clicked", glib.TYPE_NONE)
 	pumpUntil(t, "the move", func() bool { return d.ZoneOf("explorer") == "bottom" })
 }
 
-func TestWindowDockWiringSavesTheLayoutAndPresentsResults(t *testing.T) {
+func TestWindowDockWiringSavesTheLayout(t *testing.T) {
 	pw := newPanelWindow(t, nil)
 	pw.startEmpty(t)
 	d := pw.Dock()
-	for _, id := range []string{"conversation", "results", "explorer", "details"} {
+	for _, id := range []string{"conversation", "explorer", "details"} {
 		if d.ZoneOf(id) == "" {
 			t.Fatalf("panel %s is not docked", id)
 		}
 	}
-	if got := int(pw.hdr.ZoneSlot.GetChildren().Length()); got != 4 {
-		t.Fatalf("the header holds %d zone buttons, want 4", got)
+	if got := int(pw.hdr.ZoneSlot.GetChildren().Length()); got != 3 {
+		t.Fatalf("the header holds %d zone buttons, want 3", got)
 	}
 	pumpFor(1000 * time.Millisecond) // what the start reported is written first
 	before := pw.saved.count()
-	d.Move("results", "left")
+	d.Move("details", "left")
 	pumpUntil(t, "the layout to be saved", func() bool { return pw.saved.count() > before })
 	pw.saved.saver.Flush(2 * time.Second)
 	v, ok := pw.saved.saver.Latest()
@@ -243,7 +238,7 @@ func TestWindowDockWiringSavesTheLayoutAndPresentsResults(t *testing.T) {
 		t.Fatal("nothing saved")
 	}
 	norm := docklayout.Normalize(v, Panels)
-	if got := norm.Zones["left"]; len(got) != 2 || got[1] != "results" {
+	if got := norm.Zones["left"]; len(got) != 2 || got[1] != "details" {
 		t.Fatalf("saved zones %v", norm.Zones)
 	}
 	// a window closed saves the final state once more, also what on_change missed
@@ -256,13 +251,13 @@ func TestWindowDockWiringSavesTheLayoutAndPresentsResults(t *testing.T) {
 }
 
 func TestWindowRestoresTheSavedLayout(t *testing.T) {
-	saved := map[string]any{"zones": map[string]any{"left": []any{"results"}, "center": []any{"explorer", "details"},
-		"right": []any{}, "bottom": []any{"conversation"}}, "hidden": []any{"left"}}
+	saved := map[string]any{"zones": map[string]any{"left": []any{"details"}, "center": []any{"explorer"},
+		"bottom": []any{"conversation"}}, "hidden": []any{"left"}}
 	pw := newPanelWindow(t, saved)
 	pw.startEmpty(t)
 	d := pw.Dock()
-	if d.ZoneOf("results") != "left" || d.ZoneOf("explorer") != "center" || d.ZoneVisible("left") {
-		t.Fatalf("saved layout not restored: results %s explorer %s left shown %v", d.ZoneOf("results"), d.ZoneOf("explorer"), d.ZoneVisible("left"))
+	if d.ZoneOf("details") != "left" || d.ZoneOf("explorer") != "center" || d.ZoneVisible("left") {
+		t.Fatalf("saved layout not restored: details %s explorer %s left shown %v", d.ZoneOf("details"), d.ZoneOf("explorer"), d.ZoneVisible("left"))
 	}
 }
 
@@ -271,7 +266,7 @@ func TestWindowRestoresTheSavedLayout(t *testing.T) {
 func TestDockRecordsAHandleTheUserMoves(t *testing.T) {
 	d, changes, _ := newTestDock(t, nil)
 	w := float64(d.GetAllocatedWidth())
-	rightBefore := d.layout.Sizes["right"]
+	bottomBefore := d.layout.Sizes["bottom"]
 	d.top.GrabFocus()
 	if !d.top.IsFocus() {
 		t.Skip("the pane cannot take the focus here")
@@ -282,8 +277,8 @@ func TestDockRecordsAHandleTheUserMoves(t *testing.T) {
 	if got["left"] < 0.39 || got["left"] > 0.41 {
 		t.Fatalf("left = %.3f, want 0.4", got["left"])
 	}
-	if got["right"] != rightBefore {
-		t.Fatalf("right changed from %.3f to %.3f", rightBefore, got["right"])
+	if got["bottom"] != bottomBefore {
+		t.Fatalf("bottom changed from %.3f to %.3f", bottomBefore, got["bottom"])
 	}
 }
 

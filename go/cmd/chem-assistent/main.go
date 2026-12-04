@@ -130,7 +130,6 @@ func main() {
 	})
 	source := eln.NewSource(eln.Options{})
 	s.app, s.source = a, source
-	s.results = func() ui.ResultsSink { return ui.NewResultsView() }
 	d := s.newDesktop(a)
 	s.desktop.Store(d)
 	if err := d.StartIPC(); err != nil {
@@ -157,7 +156,7 @@ func main() {
 	os.Exit(0)
 }
 
-// shell owns the (at most one) window.
+// shell owns the (at most one) window; its tabs are the conversations.
 type shell struct {
 	app *app.App
 	win *ui.Window
@@ -165,23 +164,20 @@ type shell struct {
 	desktop atomic.Pointer[app.Desktop]
 	// quitOnClose: the program ends with its window (no ipc server: nothing could show it again).
 	quitOnClose bool
-	// results makes the Results panel (nil = the window's placeholder).
-	results func() ui.ResultsSink
 	// source is the ELN for the Explorer and the Details panel (nil = "not set up").
 	source uilogic.Source
 }
 
 func (s *shell) options() ui.Options {
 	return ui.Options{
-		NewResults:        s.results,
-		Source:            s.source,
-		Install:           settingsform.ExplorerInstall(),
-		OnNewConversation: s.showPrompt,
-		OpenSettings:      func() { openSettings(nil) },
-		OnResume: func(id string) {
-			s.showPrompt()
-			s.win.Resume(id)
+		NotifyCard: func(conversation, purpose string) {
+			if d := s.desktop.Load(); d != nil {
+				d.NotifyCard(conversation, purpose)
+			}
 		},
+		Source:       s.source,
+		Install:      settingsform.ExplorerInstall(),
+		OpenSettings: func() { openSettings(nil) },
 		OnClosed: func(w *ui.Window) {
 			if s.win == w {
 				s.win = nil
@@ -200,8 +196,8 @@ func (s *shell) options() ui.Options {
 	}
 }
 
-// showPrompt opens the prompt (or brings the open window forward).
-func (s *shell) showPrompt() {
+// window is the main window, made when there is none (the small prompt state until a conversation starts).
+func (s *shell) window() *ui.Window {
 	if s.win == nil || s.win.Closed() {
 		w, err := ui.NewWindow(s.app, s.options())
 		if err != nil {
@@ -209,11 +205,19 @@ func (s *shell) showPrompt() {
 		}
 		s.win = w
 	}
-	if s.win.Expanded() {
-		s.win.GtkWindow().Present()
+	return s.win
+}
+
+// showPrompt is the tray's "Ask Chemotion…", the hotkey and a second start (T31): without the main
+// window the small prompt, with it a new tab with the input focused.
+func (s *shell) showPrompt() {
+	w := s.window()
+	if w.Expanded() {
+		w.NewTab()
+		w.GtkWindow().Present()
 		return
 	}
-	s.win.OpenPrompt()
+	w.OpenPrompt()
 }
 
 // forceX11 makes GTK use X11 whenever DISPLAY is set (app.py: Mutter ignores client positioning on

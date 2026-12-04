@@ -4,7 +4,6 @@ import (
 	"errors"
 	"log"
 	"strings"
-	"sync"
 
 	"github.com/gotk3/gotk3/gdk"
 	"github.com/gotk3/gotk3/glib"
@@ -12,8 +11,6 @@ import (
 
 	"github.com/StarmanMartin/ChemAssistent/go/internal/app"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/gtkx"
-	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/markdown"
-	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/replay"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/uilogic"
 )
 
@@ -23,17 +20,14 @@ const GrowWaitMS = 1000
 // Options connect the window with the rest of the program (the binary: tray, settings, other windows).
 // Every function may be nil.
 type Options struct {
-	// OpenSettings opens the settings window (TODO round 3: the Go settings; until then a log line).
+	// OpenSettings opens the settings window.
 	OpenSettings func()
-	// NewResults makes the Results panel (the binary: NewResultsView; default: PlaceholderResults). TODO round 3: the dock holds it.
-	NewResults func() ResultsSink
-	// OnNewConversation runs after the header's "New conversation" closed this window: the binary shows
-	// a new prompt.
-	OnNewConversation func()
-	// OnResume runs after this window closed to continue another conversation (a note's "Switch to it").
-	OnResume func(id string)
-	// OnClosed runs when the window is gone.
+	// OnClosed runs when the window is gone (all its conversations are closed).
 	OnClosed func(*Window)
+	// NotifyCard raises a desktop notification for a code card that waits in a tab the user does not see
+	// (a background tab, or the window without the focus; T33); its action selects the conversation.
+	// nil: none.
+	NotifyCard func(conversation, purpose string)
 	// Source is the ELN for the Explorer and the Details panel (the binary: *eln.Source; nil: "Chemotion is
 	// not set up").
 	Source uilogic.Source
@@ -45,10 +39,12 @@ type Options struct {
 	LoadLayout  func() any
 }
 
-// Window is app.py's AssistantWindow: an undecorated window that starts as a centered prompt and grows
-// to the work area when a conversation starts (prompt page -> conversation page). One window holds at
-// most one conversation (the header's "New conversation" closes it and opens a new window). All
-// methods run on the GTK main thread; the app's events arrive through a queue drained on idle.
+// Window is app.py's AssistantWindow with tabs (G10): an undecorated window that starts as a centered
+// prompt and grows to the work area when the first conversation starts (prompt page -> main page). The
+// main page is the header and the dock; the conversation panel of the dock is a notebook with one tab per
+// conversation (Tab), so the Explorer and the Details panel are shared by all of them. Closing the window
+// closes every conversation. All methods run on the GTK main thread; each conversation's events arrive
+// through its own queue drained on idle.
 type Window struct {
 	app  *app.App
 	opts Options
@@ -66,26 +62,23 @@ type Window struct {
 	recentRows []*gtk.ListBoxRow
 	promptAtt  *Attachments
 
-	// conversation page
-	conv     *app.Conversation
-	chat     *ChatPanel
-	results  ResultsSink
+	// main page
+	tabs     *gtk.Notebook
+	tabList  []*Tab
+	byPage   map[uintptr]*Tab
 	hdr      *header
 	dock     *Dock
 	explorer *ExplorerPanel
 	details  *DetailsPanel
 	saver    *uilogic.SettingSaver
 	dockSize [2]int // the dock's size the pane positions were last set for
+	// selection is the Explorer's selection; every tab's chip shows it (and leaves it out by itself).
+	selection []SelectionItem
 
 	layoutTimer glib.SourceHandle
 
 	expanded bool
 	closed   bool
-	loading  bool
-
-	queueMu   sync.Mutex
-	queue     []app.Event
-	scheduled bool
 }
 
 // NewWindow builds the window with its prompt page (nothing is shown yet: OpenPrompt, StartEmpty,
@@ -95,7 +88,7 @@ func NewWindow(a *app.App, opts Options) (*Window, error) {
 	if err != nil {
 		return nil, err
 	}
-	w := &Window{app: a, opts: opts, win: win, recentIDs: map[uintptr]string{}}
+	w := &Window{app: a, opts: opts, win: win, recentIDs: map[uintptr]string{}, byPage: map[uintptr]*Tab{}}
 	win.SetTitle("ChemAssistent")
 	win.SetDecorated(false)
 	win.SetResizable(false)
@@ -125,6 +118,7 @@ func NewWindow(a *app.App, opts Options) (*Window, error) {
 		return w.onKey(gdk.EventKeyNewFromEvent(ev).KeyVal())
 	})
 	win.Connect("delete-event", func() bool { w.Close(); return true })
+	win.Connect("notify::is-active", func() { w.updateUrgency() })
 	return w, nil
 }
 
@@ -134,131 +128,38 @@ func (w *Window) GtkWindow() *gtk.Window { return w.win }
 // Closed reports whether the window is gone.
 func (w *Window) Closed() bool { return w.closed }
 
-// Conversation is the open conversation, nil on the prompt.
-func (w *Window) Conversation() *app.Conversation { return w.conv }
+// Conversation is the active tab's conversation, nil on the prompt.
+func (w *Window) Conversation() *app.Conversation {
+	if t := w.Active(); t != nil {
+		return t.conv
+	}
+	return nil
+}
 
-// Chat is the conversation's ChatPanel, nil on the prompt.
-func (w *Window) Chat() *ChatPanel { return w.chat }
+// Chat is the active tab's ChatPanel, nil on the prompt.
+func (w *Window) Chat() *ChatPanel {
+	if t := w.Active(); t != nil {
+		return t.chat
+	}
+	return nil
+}
 
-// Expanded reports whether the conversation page is shown.
+// Expanded reports whether the main page is shown.
 func (w *Window) Expanded() bool { return w.expanded }
 
-// --- events ------------------------------------------------------------------------------------
-
-// sink is the conversation's Sink: events from any goroutine go into a queue that one idle callback
-// drains on the main thread, in order.
-func (w *Window) sink(e app.Event) {
-	w.queueMu.Lock()
-	w.queue = append(w.queue, e)
-	schedule := !w.scheduled
-	w.scheduled = true
-	w.queueMu.Unlock()
-	if schedule {
-		glib.IdleAdd(func() bool {
-			w.queueMu.Lock()
-			batch := w.queue
-			w.queue, w.scheduled = nil, false
-			w.queueMu.Unlock()
-			for _, e := range batch {
-				if !w.closed {
-					w.handle(e)
-				}
-			}
-			return false
-		})
-	}
-}
-
-// handle shows one event (main thread).
-func (w *Window) handle(e app.Event) {
-	conv, chat := w.conv, w.chat
-	if chat == nil || conv == nil {
-		return
-	}
-	switch e := e.(type) {
-	case app.Title:
-		w.win.SetTitle(app.WindowTitle(e.Text))
-	case app.UserMessage:
-		chat.AddUser(e.Text, e.Attachments, e.Selected)
-	case app.Text:
-		chat.StreamText(e.Delta)
-	case app.Busy:
-		chat.SetBusy(e.Busy, e.Status)
-	case app.Note:
-		var actions []Action
-		for _, a := range e.Actions {
-			a := a
-			actions = append(actions, Action{Label: a.Label, Callback: func() { w.runAction(a) }})
-		}
-		chat.AddNote(e.Text, e.Icon, e.CSS, actions...)
-	case app.ClearActions:
-		chat.ClearActions()
-	case app.ImageNote:
-		chat.AddImage(e.Summary, e.Data, e.Path)
-	case app.CardAdded:
-		w.results.AddCard(e)
-		if e.Present && w.dock != nil {
-			w.dock.Present(PanelResults) // auto-run cards do not
-		}
-	case app.CardChanged:
-		w.results.UpdateCard(e.Card)
-	case app.CardRemoved:
-		w.results.RemoveCard(e.Number)
-	case app.LinkAdded:
-		w.results.AddLink(e)
-	case app.RatingOffer:
-		index := e.Index
-		chat.AddRating(func(value int) { conv.Rate(index, value) }, e.Value)
-	case app.TurnEnded:
-		// the status line and Send/Stop follow Busy; nothing else to do
-	case app.Replay:
-		chat.Replay(replayItems(e.Replayer))
-	case app.FocusInput:
-		chat.FocusInput()
-	case app.ModelsView:
-		w.hdr.setModels(e)
-	case app.ModelSwitched:
-		w.hdr.setModelLabel(e.Label)
-	case app.RunModeChanged:
-		w.hdr.setRunMode(e.Mode)
-	case app.JobsMenu:
-		w.hdr.setJobs(e)
-	case app.Closed:
-	}
-}
-
-// replayItems takes everything the Replayer has (the ChatPanel chunks it itself and shows "Show earlier
-// messages") and maps it to the panel's items.
-func replayItems(r *app.Replayer) []replay.Item {
-	var all []replay.Item
-	for r.Remaining() > 0 {
-		chunk := r.Next()
-		if len(chunk) == 0 {
-			break
-		}
-		items := make([]replay.Item, 0, len(chunk)+len(all))
-		for _, it := range chunk {
-			items = append(items, replay.Item{Kind: it.Kind, Text: it.Text, Paths: it.Paths, Selected: it.Selected,
-				Icon: it.Icon, CSS: it.CSS})
-		}
-		all = append(items, all...)
-	}
-	return all
-}
+// --- showing events -------------------------------------------------------------------------------
 
 // runAction is the click on a note's button.
-func (w *Window) runAction(a app.Action) {
+func (w *Window) runAction(t *Tab, a app.Action) {
 	switch a.Kind {
 	case app.ActionRetry:
-		if w.conv != nil {
-			w.conv.Retry()
-		}
+		t.conv.Retry()
 	case app.ActionModel:
 		w.OpenModelMenu()
 	case app.ActionConfig:
 		w.openSettings()
 	case app.ActionSwitch:
-		w.switchTo(a.Arg)
+		w.OpenConversation(a.Arg)
 	}
 }
 
@@ -267,25 +168,32 @@ func (w *Window) openSettings() {
 		w.opts.OpenSettings()
 		return
 	}
-	log.Print("settings: not available in this version yet (TODO G5 round 3)")
-}
-
-// switchTo closes this conversation and continues another one (a finished job's).
-func (w *Window) switchTo(id string) {
-	w.Close()
-	if w.opts.OnResume != nil {
-		w.opts.OnResume(id)
-	}
+	log.Print("settings: not available")
 }
 
 // --- starting a conversation ---------------------------------------------------------------------
 
-// StartEmpty is Enter on an empty prompt and the tray's "New conversation": the conversation view
-// without a first message (a settings problem stays in the prompt).
+// StartEmpty is Enter on an empty prompt, the tray's "New conversation" and the header's "+": a conversation
+// without a first message (a settings problem stays in the prompt, or is a note in the active tab). With
+// the main window open it is a new tab with the input focused.
 func (w *Window) StartEmpty() { w.startConversation(app.StartOptions{Empty: true}) }
 
-// Resume continues a conversation from the history.
+// NewTab is StartEmpty for callers that mean the tab (tray/hotkey with the window open).
+func (w *Window) NewTab() { w.StartEmpty() }
+
+// Resume continues a conversation from the history (in a new tab; an open one is selected).
 func (w *Window) Resume(id string) { w.startConversation(app.StartOptions{ResumeID: id}) }
+
+// OpenConversation is Resume for a conversation that may be open already (a job's report, the tray's
+// entry): its tab is selected, else a tab is opened for it.
+func (w *Window) OpenConversation(id string) {
+	if t := w.tabFor(id); t != nil {
+		w.SelectTab(t)
+		w.win.Present()
+		return
+	}
+	w.Resume(id)
+}
 
 // Start starts a new conversation with a first message (tests; the prompt's Enter).
 func (w *Window) Start(text string, attachments []string) {
@@ -293,53 +201,89 @@ func (w *Window) Start(text string, attachments []string) {
 }
 
 func (w *Window) startConversation(o app.StartOptions) {
-	if w.expanded || w.closed {
+	if w.closed {
 		return
 	}
-	conv, err := w.app.NewConversation(o, w.sink)
-	if err != nil {
-		var problem *app.ProblemError
-		if errors.As(err, &problem) {
-			w.showError(problem.Text)
-		} else {
-			w.showError(err.Error())
+	if o.ResumeID != "" {
+		if t := w.tabFor(o.ResumeID); t != nil {
+			w.SelectTab(t)
+			return
 		}
-		if o.ResumeID != "" {
+	}
+	t := newTab(w)
+	conv, err := w.app.NewConversation(o, t.sink)
+	if err != nil {
+		problem := err.Error()
+		var pe *app.ProblemError
+		if errors.As(err, &pe) {
+			problem = pe.Text
+		}
+		w.problem(problem)
+		if o.ResumeID != "" && !w.expanded {
 			w.fillRecent()
 		}
 		return
 	}
-	if len(o.Attachments) > 0 {
+	t.conv = conv
+	if len(o.Attachments) > 0 && w.promptAtt != nil && !w.expanded {
 		w.promptAtt.Take()
 	}
-	w.conv = conv
-	w.buildConversation(conv)
-	w.stack.AddNamed(w.conversationPage(), "conversation")
-	w.stack.ShowAll()
-	w.dock.ShowAll() // the zones are no_show_all: they show what the layout says
-	w.stack.SetVisibleChildName("conversation")
-	w.expanded = true
-	w.win.SetKeepAbove(false)
-	w.win.SetSkipTaskbarHint(false)
-	w.win.SetSkipPagerHint(false)
-	w.win.SetTitle(app.WindowTitle(conv.Title()))
+	first := !w.expanded
+	t.build()
+	if first {
+		w.buildMain()
+		w.stack.AddNamed(w.mainPage(), "conversation")
+	}
+	w.addTab(t)
+	if first {
+		w.stack.ShowAll()
+		w.dock.ShowAll() // the zones are no_show_all: they show what the layout says
+		w.stack.SetVisibleChildName("conversation")
+		w.expanded = true
+		w.win.SetKeepAbove(false)
+		w.win.SetSkipTaskbarHint(false)
+		w.win.SetSkipPagerHint(false)
+	}
+	w.updateWindowTitle()
 	switch {
 	case o.ResumeID != "":
 		// The history is laid out once, at the final width (a long chat took seconds per width).
-		w.loading = true
+		t.loading = true
 		conv.Begin()
-		w.grow(func() {
-			w.loading = false
-			if !w.closed {
+		show := func() {
+			t.loading = false
+			if !w.closed && !t.closed {
 				conv.ShowSaved()
 			}
-		})
+		}
+		if first {
+			w.grow(show)
+		} else {
+			glib.IdleAdd(func() bool { show(); return false })
+		}
 	case o.Empty:
 		conv.Begin()
-		w.grow(func() { w.chat.FocusInput() }) // once grown: the layout may move the focus meanwhile
+		if first {
+			w.grow(func() { t.chat.FocusInput() }) // once grown: the layout may move the focus meanwhile
+		} else {
+			glib.IdleAdd(func() bool { t.chat.FocusInput(); return false })
+		}
 	default:
-		w.grow(nil)
+		if first {
+			w.grow(nil)
+		}
 		conv.Begin()
+	}
+}
+
+// problem shows why no conversation could start: under the prompt, or as a note in the active tab.
+func (w *Window) problem(text string) {
+	if !w.expanded {
+		w.showError(text)
+		return
+	}
+	if t := w.Active(); t != nil {
+		t.chat.AddNote(text, app.IconError, app.CSSError, Action{Label: "Open settings", Callback: w.openSettings})
 	}
 }
 
@@ -375,7 +319,9 @@ func (w *Window) grow(then func()) {
 	w.win.Maximize()
 	w.win.SetSizeRequest(-1, -1)
 	w.presentNow()
-	w.chat.FocusInput()
+	if c := w.Chat(); c != nil {
+		c.FocusInput()
+	}
 	if then == nil {
 		return
 	}
@@ -426,56 +372,28 @@ func (w *Window) onKey(keyval uint) bool {
 		w.Close()
 		return true
 	}
-	if w.chat != nil && w.chat.Busy() && w.conv != nil {
-		w.conv.Cancel()
+	if t := w.Active(); t != nil && t.chat.Busy() {
+		t.conv.Cancel()
 		return true
 	}
 	return false
 }
 
-// Close ends the conversation (saved, cancelled; waiting cards rejected) and closes the window.
+// Close closes every conversation (saved, cancelled; waiting cards rejected) and the window (T32: tabs
+// are not restored).
 func (w *Window) Close() {
 	if w.closed {
 		return
 	}
 	w.closed = true
 	w.closePanels()
-	if w.conv != nil {
-		w.conv.Close()
+	for _, t := range w.tabList {
+		t.closed = true
+		t.conv.Close()
 	}
 	w.win.Destroy()
 	if w.opts.OnClosed != nil {
 		w.opts.OnClosed(w)
-	}
-}
-
-// newConversationRequested is the header's "New conversation": close this one, the binary shows a
-// new prompt (owner decision: back to the small prompt).
-func (w *Window) newConversationRequested() {
-	w.Close()
-	if w.opts.OnNewConversation != nil {
-		w.opts.OnNewConversation()
-	}
-}
-
-// stop is the Stop button.
-func (w *Window) stop() {
-	if w.conv != nil {
-		w.conv.Cancel()
-	}
-}
-
-// send is the ChatPanel's onSend.
-func (w *Window) send(text string, attachments []string) {
-	if w.conv == nil {
-		return
-	}
-	text = markdown.Strip(text)
-	selected := w.chat.SelectedTexts()
-	if !w.conv.Send(app.SendOptions{Text: text, Attachments: attachments, Selected: selected}) {
-		// a turn runs, the history is still loading or the conversation is closed: give it back
-		w.chat.SetInputText(text)
-		w.chat.Attachments().Attach(attachments)
 	}
 }
 

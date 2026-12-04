@@ -64,7 +64,10 @@ func loadFixture(t *testing.T) fixture {
 	return f
 }
 
-// The answers equal what app.py's RequestCard._answer_text wrote (testdata/make_answers.py).
+// The answers equal what app.py's RequestCard._answer_text wrote (testdata/make_answers.py), except
+// the closing sentence: G10 removed the result panel, so the fixture (regenerated on purpose) ends
+// "The user sees this output under the code in the conversation." (the clipped long cases changed
+// with it, they keep the end of the text).
 func TestAnswerTextEqualsPython(t *testing.T) {
 	for _, c := range loadFixture(t).Answers {
 		t.Run(c.Name, func(t *testing.T) {
@@ -228,7 +231,7 @@ func TestChemotionRunSavesTheResultAndSyncs(t *testing.T) {
 	got := e.Execute(context.Background(), "p", "result = 1", "chemotion", "")
 	for _, want := range []string{"The code ran successfully.", "Printed output:\nhi", "result = {\n \"n\": [\n  1,\n  \"é\"\n ]\n}",
 		"Saved in `exchange`: chemotion_result_1.json", "Sent from `exchange` to JupyterLab: in.csv",
-		"New or changed in `exchange` from JupyterLab: out.csv", "The user sees this output in the result panel."} {
+		"New or changed in `exchange` from JupyterLab: out.csv", "The user sees this output under the code in the conversation."} {
 		if !strings.Contains(got, want) {
 			t.Errorf("answer lacks %q:\n%s", want, got)
 		}
@@ -261,7 +264,7 @@ func TestChemotionFailureAndNewKernel(t *testing.T) {
 	e, rt, _ := newFake(t, Options{})
 	rt.result = kernel.Result{Error: "Stopped after 42 s (execution_timeout).", NewKernel: true, Result: json.RawMessage("null")}
 	got := e.Execute(context.Background(), "p", "while True: pass", "chemotion", "")
-	want := "The JupyterLab kernel is new (restarted): variables of earlier runs are gone.\n\nThe code failed:\nStopped after 42 s (execution_timeout).\n\nThe user sees this output in the result panel."
+	want := "The JupyterLab kernel is new (restarted): variables of earlier runs are gone.\n\nThe code failed:\nStopped after 42 s (execution_timeout).\n\nThe user sees this output under the code in the conversation."
 	if got != want {
 		t.Errorf("got %q", got)
 	}
@@ -332,7 +335,7 @@ func TestJupyterRunSavesFigures(t *testing.T) {
 	}
 	// An error of the bridge is the answer.
 	ana.err = &jupyter.JupyterError{Message: "JupyterLab is not reachable"}
-	if got := e.Execute(context.Background(), "p", "x", "jupyter", ""); got != "The code failed:\nJupyterLab is not reachable\n\nThe user sees this output in the result panel." {
+	if got := e.Execute(context.Background(), "p", "x", "jupyter", ""); got != "The code failed:\nJupyterLab is not reachable\n\nThe user sees this output under the code in the conversation." {
 		t.Error(got)
 	}
 }
@@ -342,7 +345,7 @@ func TestJobsAndMCPTargets(t *testing.T) {
 	if got := e.Execute(context.Background(), "p", "x", "job", ""); !strings.Contains(got, "Background jobs are not available here.") {
 		t.Error(got)
 	}
-	want := "The tool call failed:\nThe headless interface cannot run 'mcp' code.\n\nThe user sees this output in the result panel."
+	want := "The tool call failed:\nThe headless interface cannot run 'mcp' code.\n\nThe user sees this output under the code in the conversation."
 	if got := e.Execute(context.Background(), "p", "{}", "mcp", "mcp__s__t"); got != want {
 		t.Errorf("mcp: %q", got)
 	}

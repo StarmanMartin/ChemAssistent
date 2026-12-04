@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/StarmanMartin/ChemAssistent/go/internal/app"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/fakeai"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/uilogic"
 )
@@ -43,13 +42,13 @@ func TestWindowExplorerSelectionReachesChatAndDetails(t *testing.T) {
 // The window's ShowAll must neither bring a zone the user hid nor an empty zone back.
 func TestWindowShowAllKeepsHiddenAndEmptyZonesAway(t *testing.T) {
 	saved := map[string]any{"zones": map[string]any{"left": []any{"explorer"}, "center": []any{"details", "conversation"},
-		"right": []any{"results"}, "bottom": []any{}}, "hidden": []any{"left"}}
+		"bottom": []any{}}, "hidden": []any{"left"}}
 	pw := newPanelWindow(t, saved)
 	pw.startEmpty(t)
 	d := pw.Dock()
-	if d.zones["left"].GetVisible() || d.zones["bottom"].GetVisible() || !d.zones["center"].GetVisible() || !d.zones["right"].GetVisible() {
-		t.Fatalf("visible: left %v bottom %v center %v right %v", d.zones["left"].GetVisible(), d.zones["bottom"].GetVisible(),
-			d.zones["center"].GetVisible(), d.zones["right"].GetVisible())
+	if d.zones["left"].GetVisible() || d.zones["bottom"].GetVisible() || !d.zones["center"].GetVisible() {
+		t.Fatalf("visible: left %v bottom %v center %v", d.zones["left"].GetVisible(), d.zones["bottom"].GetVisible(),
+			d.zones["center"].GetVisible())
 	}
 	// the panels' own content is shown
 	if !hasText(pw.Details().Content(), uilogic.EmptyHint) {
@@ -81,7 +80,7 @@ func TestWindowWithoutSourceSaysChemotionIsNotSetUp(t *testing.T) {
 	}
 }
 
-// The panel screenshots (CHEMASSISTENT_SHOT_DIR=<dir> writes them): the dock with all four zones, the
+// The panel screenshots (CHEMASSISTENT_SHOT_DIR=<dir> writes them): the dock with its three zones, the
 // Explorer tree with a page, Details of a sample with analyses expanded, a multi-selection of short cards
 // and a rearranged dock.
 func TestPanelScreenshots(t *testing.T) {
@@ -130,7 +129,7 @@ func TestPanelScreenshots(t *testing.T) {
 	pumpFor(300 * time.Millisecond)
 	pw.shot(t, "dock-details-reaction")
 
-	pw.Dock().Move("details", "right")
+	pw.Dock().Move("details", "bottom")
 	pw.Dock().SetZoneVisible("left", false)
 	pumpFor(400 * time.Millisecond)
 	pw.shot(t, "dock-rearranged")
@@ -155,44 +154,4 @@ func scrollToEnd(w gtk.IWidget) {
 			adj.SetValue(adj.GetUpper() - adj.GetPageSize())
 		}
 	})
-}
-
-// A tab the user closes is reported (the window tells the app, which stops counting it for the pruning);
-// a card the app prunes is not.
-func TestResultsViewReportsTabsTheUserClosed(t *testing.T) {
-	gtkTest(t)
-	rv := NewResultsView()
-	var closed []int
-	rv.OnClosed = func(n int) { closed = append(closed, n) }
-	for _, n := range []int{1, 2} {
-		v := waitingView(n, "p", "x")
-		v.State, v.Actions, v.Editable = app.StateDone, false, false
-		rv.addCard(v, &fakeHandle{})
-		rv.UpdateCard(v)
-	}
-	if tab := rv.cards[1]; tab == nil {
-		t.Fatal("no tab")
-	} else {
-		tab.closeBtn.Clicked()
-	}
-	rv.RemoveCard(2) // the app's pruning
-	if len(closed) != 1 || closed[0] != 1 {
-		t.Fatalf("OnClosed got %v", closed)
-	}
-}
-
-// The tab says "#n Code" for a card the model gave no purpose.
-func TestResultsTabUsesTheRawPurpose(t *testing.T) {
-	gtkTest(t)
-	rv := NewResultsView()
-	v := waitingView(1, "Run code against Chemotion", "x")
-	v.RawPurpose = ""
-	rv.addCard(v, &fakeHandle{})
-	label, err := rv.tabs.GetTabLabel(rv.cards[1].page)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !hasText(label, "#1 Code") {
-		t.Fatalf("tab label %v", labelTexts(label))
-	}
 }

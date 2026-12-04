@@ -3,7 +3,11 @@
 // lays out every wrapped label and a long history froze the window for seconds.
 package replay
 
-import "unicode/utf8"
+import (
+	"unicode/utf8"
+
+	"github.com/StarmanMartin/ChemAssistent/go/internal/app"
+)
 
 const (
 	// Chars is the text a replay step shows (REPLAY_CHARS), Items at most how many messages
@@ -14,7 +18,8 @@ const (
 )
 
 // Item is one thing a replay shows (app.replay_items): Kind "user" (Text, Paths = attachments,
-// Selected = the Explorer selection sent with it), "assistant" (Text) or "note" (Text, Icon, CSS).
+// Selected = the Explorer selection sent with it), "assistant" (Text), "note" (Text, Icon, CSS) or
+// "card" (Card: a finished code card from the notebook, shown read-only).
 type Item struct {
 	Kind     string
 	Text     string
@@ -22,6 +27,26 @@ type Item struct {
 	Selected []string
 	Icon     string
 	CSS      string
+	Card     *app.CardView
+}
+
+// cost is what an item counts for in a chunk: its text (at most MessageChars), a note 100, a card its
+// code and output (like a message).
+func (it Item) cost() int {
+	switch it.Kind {
+	case "note":
+		return 100
+	case "card":
+		if it.Card == nil {
+			return 100
+		}
+		n := utf8.RuneCountInString(it.Card.Code)
+		if r := it.Card.Result; r != nil {
+			n += utf8.RuneCountInString(r.Stdout) + utf8.RuneCountInString(r.Error) + len(r.Result)
+		}
+		return min(n, MessageChars)
+	}
+	return min(utf8.RuneCountInString(it.Text), MessageChars)
 }
 
 // Chunk is how many items from the end of items the next replay step shows: about Chars of
@@ -29,10 +54,7 @@ type Item struct {
 func Chunk(items []Item) int {
 	size, count := 0, 0
 	for i := len(items) - 1; i >= 0; i-- {
-		cost := 100
-		if items[i].Kind != "note" {
-			cost = min(utf8.RuneCountInString(items[i].Text), MessageChars)
-		}
+		cost := items[i].cost()
 		if count > 0 && (size+cost > Chars || count >= Items) {
 			break
 		}

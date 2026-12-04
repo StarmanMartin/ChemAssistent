@@ -30,10 +30,6 @@ const (
 	AutoAlways   = "always"
 )
 
-// MaxResultTabs: the oldest finished cards above this many are dropped (CardRemoved), waiting and
-// running ones stay.
-const MaxResultTabs = 10
-
 // TargetInfo is what a card says per target (app.TARGETS).
 type TargetInfo struct {
 	Default    string // the purpose when the model gave none
@@ -147,6 +143,15 @@ type Card struct {
 	reply   *reply
 	done    chan struct{} // closed with the reply, or when the agent stopped waiting
 	links   []Link
+
+	// What the notebook records (records.go).
+	callID    string // the agent's tool call id ("" for a CLI agent)
+	turn      int    // user messages so far
+	ran       string // the code that ran ("" = it did not)
+	decision  string // run, edited, auto, rejected
+	duration  *float64
+	ok        *bool
+	abandoned bool // the agent stopped waiting before the card ran
 }
 
 func (c *Card) head() string { return fmt.Sprintf("#%d %s", c.number, c.req.Purpose) }
@@ -229,8 +234,10 @@ func (c *Card) Reject(reason string) {
 	if reason != "" {
 		status += ": " + reason
 	}
+	c.decision = "rejected"
 	view := c.setState(StateFailed, status+". The "+TargetOf(c.req.Target).Noun+" did not run.")
 	c.mu.Unlock()
+	c.conv.recordCard(c)
 	c.conv.emit(CardChanged{view})
 	c.answer(false, executor.RejectedText(c.req.Target, reason))
 }
@@ -282,14 +289,16 @@ func (c *Card) finish(code string, req executor.Request, res executor.Result, el
 	c.mu.Lock()
 	c.running = false
 	c.result = cardResult
+	decision := "run"
+	switch {
+	case c.auto != "":
+		decision = "auto"
+	case code != c.req.Code:
+		decision = "edited"
+	}
+	okValue, durationValue := res.OK, roundMilli(elapsed.Seconds())
+	c.ran, c.decision, c.ok, c.duration = code, decision, &okValue, &durationValue
 	if c.event != nil {
-		decision := "run"
-		switch {
-		case c.auto != "":
-			decision = "auto"
-		case code != c.req.Code:
-			decision = "edited"
-		}
 		ok := res.OK
 		duration := roundMilli(elapsed.Seconds())
 		errText := res.Error
@@ -316,6 +325,7 @@ func (c *Card) finish(code string, req executor.Request, res executor.Result, el
 	links := c.conv.collectLinks(c.head(), c.req.Target, cardResult, res)
 	c.links = links
 	c.mu.Unlock()
+	c.conv.recordCard(c)
 	c.conv.emit(CardChanged{view})
 	for _, link := range links {
 		c.conv.addLink(link)
@@ -359,6 +369,7 @@ func (c *Card) abandon() {
 	case c.state == StateWaiting && c.conv.closed.Load():
 		// The conversation is closing: Close rejects the card ("The user closed the conversation.").
 	case c.state == StateWaiting:
+		c.abandoned, c.decision = true, "abandoned"
 		view, changed = c.setState(StateFailed, "Not run: the assistant was stopped."), true
 	case c.state == StateRunning && c.auto != "":
 		if c.cancel != nil {
@@ -367,6 +378,7 @@ func (c *Card) abandon() {
 	}
 	c.mu.Unlock()
 	if changed {
+		c.conv.recordCard(c)
 		c.conv.emit(CardChanged{view})
 	}
 }

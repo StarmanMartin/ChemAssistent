@@ -180,7 +180,7 @@ func TestPromptWithApprovalRoundTrip(t *testing.T) {
 	}
 	e := execs[0]
 	if !e.boolean("ran") || !e.boolean("ok") || e.str("target") != "chemotion" || !strings.Contains(e.str("answer"), "The code ran successfully.") ||
-		!strings.Contains(e.str("answer"), "result = {\n \"n\": 1\n}") || strings.Contains(e.str("answer"), "result panel") {
+		!strings.Contains(e.str("answer"), "result = {\n \"n\": 1\n}") || strings.Contains(e.str("answer"), "under the code in the conversation") {
 		t.Fatalf("execution event: %v answer=%q", e.raw, e.str("answer"))
 	}
 	// the answer the model got is the one in the event
