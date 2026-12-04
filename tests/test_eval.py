@@ -415,3 +415,11 @@ def test_jupyter_option(monkeypatch):
     monkeypatch.delenv("JUPYTER_TOKEN", raising=False)
     with pytest.raises(SystemExit):
         run_eval._with_jupyter(base, "http://host:8899")
+
+
+def test_tool_checks():
+    checks = run_eval.tool_checks({"tools": ["delegate_task", {"name": "execute_python", "min": 2}]},
+                                  {"delegate_task": 2, "execute_python": 1})
+    assert [(c["check"], c["ok"]) for c in checks] == [("called delegate_task at least 1x", True),
+                                                       ("called execute_python at least 2x", False)]
+    assert run_eval.tool_checks({}, {}) == []

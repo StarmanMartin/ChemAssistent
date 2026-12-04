@@ -158,7 +158,7 @@ def load_tasks(path: Path, only: list[str] | None = None) -> tuple[dict, list[di
         if missing_files:
             raise ValueError(f"{path}: {task['id']}: attachment not found: {', '.join(missing_files)}")
         unknown = set(task.get("expect") or {}) - {"answer_contains", "answer_regex", "answer_not_contains",
-                                                   "check", "files"}
+                                                   "check", "files", "tools"}
         if unknown:
             raise ValueError(f"{path}: {task['id']}: unknown expect keys {sorted(unknown)}")
     if only:
@@ -212,6 +212,17 @@ def file_checks(expect: dict, exchange: str) -> list[dict]:
     for pattern in expect.get("files") or []:
         found = sorted(path.name for path in Path(exchange).glob(pattern) if path.is_file()) if exchange else []
         checks.append({"check": f"exchange has {pattern}", "ok": bool(found), "detail": ", ".join(found)})
+    return checks
+
+
+def tool_checks(expect: dict, tool_calls: dict) -> list[dict]:
+    """`tools`: tool names the agent must have called at least once (e.g.
+    "delegate_task"); `{"name": n}` entries need at least n calls."""
+    checks = []
+    for item in expect.get("tools") or []:
+        name, least = (item, 1) if isinstance(item, str) else (item["name"], int(item.get("min", 1)))
+        count = int(tool_calls.get(name, 0))
+        checks.append({"check": f"called {name} at least {least}x", "ok": count >= least, "detail": f"{count} calls"})
     return checks
 
 
@@ -438,6 +449,7 @@ def run_task(config: Config, task: dict, model: str, index: int, chemotion: Chem
         variables["answer"] = record.get("answer", "")
         checks = answer_checks(expect, record["answer"])
         checks += file_checks(expect, variables["exchange"])
+        checks += tool_checks(expect, record["tool_calls"])
         if expect.get("check"):
             outcome = chemotion.run(expect["check"], variables)
             verdict = outcome.get("result")

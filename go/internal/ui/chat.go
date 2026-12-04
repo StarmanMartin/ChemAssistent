@@ -52,8 +52,9 @@ type ChatPanel struct {
 	chips    *Attachments
 	busy     bool
 
-	cards         map[int]*requestCard // the live cards of this conversation, by number
-	answer        *gtk.Label           // the assistant message being streamed
+	cards         map[int]*requestCard      // the live cards of this conversation, by number
+	subagents     map[string]*subagentBlock // the subagents' blocks (G14), by ID
+	answer        *gtk.Label                // the assistant message being streamed
 	answerText    string
 	renderPending bool
 	actions       []*gtk.Button // AddNote's action buttons, until the next message
@@ -74,7 +75,7 @@ func NewChatPanel(onSend func(text string, attachments []string), onStop func())
 	if err != nil {
 		return nil, err
 	}
-	c := &ChatPanel{Box: box, onSend: onSend, cards: map[int]*requestCard{}}
+	c := &ChatPanel{Box: box, onSend: onSend, cards: map[int]*requestCard{}, subagents: map[string]*subagentBlock{}}
 
 	scroller, _ := gtk.ScrolledWindowNew(nil, nil)
 	scroller.SetPolicy(gtk.POLICY_NEVER, gtk.POLICY_AUTOMATIC)
@@ -606,7 +607,11 @@ func (c *ChatPanel) AddCard(ev app.CardAdded, focus bool) {
 	card := newRequestCard(v, handle, v.Auto == "")
 	c.cards[v.Number] = card
 	card.setResult(v)
-	c.add(card)
+	if b := c.subagents[v.Subagent]; v.Subagent != "" && b != nil { // G14: a subagent's card sits in its block
+		b.addCard(card)
+	} else {
+		c.add(card)
+	}
 	if v.Actions && focus {
 		card.run.GrabFocus()
 	}
@@ -702,6 +707,11 @@ func (c *ChatPanel) replayWidgets(item replay.Item) []gtk.IWidget {
 		return userWidgets(item.Text, item.Paths, item.Selected)
 	case "note":
 		return []gtk.IWidget{noteWidget(item.Text, orDefault(item.Icon, defaultIcon), orDefault(item.CSS, defaultCSS))}
+	case "subagent":
+		if item.Sub == nil {
+			return nil
+		}
+		return []gtk.IWidget{replaySubagent(*item.Sub, item.SubCards)}
 	case "card":
 		if item.Card == nil {
 			return nil

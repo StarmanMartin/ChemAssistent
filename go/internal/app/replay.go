@@ -30,6 +30,7 @@ const (
 	KindAssistant = "assistant"
 	KindNote      = "note"
 	KindCard      = "card"
+	KindSubagent  = "subagent" // G14
 )
 
 // ReplayItem is one thing ChatPanel.replay shows: a user message (Text, Paths = its attachments,
@@ -46,6 +47,10 @@ type ReplayItem struct {
 	// Card is the finished code card of KindCard (G10 shared contract with the notebook worker): shown
 	// read-only, no buttons.
 	Card *CardView
+	// Sub and SubCards are a finished subagent of KindSubagent (G14): its block, collapsed, with its cards
+	// read-only; it comes where the parent called delegate_task.
+	Sub      *SubagentView
+	SubCards []CardView
 }
 
 func note(text, icon, css string) ReplayItem {
@@ -62,12 +67,24 @@ func ReplayItems(messages []agent.Message) []ReplayItem {
 // record shows the card (code and output) instead of its note, a card without a call id (a CLI
 // agent's) follows the user message of its turn, and the notes come where they were.
 func ReplayItemsWith(messages []agent.Message, cards []notebook.Card, notes []notebook.Note, exchange string) []ReplayItem {
+	return ReplayItemsFull(messages, cards, notes, exchange, nil)
+}
+
+// ReplayItemsFull is ReplayItemsWith plus the subagents (G14): a delegate_task call that has a record
+// shows the subagent's block with its cards (cards with Subagent set never belong to the main agent's
+// calls); a record without a matching call goes at the end.
+func ReplayItemsFull(messages []agent.Message, cards []notebook.Card, notes []notebook.Note, exchange string, subs []notebook.SubagentRecord) []ReplayItem {
 	byCall := map[string][]int{} // a repeated call id takes its cards one after the other
+	subCards := map[string][]int{}
 	for i, card := range cards {
-		if card.CallID != "" {
+		switch {
+		case card.Subagent != "":
+			subCards[card.Subagent] = append(subCards[card.Subagent], i)
+		case card.CallID != "":
 			byCall[card.CallID] = append(byCall[card.CallID], i)
 		}
 	}
+	queues := notebook.SubagentQueues(subs) // per delegate_task call id, in order
 	used := make([]bool, len(cards))
 	var items []ReplayItem
 	addCard := func(i int) {
@@ -76,6 +93,22 @@ func ReplayItemsWith(messages []agent.Message, cards []notebook.Card, notes []no
 			view := ViewOf(cards[i], exchange)
 			items = append(items, ReplayItem{Kind: KindCard, Card: &view})
 		}
+	}
+	shownSub := map[string]bool{}
+	addSub := func(rec *notebook.SubagentRecord) {
+		if shownSub[rec.ID] {
+			return
+		}
+		shownSub[rec.ID] = true
+		view := viewOfRecord(*rec)
+		item := ReplayItem{Kind: KindSubagent, Sub: &view}
+		for _, i := range subCards[rec.ID] {
+			if !used[i] {
+				used[i] = true
+				item.SubCards = append(item.SubCards, ViewOf(cards[i], exchange))
+			}
+		}
+		items = append(items, item)
 	}
 	sorted := append([]notebook.Note(nil), notes...)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].After < sorted[j].After })
@@ -113,7 +146,7 @@ func ReplayItemsWith(messages []agent.Message, cards []notebook.Card, notes []no
 			items = append(items, ReplayItem{Kind: KindUser, Text: parts.Typed, Paths: parts.Paths, Selected: parts.Selected})
 			turns++
 			for i, card := range cards {
-				if card.CallID == "" && card.Turn == turns {
+				if card.CallID == "" && card.Subagent == "" && card.Turn == turns {
 					addCard(i)
 				}
 			}
@@ -132,6 +165,11 @@ func ReplayItemsWith(messages []agent.Message, cards []notebook.Card, notes []no
 				function, _ := call["function"].(map[string]any)
 				name, _ := function["name"].(string)
 				arguments := decodeArguments(function["arguments"])
+				if id, _ := call["id"].(string); name == "delegate_task" && id != "" && len(queues[id]) > 0 {
+					addSub(&subs[queues[id][0]])
+					queues[id] = queues[id][1:]
+					continue
+				}
 				switch name {
 				case "execute_python", "execute_jupyter", "start_jupyter_job":
 					purpose, _ := arguments["purpose"].(string)
@@ -146,6 +184,11 @@ func ReplayItemsWith(messages []agent.Message, cards []notebook.Card, notes []no
 		}
 	}
 	addNotes(len(messages) + 1<<30)
+	for i := range subs { // records without a matching call, in saved order (addSub skips shown IDs)
+		if subs[i].ID != "" {
+			addSub(&subs[i])
+		}
+	}
 	for i := range cards {
 		addCard(i)
 	}
@@ -197,6 +240,16 @@ func decodeArguments(raw any) map[string]any {
 func cost(item ReplayItem) int {
 	if item.Kind == KindNote {
 		return 100
+	}
+	if item.Kind == KindSubagent && item.Sub != nil {
+		n := utf8.RuneCountInString(item.Sub.Task) + utf8.RuneCountInString(item.Sub.Answer)
+		for _, c := range item.SubCards {
+			n += utf8.RuneCountInString(c.Code)
+			if r := c.Result; r != nil {
+				n += utf8.RuneCountInString(r.Stdout) + utf8.RuneCountInString(r.Error) + len(r.Result)
+			}
+		}
+		return min(n, ReplayMessageChars)
 	}
 	if item.Kind == KindCard && item.Card != nil {
 		n := utf8.RuneCountInString(item.Card.Code)
@@ -255,6 +308,11 @@ type Replayer struct{ earlier []ReplayItem }
 // NewReplayer prepares the replay of messages (Agent.messages without the system prompt).
 func NewReplayer(messages []agent.Message) *Replayer {
 	return &Replayer{earlier: ReplayItems(messages)}
+}
+
+// NewReplayerFull is NewReplayerWith plus the subagents' records (G14).
+func NewReplayerFull(messages []agent.Message, cards []notebook.Card, notes []notebook.Note, exchange string, subs []notebook.SubagentRecord) *Replayer {
+	return &Replayer{earlier: ReplayItemsFull(messages, cards, notes, exchange, subs)}
 }
 
 // NewReplayerWith is NewReplayer with the notebook's card records and notes.

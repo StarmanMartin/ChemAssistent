@@ -8,7 +8,9 @@ It speaks the protocol of dev/g8/design.md. Environment:
                         kept in <script>.pos, shared by programs started one
                         after the other); an entry may hold
       answer         the final answer (default "echo: <text>")
-      calls          [{purpose, code, target, read_only, answer}]: each asks
+      subagents      [{id, index, task, state, answer, error}]: `subagent` events
+                     (state running, then the given end state) before the calls
+      calls          [{purpose, code, target, read_only, answer, subagent}]: each asks
                      the wrapper to approve (event `approve`), then sends an
                      `execution` event (ran = approved)
       tool_calls     [{name, arguments, answer}]: extra tool calls that only
@@ -97,18 +99,24 @@ def handle_prompt(message):
         event.clear()
         send({**reply, "error": {"kind": "stopped", "message": "The conversation was stopped."}})
         return
+    for sub in entry.get("subagents") or []:
+        base = {"event": "subagent", "conversation": params["conversation"], "id": sub["id"],
+                "index": sub.get("index", 1), "task": sub.get("task", "")}
+        send({**base, "state": "running", "answer": "", "error": ""})
+        send({**base, "state": sub.get("state", "done"), "answer": sub.get("answer", ""), "error": sub.get("error", "")})
     for number, call in enumerate(entry.get("calls") or [], 1):
         request = next(approval_ids)
         approvals[request] = queue.Queue()
         started = time.monotonic()
         send({"event": "approve", "request": request, "conversation": params["conversation"],
               "purpose": call.get("purpose", ""), "code": call["code"], "target": call.get("target", "chemotion"),
-              "read_only": bool(call.get("read_only"))})
+              "read_only": bool(call.get("read_only")), "subagent": call.get("subagent")})
         ok = approvals[request].get(timeout=30)
         answer = (call.get("answer") or "Ran.") if ok else "Not run: code execution was not approved by the caller."
         send({"event": "execution", "conversation": params["conversation"], "target": call.get("target", "chemotion"),
               "purpose": call.get("purpose", ""), "code": call["code"],
-              "seconds": round(time.monotonic() - started, 3), "ran": ok, "ok": ok, "answer": answer})
+              "seconds": round(time.monotonic() - started, 3), "ran": ok, "ok": ok, "answer": answer,
+              "subagent": call.get("subagent")})
         conversation["messages"] += [
             {"role": "assistant", "content": None, "tool_calls": [{"id": f"c{number}", "type": "function", "function": {
                 "name": "execute_python", "arguments": json.dumps({"purpose": call.get("purpose", ""), "code": call["code"]})}}]},
@@ -157,6 +165,7 @@ def main():
             if exchange:
                 os.makedirs(exchange, exist_ok=True)
             conversations[ident] = {"messages": [], "usage": [], "model": config.get("ai_model", ""),
+                                    "subagents": params.get("subagents"),
                                     "extra_body": params.get("extra_body"), "origin": params.get("report_origin")}
             send({**reply, "result": {"conversation": ident, "exchange": exchange, "notebook_url": ""}})
         elif method == "prompt":

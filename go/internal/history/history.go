@@ -60,6 +60,8 @@ type Conversation struct {
 	Cards []notebook.Card
 	Notes []notebook.Note
 	Usage map[string]any
+	// Subagents are the records of the conversation's subagents (G14).
+	Subagents []notebook.SubagentRecord
 }
 
 // Extras are what a notebook holds besides the agent's messages.
@@ -67,6 +69,8 @@ type Extras struct {
 	Cards []notebook.Card
 	Notes []notebook.Note
 	Usage map[string]any // token usage so far (agent.UsageTotal keys), nil = unknown
+	// Subagents are the records of the subagents (G14); their cards are in Cards with Subagent set.
+	Subagents []notebook.SubagentRecord
 }
 
 // Extension of a conversation file, and the marker that says the old JSON files were converted.
@@ -156,7 +160,7 @@ func SaveWith(id, title, model string, messages any, roots []string, agent, sess
 	}
 	doc := &notebook.Doc{ID: name(id), Title: shorten(strings.Join(strings.Fields(title), " ")), Model: model,
 		Agent: agent, Session: session, Created: created, Updated: nowSeconds(), Roots: roots, Messages: list,
-		Cards: extras.Cards, Notes: extras.Notes, Usage: extras.Usage}
+		Cards: extras.Cards, Notes: extras.Notes, Usage: extras.Usage, Subagents: extras.Subagents}
 	data, err := notebook.Marshal(doc)
 	if err != nil {
 		return nil, err
@@ -195,7 +199,7 @@ func Load(id string) *Conversation {
 	}
 	return &Conversation{Title: doc.Title, Model: doc.Model, Created: doc.Created, Updated: doc.Updated,
 		Messages: orEmpty(doc.Messages), Roots: doc.Roots, Agent: doc.Agent, Session: doc.Session,
-		Cards: doc.Cards, Notes: doc.Notes, Usage: doc.Usage}
+		Cards: doc.Cards, Notes: doc.Notes, Usage: doc.Usage, Subagents: doc.Subagents}
 }
 
 func orEmpty(m []json.RawMessage) []json.RawMessage {

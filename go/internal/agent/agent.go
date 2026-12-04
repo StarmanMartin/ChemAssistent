@@ -114,6 +114,14 @@ type Options struct {
 	// ReportAPIBug is the report_api_bug tool (only with Developer): args =
 	// title, description; origin = ReportOrigin. nil = unknown.
 	ReportAPIBug func(args map[string]any, origin string) string
+
+	// MaxSubagents (G14): the number of subagents that run at once; 0 = no delegate_task tool.
+	MaxSubagents int
+	// SubagentPrompt is a subagent's system prompt; nil = this agent's SystemPrompt plus a short addendum.
+	SubagentPrompt func(Subagent) string
+	// Subagent is set in a child agent (made by delegate_task): no delegate_task, save_lesson or MCP
+	// admin tools, and every execute call carries it (CallFrom).
+	Subagent *Subagent
 }
 
 // Agent is one conversation.
@@ -137,6 +145,10 @@ type Agent struct {
 	sandbox       *tools.Sandbox
 	jupyter       bool
 	dropReasoning bool
+	subCount      int              // subagents started in this conversation
+	subIDs        map[string]bool  // the subagent IDs used in this conversation (unique, see Subagent)
+	subSem        chan struct{}    // at most MaxSubagents run at once
+	onUsage       func(UsageEntry) // a child reports each completion to its parent
 
 	cancelMu  sync.Mutex
 	cancelFn  context.CancelFunc
@@ -151,6 +163,9 @@ func New(o Options) *Agent {
 		a.client = &Client{URL: o.URL, Token: o.Token}
 	}
 	a.autoRun = validMode(o.AutoRun)
+	if o.MaxSubagents > 0 && o.Subagent == nil {
+		a.subSem = make(chan struct{}, o.MaxSubagents)
+	}
 	a.tools = a.buildTools()
 	a.messages = []Message{{"role": "system", "content": o.SystemPrompt}}
 	historyDir := o.HistoryDir
@@ -188,7 +203,8 @@ func validMode(mode string) string {
 // not yet shared).
 func (a *Agent) buildTools() []tools.Tool {
 	return tools.BuildTools(tools.Options{Mode: a.autoRun, Jupyter: a.jupyter, Developer: a.opts.Developer,
-		Headless: a.opts.Headless, Vision: a.vision == nil || *a.vision})
+		Headless: a.opts.Headless, Vision: a.vision == nil || *a.vision,
+		Subagents: a.canDelegate(), Subagent: a.opts.Subagent != nil})
 }
 
 func (a *Agent) emit(kind string, data any) {
@@ -368,6 +384,21 @@ func (a *Agent) Restore(messages []Message, roots []string) {
 		}
 	}
 	a.closeOpenCalls()
+	// New subagents continue the numbering of the restored ones.
+	a.subCount = 0
+	a.subIDs = map[string]bool{}
+	for _, m := range a.messages {
+		for _, call := range toolCallsOf(m) {
+			if pyStr(asMap(call["function"])["name"]) == tools.DelegateToolName {
+				a.subCount++
+				// the restored subagents' IDs: their call ids (the first one) or "<id>-<n>" (unknown here,
+				// so a repeated call id always gets the suffix)
+				if id := pyStr(call["id"]); id != "" {
+					a.subIDs[id] = true
+				}
+			}
+		}
+	}
 }
 
 // ToMessages converts decoded JSON (history.Load's messages) into messages.
@@ -492,14 +523,16 @@ func (a *Agent) run(ctx context.Context) {
 		}
 	}()
 
-	a.startMCP(ctx)
+	if a.opts.Subagent == nil { // a child shares the parent's hub, which the parent started
+		a.startMCP(ctx)
+	}
 	for round := 0; round < a.maxRounds(); round++ {
 		message, err := a.complete(ctx)
 		if err != nil && !IsStopped(err) {
 			a.mu.Lock()
 			a.closeOpenCalls()
 			a.mu.Unlock()
-			if a.Cancelled() {
+			if a.Cancelled() || ctx.Err() != nil {
 				a.emit("stopped", nil)
 			} else {
 				a.emit("error", err.Error())
@@ -514,12 +547,7 @@ func (a *Agent) run(ctx context.Context) {
 			a.emit("done", nil)
 			return
 		}
-		for _, call := range calls {
-			if a.Cancelled() {
-				break
-			}
-			a.runTool(ctx, call)
-		}
+		a.runCalls(ctx, calls)
 		if a.Cancelled() {
 			break
 		}
@@ -649,6 +677,9 @@ func (a *Agent) complete(ctx context.Context) (Message, error) {
 				a.messages = append(a.messages, result.Message)
 			}
 		}()
+		if a.onUsage != nil {
+			a.onUsage(result.Entry)
+		}
 	}
 	if result == nil {
 		return nil, err
@@ -685,33 +716,102 @@ func decodeValue(raw string) (any, error) {
 	return v, nil
 }
 
-func (a *Agent) runTool(ctx context.Context, call Message) {
-	function := asMap(call["function"])
-	name := pyStr(function["name"])
-	rawArguments := pyStr(function["arguments"])
-	var result string
-	arguments, err := decodeArguments(rawArguments)
-	if err != nil {
-		result = fmt.Sprintf("Invalid JSON arguments (%s); call %s again with a JSON object.", err, name)
-	} else {
-		a.mu.Lock()
-		a.callID = ""
-		if truthy(call["id"]) {
-			a.callID = pyStr(call["id"])
+// runCalls runs one assistant message's tool calls: the delegate_task calls concurrently (the subagent
+// semaphore limits them), the others one after the other as before. The answers are appended in the
+// order of the calls. Without delegate_task calls each answer is appended as soon as it exists.
+func (a *Agent) runCalls(ctx context.Context, calls []Message) {
+	delegates := make([]bool, len(calls))
+	hasDelegate := false
+	for i, call := range calls {
+		delegates[i] = a.isDelegate(call)
+		hasDelegate = hasDelegate || delegates[i]
+	}
+	if !hasDelegate {
+		for _, call := range calls {
+			if a.Cancelled() {
+				break
+			}
+			a.appendResult(call, a.toolResult(ctx, call))
 		}
-		a.mu.Unlock()
-		func() {
-			defer func() {
-				a.mu.Lock()
-				a.callID = ""
-				a.mu.Unlock()
-			}()
-			result = a.dispatch(ctx, name, arguments, rawArguments)
+		return
+	}
+	results := make([]string, len(calls))
+	done := make([]bool, len(calls))
+	// Numbers are given in the calls' order, before anything runs.
+	indexes := make([]int, len(calls))
+	a.mu.Lock()
+	for i := range calls {
+		if delegates[i] {
+			a.subCount++
+			indexes[i] = a.subCount
+		}
+	}
+	a.mu.Unlock()
+	var wg sync.WaitGroup
+	for i, call := range calls {
+		if !delegates[i] {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results[i] = a.toolResultIndexed(ctx, call, indexes[i])
+			done[i] = true
 		}()
 	}
+	for i, call := range calls {
+		if delegates[i] || a.Cancelled() {
+			continue
+		}
+		results[i] = a.toolResult(ctx, call)
+		done[i] = true
+	}
+	wg.Wait() // a child never outlives the turn
+	for i, call := range calls {
+		if done[i] {
+			a.appendResult(call, results[i])
+		}
+	}
+}
+
+func (a *Agent) appendResult(call Message, result string) {
 	a.mu.Lock()
 	a.messages = append(a.messages, Message{"role": "tool", "tool_call_id": call["id"], "content": result})
 	a.mu.Unlock()
+}
+
+// toolResult is the answer text of one call.
+func (a *Agent) toolResult(ctx context.Context, call Message) string {
+	return a.toolResultIndexed(ctx, call, 0)
+}
+
+// toolResultIndexed: index is the subagent number of a delegate_task call (given by runCalls).
+func (a *Agent) toolResultIndexed(ctx context.Context, call Message, index int) string {
+	function := asMap(call["function"])
+	name := pyStr(function["name"])
+	rawArguments := pyStr(function["arguments"])
+	arguments, err := decodeArguments(rawArguments)
+	if err != nil {
+		return fmt.Sprintf("Invalid JSON arguments (%s); call %s again with a JSON object.", err, name)
+	}
+	callID := ""
+	if truthy(call["id"]) {
+		callID = pyStr(call["id"])
+	}
+	if index > 0 { // delegate_task: runs beside other calls, CurrentCallID stays empty
+		return a.delegate(ctx, callID, index, arguments)
+	}
+	// Every executor call carries its call id and subagent (CallFrom).
+	ctx = WithCall(ctx, callID, a.opts.Subagent)
+	a.mu.Lock()
+	a.callID = callID
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		a.callID = ""
+		a.mu.Unlock()
+	}()
+	return a.dispatch(ctx, name, arguments, rawArguments)
 }
 
 // argString is str(arguments.get(key) or "").
@@ -763,7 +863,7 @@ func (a *Agent) dispatch(ctx context.Context, name string, arguments map[string]
 			reminder := a.failedRun
 			a.failedRun = false // one reminder per fixed failure
 			a.mu.Unlock()
-			if reminder && !a.opts.Headless {
+			if reminder && !a.opts.Headless && a.opts.Subagent == nil { // a child has no save_lesson
 				answer += "\n\n" + tools.LessonReminder
 			}
 		}

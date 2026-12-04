@@ -200,3 +200,20 @@ func TestSaveWithKeepsUsage(t *testing.T) {
 		t.Errorf("%+v", got.Usage)
 	}
 }
+
+func TestSaveWithKeepsSubagents(t *testing.T) {
+	stateDir(t)
+	id := NewID()
+	messages := []map[string]any{{"role": "user", "content": "hi"}, {"role": "assistant", "content": "yo"}}
+	extras := Extras{
+		Cards:     []notebook.Card{{Subagent: "call_d", Number: 1, Target: "chemotion", State: notebook.StateDone, Code: "1"}},
+		Subagents: []notebook.SubagentRecord{{ID: "call_d", Index: 1, Task: "t", State: notebook.SubagentDone, Answer: "a"}},
+	}
+	if _, err := SaveWith(id, "T", "m", messages, nil, "api", "", extras); err != nil {
+		t.Fatal(err)
+	}
+	got := Load(id)
+	if got == nil || len(got.Subagents) != 1 || got.Subagents[0].Answer != "a" || len(got.Cards) != 1 || got.Cards[0].Subagent != "call_d" {
+		t.Fatalf("%+v", got)
+	}
+}

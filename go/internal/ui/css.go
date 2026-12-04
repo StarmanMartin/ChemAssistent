@@ -58,6 +58,21 @@ const css = `/* The window is transparent around the rounded prompt box. */
 .inline-card {
     margin: 2px 0;
 }
+.subagent-block {
+    margin: 4px 0;
+    padding: 6px 0 6px 10px;
+    border-left: 2px solid rgba(255, 255, 255, 0.18);
+}
+.subagent-block.running {
+    border-left-color: #2a9fd8;
+}
+.subagent-block.failed {
+    border-left-color: #c0505a;
+}
+.subagent-name {
+    color: #ffffff;
+    font-weight: bold;
+}
 .inline-result {
     border-top: 1px solid rgba(255, 255, 255, 0.10);
     padding-top: 8px;

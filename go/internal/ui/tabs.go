@@ -36,7 +36,8 @@ type Tab struct {
 	loading    bool // a continued conversation is being laid out (ShowSaved comes after the window grew)
 	closed     bool
 	cardStates map[int]string
-	confirm    *closeConfirm // the open "still working" question, nil without one
+	subIndex   map[string]int // G14: subagent ID -> its number (notifications)
+	confirm    *closeConfirm  // the open "still working" question, nil without one
 
 	queueMu   sync.Mutex
 	queue     []app.Event
@@ -53,7 +54,7 @@ type tabLabel struct {
 }
 
 func newTab(w *Window) *Tab {
-	return &Tab{w: w, cardStates: map[int]string{}, links: newLinksBox()}
+	return &Tab{w: w, cardStates: map[int]string{}, subIndex: map[string]int{}, links: newLinksBox()}
 }
 
 // Conversation is the tab's conversation.
@@ -219,8 +220,20 @@ func (t *Tab) handle(e app.Event) {
 		t.cardStates[e.Card.Number] = e.Card.State
 		t.updateWaiting()
 		if e.Card.Actions && e.Card.State == app.StateWaiting && (!active || !w.win.IsActive()) && w.opts.NotifyCard != nil {
-			w.opts.NotifyCard(t.conv.ID(), e.Card.Purpose) // T33: the user is not looking at it
+			purpose := e.Card.Purpose
+			if e.Card.Subagent != "" { // G14: say whose card it is
+				if idx, ok := t.subIndex[e.Card.Subagent]; ok {
+					purpose = app.SubagentLabel(idx, purpose)
+				}
+			}
+			w.opts.NotifyCard(t.conv.ID(), purpose) // T33: the user is not looking at it
 		}
+	case app.SubagentStarted:
+		t.subIndex[e.Sub.ID] = e.Sub.Index
+		chat.AddSubagent(e.Sub)
+	case app.SubagentChanged:
+		t.subIndex[e.Sub.ID] = e.Sub.Index
+		chat.UpdateSubagent(e.Sub)
 	case app.CardChanged:
 		chat.UpdateCard(e.Card)
 		t.cardStates[e.Card.Number] = e.Card.State
@@ -287,7 +300,7 @@ func replayItems(r *app.Replayer) []replay.Item {
 		items := make([]replay.Item, 0, len(chunk)+len(all))
 		for _, it := range chunk {
 			items = append(items, replay.Item{Kind: it.Kind, Text: it.Text, Paths: it.Paths, Selected: it.Selected,
-				Icon: it.Icon, CSS: it.CSS, Card: it.Card})
+				Icon: it.Icon, CSS: it.CSS, Card: it.Card, Sub: it.Sub, SubCards: it.SubCards})
 		}
 		all = append(items, all...)
 	}

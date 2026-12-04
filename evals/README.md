@@ -75,7 +75,7 @@ a server that reports none gives `–`.
       "jupyter": false,
       "expect": {
         "answer_contains": ["…"], "answer_not_contains": ["…"], "answer_regex": "…",
-        "files": ["*.png"],
+        "files": ["*.png"], "tools": ["delegate_task", {"name": "execute_python", "min": 2}],
         "check": "Python; result = True, or a text saying what is wrong"
       },
       "cleanup": "Python",
@@ -110,6 +110,9 @@ a server that reports none gives `–`.
   RDKit, pandas, NumPy/SciPy and matplotlib for the shipped tasks.
 - `expect.files`: glob patterns that must each match a file in the exchange
   folder (`figure_<n>.png` is a figure the agent showed).
+- `expect.tools`: tool names the agent must have called (a name, or
+  `{"name", "min"}` for at least `min` calls), e.g. `delegate_task` for a task
+  meant to be delegated (subagents, G14).
 - A run passes if it ended without error or timeout and every check holds.
   Answer checks compare NFKC-normalized (C₈H₁₀N₄O₂ = C8H10N4O2), case-folded
   text; `answer_regex` is a pattern or a list (case-insensitive).

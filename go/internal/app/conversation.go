@@ -58,6 +58,11 @@ type Conversation struct {
 	emitMu   sync.Mutex
 	chatBusy bool
 
+	// G14: the subagents of this conversation (subagents.go); subMu also orders their events.
+	subMu   sync.Mutex
+	subs    map[string]*subState
+	subList []string // IDs in start order
+
 	closed     atomic.Bool
 	closedSent bool
 	shutdown   chan struct{}
@@ -193,6 +198,7 @@ func newConversation(app *App, cfg config.Config, o StartOptions, saved *history
 			c.cardCount = max(c.cardCount, rec.Number)
 		}
 		c.priorUsage = saved.Usage
+		c.restoreSubagents(saved.Subagents)
 		c.loading = true
 	}
 	return c, nil
@@ -201,10 +207,20 @@ func newConversation(app *App, cfg config.Config, o StartOptions, saved *history
 // newBuiltinAgent is the built-in agent (OpenAI-compatible API) with the conversation's tools.
 func (c *Conversation) newBuiltinAgent() Agent {
 	app, cfg := c.app, c.cfg
-	prompt := prompts.SystemPrompt(prompts.Options{Workspace: c.workspace, Jupyter: c.runner != nil, Exchange: c.exchange,
-		SkillsDir: app.deps.SkillsDir, Developer: cfg.DeveloperMode, History: cfg.HistoryAccess})
+	base := prompts.Options{Workspace: c.workspace, Jupyter: c.runner != nil, Exchange: c.exchange,
+		SkillsDir: app.deps.SkillsDir, Developer: cfg.DeveloperMode, History: cfg.HistoryAccess}
+	main := base
+	main.Subagents = true // G14: delegate_task
+	prompt := prompts.SystemPrompt(main)
 	return agent.New(agent.Options{
 		URL: cfg.AIURL, Token: cfg.AIToken, Model: cfg.AIModel, SystemPrompt: prompt, Execute: c,
+		MaxSubagents: MaxSubagents,
+		SubagentPrompt: func(s agent.Subagent) string {
+			o := base // a copy: Subagents stays false in a child
+			o.SubagentIndex, o.SubagentTask = s.Index, s.Task
+			o.Developer = false // a child has no report_api_bug (agent.newChild)
+			return prompts.SystemPrompt(o)
+		},
 		OnEvent: c.onAgentEvent, AutoRun: cfg.AutoRun, Exchange: c.exchange, Vision: app.Vision(cfg, cfg.AIModel), MCP: c.hub,
 		Workspace: c.workspace, SkillsDir: app.deps.SkillsDir, HistoryAccess: cfg.HistoryAccess, Developer: cfg.DeveloperMode,
 		Jobs: func() string { return app.Jobs.Info(c.id) },
@@ -396,7 +412,7 @@ func (c *Conversation) ShowSaved() {
 	c.mu.Lock()
 	cards, notes := append([]notebook.Card(nil), c.records...), append([]notebook.Note(nil), c.notes...)
 	c.mu.Unlock()
-	c.emit(Replay{NewReplayerWith(c.agent.Messages()[1:], cards, notes, c.exchange)})
+	c.emit(Replay{NewReplayerFull(c.agent.Messages()[1:], cards, notes, c.exchange, c.subagentRecords())})
 	c.note(Note{Text: "Continued from the history.", Icon: IconHistory, CSS: CSSDim})
 	if c.runner != nil && c.hasJupyterCall() {
 		c.addLink(Link{Section: "JupyterLab", Text: "Notebook of this conversation", URL: c.NotebookURL()})
@@ -408,6 +424,14 @@ func (c *Conversation) ShowSaved() {
 }
 
 func (c *Conversation) hasJupyterCall() bool {
+	c.mu.Lock()
+	for _, rec := range c.records { // a subagent's calls are not in the main agent's messages
+		if rec.Subagent != "" && rec.Target == executor.TargetJupyter {
+			c.mu.Unlock()
+			return true
+		}
+	}
+	c.mu.Unlock()
 	for _, message := range c.agent.Messages() {
 		for _, call := range toolCalls(message) {
 			if function, _ := call["function"].(map[string]any); function != nil && function["name"] == "execute_jupyter" {
@@ -620,10 +644,17 @@ func (c *Conversation) onAgentEvent(kind string, data any) {
 	if c.closed.Load() {
 		return
 	}
-	if kind != "text" && kind != "thinking" {
+	streaming := kind == "text" || kind == "thinking"
+	if ev, ok := data.(agent.SubagentEvent); ok && kind == agent.EventSubagentEvent {
+		streaming = ev.Kind == "text" || ev.Kind == "thinking" // a child's stream: no usage change
+	}
+	if !streaming {
 		c.checkUsage()
 	}
 	switch kind {
+	case agent.EventSubagentStart, agent.EventSubagentEvent, agent.EventSubagentEnd:
+		c.onSubagentEvent(kind, data) // from several goroutines at once; never touches the main chat's stream
+		return
 	case "text":
 		text, _ := data.(string)
 		c.emit(Text{text})
@@ -721,7 +752,7 @@ func (c *Conversation) saveHistory() {
 		session = sa.Session()
 	}
 	data, err := history.SaveWith(c.id, title, config.ModelName(c.agent.Model()), messages, roots, c.cfg.Agent, session,
-		history.Extras{Cards: cards, Notes: notes, Usage: c.usageSnapshot()})
+		history.Extras{Cards: cards, Notes: notes, Usage: c.usageSnapshot(), Subagents: c.subagentRecords()})
 	if err != nil {
 		c.app.log.Warn("Could not save the conversation", "error", err)
 		return
@@ -847,13 +878,21 @@ func (c *Conversation) Execute(ctx context.Context, purpose, code, target, tool 
 	card := &Card{conv: c, req: executor.Request{Purpose: purpose, Code: code, Target: target, Tool: tool},
 		when: time.Now(), auto: auto, reason: reason, state: StateWaiting, done: make(chan struct{})}
 	card.status = card.waitingStatus()
-	callID := c.agent.CurrentCallID()
+	callID, sub := agent.CallFrom(ctx)
+	if callID == "" && sub == nil {
+		callID = c.agent.CurrentCallID()
+	}
 	card.callID = callID
+	subLabel := ""
+	if sub != nil {
+		card.subagent = sub.ID
+		subLabel = fmt.Sprintf("Subagent %d: ", sub.Index)
+	}
 	card.turn = c.turnCount()
 	c.mu.Lock()
 	c.cardCount++
 	card.number = c.cardCount
-	if c.recording && callID != "" {
+	if c.recording && callID != "" && sub == nil { // a child's calls are not in the recorded messages
 		toolName := ToolNames[target]
 		if toolName == "" {
 			toolName = "execute_python"
@@ -882,12 +921,14 @@ func (c *Conversation) Execute(ctx context.Context, purpose, code, target, tool 
 	if auto != "" {
 		text += " · auto-run"
 	}
-	c.note(Note{Text: text, Icon: IconRun, CSS: CSSDim})
+	if sub == nil { // a subagent's card sits in its block: no line in the main chat
+		c.note(Note{Text: text, Icon: IconRun, CSS: CSSDim})
+	}
 	if auto != "" {
 		c.setBusy(true, "Running automatically…")
 		card.start(code)
 	} else {
-		c.setBusy(true, fmt.Sprintf("Waiting for you to confirm or reject the %s in the conversation…", info.Noun))
+		c.setBusy(true, subLabel+fmt.Sprintf("Waiting for you to confirm or reject the %s in the conversation…", info.Noun))
 	}
 
 	select {
@@ -897,7 +938,7 @@ func (c *Conversation) Execute(ctx context.Context, purpose, code, target, tool 
 		return executor.StoppedText
 	}
 	if c.isChatBusy() {
-		c.setBusy(true, "Working…")
+		c.setBusy(true, c.workingStatus())
 	}
 	card.mu.Lock()
 	r := card.reply

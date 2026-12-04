@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/StarmanMartin/ChemAssistent/go/internal/apiversions"
@@ -131,6 +132,12 @@ type Options struct {
 	HistoryDir string // default paths.HistoryDir()
 	// Headless: the headless package (no window, no save_lesson).
 	Headless bool
+	// Subagents (G14): the main assistant may delegate (a paragraph on when to). Zero = off.
+	Subagents bool
+	// SubagentIndex > 0: this is the system prompt of subagent number SubagentIndex working on
+	// SubagentTask (no delegation paragraph, no lesson/MCP-management instructions, an addendum).
+	SubagentIndex int
+	SubagentTask  string
 }
 
 // SystemPrompt is workspace.system_prompt.
@@ -179,15 +186,43 @@ func SystemPrompt(o Options) string {
 		prompt += strings.Replace(HistoryPromptTemplate, "{history}", dir, 1)
 	}
 	prompt += PapersPrompt
-	if !o.Headless {
+	child := o.SubagentIndex > 0
+	if !o.Headless && !child {
 		prompt += MCPPrompt
 	}
+	if o.Subagents && !child {
+		prompt += SubagentsPrompt
+	}
 	learned := lessons.PromptSection() // not formatted: lessons may contain braces
-	if !o.Headless {
+	if !o.Headless && !child {
 		prompt += LessonsPrompt
 	}
 	if learned != "" {
 		prompt += LessonsHeader + learned + "\n"
 	}
+	if child {
+		prompt += SubagentAddendum(o.SubagentIndex, o.SubagentTask)
+	}
 	return prompt
+}
+
+// SubagentsPrompt (G14) tells the main assistant when to use delegate_task.
+const SubagentsPrompt = "\n## Subagents\n" +
+	"- `delegate_task` hands a self-contained part of the work to a subagent with its own context and the same\n" +
+	"  tools. Use it for independent parts that can run in parallel (several calls in one message run at once, at\n" +
+	"  most 3) or to keep long detail (a long document, many elements) out of this conversation. Give each a\n" +
+	"  complete `task` (it has not seen this conversation) and the ids/paths in `context`. Do not delegate small\n" +
+	"  or strictly sequential steps: do those yourself. Check what it reports before you rely on it.\n"
+
+// SubagentAddendum (G14) is appended to a subagent's system prompt.
+func SubagentAddendum(index int, task string) string {
+	text := "\n## You are subagent " + strconv.Itoa(index) + "\n" +
+		"- You work on one task delegated by the main assistant; do only that task. You cannot delegate and have\n" +
+		"  no save_lesson. The user sees your code and confirms it as usual.\n" +
+		"- Finish with a concise, complete answer for the main assistant: results, ids, file paths, and what\n" +
+		"  failed. The main assistant sees only that answer, not your steps.\n"
+	if task != "" {
+		text += "- Your task: " + task + "\n"
+	}
+	return text
 }
