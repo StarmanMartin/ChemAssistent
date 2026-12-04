@@ -74,7 +74,7 @@ func ViewOf(rec notebook.Card, exchange string) CardView {
 	}
 	view := CardView{Number: rec.Number, Purpose: rec.Purpose, RawPurpose: rec.RawPurpose, Code: rec.Code, Language: language,
 		Target: rec.Target, Tool: rec.Tool, Tag: rec.Tag, Time: rec.Time, Auto: rec.Auto, AutoBadge: badge, AutoReason: rec.AutoReason,
-		RunLabel: info.RunLabel, RunTooltip: info.RunTooltip, Noun: info.Noun, State: rec.State, Status: rec.Status}
+		Subagent: rec.Subagent, RunLabel: info.RunLabel, RunTooltip: info.RunTooltip, Noun: info.Noun, State: rec.State, Status: rec.Status}
 	if view.Purpose == "" {
 		view.Purpose = info.Default
 	}
@@ -100,7 +100,7 @@ func ViewOf(rec notebook.Card, exchange string) CardView {
 // record is the card as the notebook keeps it (c.mu held). A card that never ran has no outputs.
 func (c *Card) record() notebook.Card {
 	view := c.view()
-	rec := notebook.Card{CallID: c.callID, Turn: c.turn, Number: c.number, Purpose: view.Purpose, RawPurpose: c.req.Purpose,
+	rec := notebook.Card{CallID: c.callID, Subagent: c.subagent, Turn: c.turn, Number: c.number, Purpose: view.Purpose, RawPurpose: c.req.Purpose,
 		Tool: view.Tool, Target: c.req.Target, Tag: view.Tag, Language: view.Language, Time: view.Time, Auto: c.auto,
 		AutoReason: c.reason, Status: c.status, Decision: c.decision, DurationS: c.duration, OK: c.ok, Code: c.req.Code}
 	if c.ran != "" {

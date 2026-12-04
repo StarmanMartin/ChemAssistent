@@ -172,14 +172,15 @@ func (c *Conversation) usageSnapshot() map[string]any {
 
 // checkUsage emits UsageChanged when the agent has finished another chat completion since the last call.
 func (c *Conversation) checkUsage() {
-	entries := c.agentUsage()
+	// Several goroutines call this while subagents run: read and emit in one step, so the events keep the
+	// order of the entries.
 	c.usageMu.Lock()
-	changed := len(entries) != c.usageSeen
-	c.usageSeen = len(entries)
-	c.usageMu.Unlock()
-	if !changed {
+	defer c.usageMu.Unlock()
+	entries := c.agentUsage()
+	if len(entries) == c.usageSeen {
 		return
 	}
+	c.usageSeen = len(entries)
 	last, total := UsageTokens(c.priorUsage, entries)
 	c.emit(UsageChanged{Last: last, Total: total})
 }

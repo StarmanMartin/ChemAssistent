@@ -147,6 +147,7 @@ type Card struct {
 
 	// What the notebook records (records.go).
 	callID    string // the agent's tool call id ("" for a CLI agent)
+	subagent  string // G14: the ID of the subagent that asked ("" = the main agent)
 	turn      int    // user messages so far
 	ran       string // the code that ran ("" = it did not)
 	decision  string // run, edited, auto, rejected
@@ -190,7 +191,7 @@ func (c *Card) view() CardView {
 	}
 	return CardView{Number: c.number, Purpose: purpose, RawPurpose: c.req.Purpose, Code: c.req.Code, Language: language, Target: c.req.Target,
 		Tool: c.req.Tool, Tag: tag, Time: c.when.Format("15:04:05"), Auto: c.auto, AutoBadge: badge, AutoReason: c.reason,
-		RunLabel: info.RunLabel, RunTooltip: info.RunTooltip, Noun: info.Noun, State: c.state, Status: c.status,
+		Subagent: c.subagent, RunLabel: info.RunLabel, RunTooltip: info.RunTooltip, Noun: info.Noun, State: c.state, Status: c.status,
 		Editable: c.state == StateWaiting && c.auto == "", Actions: c.state == StateWaiting && c.auto == "",
 		Running: c.running, Result: c.result}
 }
