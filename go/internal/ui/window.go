@@ -61,6 +61,7 @@ type Window struct {
 	recentIDs  map[uintptr]string
 	recentRows []*gtk.ListBoxRow
 	promptAtt  *Attachments
+	promptWalk inputWalk // Up/Down through the sent messages in the prompt entry (prompt.go)
 
 	// main page
 	tabs     *gtk.Notebook

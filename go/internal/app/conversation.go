@@ -401,6 +401,7 @@ func (c *Conversation) ShowSaved() {
 	if c.runner != nil && c.hasJupyterCall() {
 		c.addLink(Link{Section: "JupyterLab", Text: "Notebook of this conversation", URL: c.NotebookURL()})
 	}
+	c.conversationLinks(true)
 	c.jupyterNote()
 	c.emit(FocusInput{})
 	go c.deliverJobs() // jobs that ended while it was closed
@@ -730,6 +731,7 @@ func (c *Conversation) saveHistory() {
 	c.recordsDirty = false
 	c.mu.Unlock()
 	c.copyToJupyter(data)
+	c.conversationLinks(false)
 }
 
 // saveTraining writes the teaching-data record (a small local file, like the history); failures are

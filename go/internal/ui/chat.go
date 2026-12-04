@@ -12,6 +12,7 @@ import (
 	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/gtkx"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/markdown"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/replay"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/uilogic"
 )
 
 const (
@@ -45,6 +46,7 @@ type ChatPanel struct {
 	spinner  *gtk.Spinner
 	status   *gtk.Label
 	input    *gtk.TextView
+	walk     inputWalk // Up/Down through the sent messages (T36)
 	send     *gtk.Button
 	stop     *gtk.Button
 	chips    *Attachments
@@ -117,8 +119,15 @@ func NewChatPanel(onSend func(text string, attachments []string), onStop func())
 	c.input.SetTopMargin(6)
 	c.input.SetBottomMargin(6)
 	addClass(c.input, "chat-input")
+	c.walk = newInputWalk()
+	if buf, err := c.input.GetBuffer(); err == nil {
+		buf.Connect("changed", c.walk.edited)
+	}
 	c.input.Connect("key-press-event", func(_ *gtk.TextView, ev *gdk.Event) bool {
 		k := gdk.EventKeyNewFromEvent(ev)
+		if c.historyKey(k) {
+			return true
+		}
 		if (k.KeyVal() == gdk.KEY_Return || k.KeyVal() == gdk.KEY_KP_Enter) &&
 			gdk.ModifierType(k.State())&gdk.SHIFT_MASK == 0 {
 			c.doSend()
@@ -174,6 +183,78 @@ func (c *ChatPanel) InputText() string {
 func (c *ChatPanel) SetInputText(text string) {
 	buf, _ := c.input.GetBuffer()
 	buf.SetText(text)
+}
+
+// inputHooks are the app's side of the input history: the sent messages (newest first) and the note of
+// a message that was just sent. Set when the window is built; nil = no history.
+var inputHooks struct {
+	items func() []string
+	sent  func(text string)
+}
+
+// inputWalk is one input field's Up/Down walk: the history walker and the flag that tells the walk's own
+// text changes from the user's edits (which end the walk).
+type inputWalk struct {
+	h      *uilogic.InputHistory
+	moving bool
+}
+
+func newInputWalk() inputWalk { return inputWalk{h: uilogic.NewInputHistory(nil)} }
+
+// edited is the buffer's/entry's "changed": a change the walk did not make ends the walk.
+func (k *inputWalk) edited() {
+	if !k.moving {
+		k.h.Reset()
+	}
+}
+
+// step takes one step back (up) or forward; ok = the text to show. The messages are fetched when a
+// walk starts.
+func (k *inputWalk) step(up bool, current string) (string, bool) {
+	if up {
+		if !k.h.Walking() && inputHooks.items != nil {
+			k.h.SetItems(inputHooks.items())
+		}
+		return k.h.Prev(current)
+	}
+	return k.h.Next()
+}
+
+// sent ends the walk and tells the app what was sent.
+func (k *inputWalk) sent(text string) {
+	k.h.Reset()
+	if inputHooks.sent != nil && strings.TrimSpace(text) != "" {
+		inputHooks.sent(text)
+	}
+}
+
+// historyKey: Up on the first display line / Down on the last one walks through the sent messages
+// (else the text view moves the cursor as usual). True = handled.
+func (c *ChatPanel) historyKey(k *gdk.EventKey) bool {
+	key := k.KeyVal()
+	if (key != gdk.KEY_Up && key != gdk.KEY_Down && key != gdk.KEY_KP_Up && key != gdk.KEY_KP_Down) ||
+		gdk.ModifierType(k.State())&(gdk.SHIFT_MASK|gdk.CONTROL_MASK|gdk.MOD1_MASK|gdk.SUPER_MASK) != 0 {
+		return false
+	}
+	up := key == gdk.KEY_Up || key == gdk.KEY_KP_Up
+	buf, _ := c.input.GetBuffer()
+	cursor := buf.GetIterAtMark(buf.GetInsert())
+	edge := buf.GetStartIter()
+	if !up {
+		edge = buf.GetEndIter()
+	}
+	if c.input.GetIterLocation(cursor).GetY() != c.input.GetIterLocation(edge).GetY() {
+		return false // not on the first / last line
+	}
+	text, ok := c.walk.step(up, c.InputText())
+	if !ok {
+		return up && c.walk.h.Walking() // at the oldest: stay
+	}
+	c.walk.moving = true
+	buf.SetText(text)
+	buf.PlaceCursor(buf.GetEndIter())
+	c.walk.moving = false
+	return true
 }
 
 // Attachments are the chips above the input (the app attaches and takes paths through them).
@@ -293,6 +374,7 @@ func (c *ChatPanel) doSend() {
 	}
 	c.SetInputText("")
 	attachments := c.chips.Take()
+	c.walk.sent(text)
 	if text == "" {
 		text = "Have a look at the attachments."
 	}

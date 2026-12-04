@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"github.com/gotk3/gotk3/gdk"
 	"github.com/gotk3/gotk3/gtk"
 	"github.com/gotk3/gotk3/pango"
 
@@ -33,6 +34,13 @@ func (w *Window) buildPrompt() gtk.IWidget {
 	w.entry.SetWidthChars(56)
 	w.entry.SetPlaceholderText("e.g. “Which samples are in my collection Main Test?”")
 	w.entry.Connect("activate", func() { w.submit() })
+	inputHooks.items, inputHooks.sent = w.app.SentMessages, w.app.NoteSent
+	w.promptWalk = newInputWalk()
+	w.entry.Connect("changed", w.promptWalk.edited)
+	w.entry.Connect("key-press-event", func(_ *gtk.Entry, ev *gdk.Event) bool {
+		return w.promptHistoryKey(gdk.EventKeyNewFromEvent(ev))
+	})
+	w.app.LoadSentHistory(nil)  // read the saved messages in the background now
 	gtkx.DragDestUnset(w.entry) // the entry has its own drop handling (it inserts the URIs as text)
 	w.promptAtt = NewAttachments(func() { w.entry.GrabFocus() })
 	row := newBox(gtk.ORIENTATION_HORIZONTAL, 6)
@@ -65,7 +73,51 @@ func (w *Window) buildPrompt() gtk.IWidget {
 
 	outer := newBox(gtk.ORIENTATION_HORIZONTAL, 0)
 	outer.PackStart(box, true, true, 0)
-	return outer
+	// Dragging the prompt by its background (WPG13.6): the labels have no window of their own, so their
+	// presses reach this box; the entry, buttons and list rows take theirs.
+	drag, _ := gtk.EventBoxNew()
+	drag.AddEvents(int(gdk.BUTTON_PRESS_MASK))
+	drag.Connect("button-press-event", func(_ *gtk.EventBox, ev *gdk.Event) bool {
+		b := gdk.EventButtonNewFromEvent(ev)
+		return w.promptPress(uint(b.Button()), int(b.XRoot()), int(b.YRoot()), b.Time())
+	})
+	drag.Add(outer)
+	return drag
+}
+
+// promptMoveHook replaces the window move in tests.
+var promptMoveHook func(button uint)
+
+// promptPress starts moving the window when the primary button goes down on the prompt's background.
+func (w *Window) promptPress(button uint, rootX, rootY int, ts uint32) bool {
+	if button != uint(gdk.BUTTON_PRIMARY) {
+		return false
+	}
+	if promptMoveHook != nil {
+		promptMoveHook(button)
+		return true
+	}
+	w.beginMove(button, rootX, rootY, ts)
+	return true
+}
+
+// promptHistoryKey: Up/Down in the prompt's entry walk through the sent messages.
+func (w *Window) promptHistoryKey(k *gdk.EventKey) bool {
+	key := k.KeyVal()
+	if (key != gdk.KEY_Up && key != gdk.KEY_Down) ||
+		gdk.ModifierType(k.State())&(gdk.SHIFT_MASK|gdk.CONTROL_MASK|gdk.MOD1_MASK|gdk.SUPER_MASK) != 0 {
+		return false
+	}
+	current, _ := w.entry.GetText()
+	text, ok := w.promptWalk.step(key == gdk.KEY_Up, current)
+	if !ok {
+		return key == gdk.KEY_Up && w.promptWalk.h.Walking()
+	}
+	w.promptWalk.moving = true
+	w.entry.SetText(text)
+	w.entry.SetPosition(-1)
+	w.promptWalk.moving = false
+	return true
 }
 
 // OpenPrompt shows the prompt centered on the work area and focuses its entry.
@@ -174,5 +226,6 @@ func (w *Window) submit() {
 		w.StartEmpty() // Enter on an empty prompt: the conversation view, nothing asked yet
 		return
 	}
+	w.promptWalk.sent(text)
 	w.startConversation(app.StartOptions{Text: text, Attachments: append([]string(nil), w.promptAtt.Paths...)})
 }
