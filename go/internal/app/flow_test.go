@@ -745,6 +745,9 @@ func TestLinksOfARun(t *testing.T) {
 	}
 	var got []string
 	for _, l := range links {
+		if l.Section == "Conversation" { // the notebook link of the saved turn (convlinks_test.go)
+			continue
+		}
 		got = append(got, l.Section+"|"+l.Text+"|"+l.URL+"|"+l.Source)
 	}
 	want := []string{
