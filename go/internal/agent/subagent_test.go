@@ -524,3 +524,30 @@ func TestThreeSubagentsAndReadersAreRaceFree(t *testing.T) {
 		t.Fatalf("usage %d", len(e.agent.Usage()))
 	}
 }
+
+// A repeated delegate_task call id (servers without ids number them anew after a restart) gives the new
+// subagent a unique ID; CallID stays the call's id.
+func TestRepeatedCallIDGivesAUniqueSubagentID(t *testing.T) {
+	e := newSubEnv(t, newGate(0), func(body map[string]any) fakeai.Turn {
+		if isChild(body) {
+			return fakeai.Turn{Content: "child"}
+		}
+		if lastOf(body)["role"] == "tool" {
+			return fakeai.Turn{Content: "ok"}
+		}
+		return delegateTurn("again") // call id "d1"
+	})
+	old := []Message{
+		{"role": "user", "content": "before"},
+		{"role": "assistant", "content": nil, "tool_calls": []any{
+			map[string]any{"id": "d1", "type": "function", "function": map[string]any{"name": "delegate_task", "arguments": `{"task":"a"}`}}}},
+		{"role": "tool", "tool_call_id": "d1", "content": "Subagent 1 finished.\n\nr"},
+		{"role": "assistant", "content": "done"},
+	}
+	e.agent.Restore(old, nil)
+	e.agent.Send("more", nil)
+	sub := e.eventsOf(EventSubagentStart)[0].(Subagent)
+	if sub.ID != "d1-2" || sub.CallID != "d1" || sub.Index != 2 {
+		t.Fatalf("%+v", sub)
+	}
+}

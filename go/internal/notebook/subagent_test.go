@@ -132,3 +132,37 @@ func TestCompleteIgnoresDelegateTask(t *testing.T) {
 		t.Errorf("%d cards, want the 2 execute_python ones", len(cards))
 	}
 }
+
+// Two delegate_task calls with the same id (in different turns) each get their own record, in Index
+// order; the record's CallID is the call it belongs to.
+func TestSubagentsWithARepeatedCallID(t *testing.T) {
+	d := &Doc{ID: "x", Messages: []json.RawMessage{
+		raw(t, map[string]any{"role": "user", "content": "one"}),
+		raw(t, map[string]any{"role": "assistant", "content": nil, "tool_calls": []any{toolCall("call_1", "delegate_task", map[string]any{"task": "first"})}}),
+		raw(t, map[string]any{"role": "tool", "tool_call_id": "call_1", "content": "Subagent 1 finished."}),
+		raw(t, map[string]any{"role": "user", "content": "two"}),
+		raw(t, map[string]any{"role": "assistant", "content": nil, "tool_calls": []any{toolCall("call_1", "delegate_task", map[string]any{"task": "second"})}}),
+		raw(t, map[string]any{"role": "tool", "tool_call_id": "call_1", "content": "Subagent 2 finished."}),
+	}, Subagents: []SubagentRecord{
+		{ID: "call_1-2", CallID: "call_1", Index: 2, Task: "second", State: SubagentDone, Answer: "B"},
+		{ID: "call_1", Index: 1, Task: "first", State: SubagentDone, Answer: "A"},
+	}}
+	data, err := Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n nb
+	_ = json.Unmarshal(data, &n)
+	var order []string
+	for _, c := range n.Cells {
+		order = append(order, strings.Join(c.Source, ""))
+	}
+	got := strings.Join(order, "|")
+	if want := "one|**↳ Subagent 1:** first|A|two|**↳ Subagent 2:** second|B"; got != want {
+		t.Fatalf("cells %q, want %q", got, want)
+	}
+	back, _ := Parse(data)
+	if len(back.Subagents) != 2 || back.Subagents[0].CallID != "call_1" && back.Subagents[1].CallID != "call_1" {
+		t.Fatalf("%+v", back.Subagents)
+	}
+}

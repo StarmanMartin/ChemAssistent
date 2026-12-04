@@ -90,6 +90,7 @@ func (c *Conversation) workingStatus() string {
 // onSubagentEvent handles the three subagent kinds. Events of one child and of different children arrive
 // concurrently; subMu keeps each view's updates and their emission in order.
 func (c *Conversation) onSubagentEvent(kind string, data any) {
+	waiting := c.hasPendingCards() // a card's "Waiting for you…" status stays (checked before subMu)
 	c.subMu.Lock()
 	defer c.subMu.Unlock()
 	if c.subs == nil {
@@ -104,7 +105,9 @@ func (c *Conversation) onSubagentEvent(kind string, data any) {
 		}
 		c.subs[sub.ID] = st
 		c.emit(SubagentStarted{Sub: st.view})
-		c.setBusy(true, SubagentsWorking)
+		if !waiting {
+			c.setBusy(true, SubagentsWorking)
+		}
 	case agent.EventSubagentEvent:
 		ev, _ := data.(agent.SubagentEvent)
 		st := c.subs[ev.Sub.ID]
@@ -141,7 +144,7 @@ func (c *Conversation) onSubagentEvent(kind string, data any) {
 			c.subs[res.Sub.ID] = st
 			c.subList = append(c.subList, res.Sub.ID)
 		}
-		rec := notebook.SubagentRecord{ID: res.Sub.ID, Index: res.Sub.Index, Task: res.Sub.Task, Answer: res.Answer, Error: res.Error,
+		rec := notebook.SubagentRecord{ID: res.Sub.ID, CallID: res.Sub.CallID, Index: res.Sub.Index, Task: res.Sub.Task, Answer: res.Answer, Error: res.Error,
 			Messages: rawMessages(agent.WithoutImages(res.Messages, "")), Usage: res.Usage}
 		v := &st.view
 		switch res.Outcome {
@@ -160,7 +163,7 @@ func (c *Conversation) onSubagentEvent(kind string, data any) {
 		c.recordsDirty = true
 		c.mu.Unlock()
 		c.emit(SubagentChanged{Sub: *v})
-		if res.Outcome != "stopped" {
+		if res.Outcome != "stopped" && !waiting {
 			running := false
 			for _, other := range c.subs {
 				running = running || other.record == nil

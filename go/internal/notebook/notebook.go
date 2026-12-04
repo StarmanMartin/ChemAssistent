@@ -114,6 +114,7 @@ type Note struct {
 // messages without the system prompt (raw, as the agent wrote them) and Usage its chat completions.
 type SubagentRecord struct {
 	ID       string            `json:"id"`
+	CallID   string            `json:"call_id,omitempty"` // the delegate_task call id ("" = ID, before G14's review)
 	Index    int               `json:"index"`
 	Task     string            `json:"task"`
 	State    string            `json:"state"`
@@ -121,6 +122,34 @@ type SubagentRecord struct {
 	Error    string            `json:"error,omitempty"`
 	Messages []json.RawMessage `json:"messages,omitempty"`
 	Usage    []map[string]any  `json:"usage,omitempty"`
+}
+
+// Call is the record's delegate_task call id.
+func (r SubagentRecord) Call() string {
+	if r.CallID != "" {
+		return r.CallID
+	}
+	return r.ID
+}
+
+// SubagentQueues are the records per delegate_task call id, in Index order (a repeated call id takes its
+// records one after the other, like cards); a repeated or empty ID is left out.
+func SubagentQueues(subs []SubagentRecord) map[string][]int {
+	order := make([]int, 0, len(subs))
+	seen := map[string]bool{}
+	for i, r := range subs {
+		if r.ID == "" || seen[r.ID] {
+			continue
+		}
+		seen[r.ID] = true
+		order = append(order, i)
+	}
+	sort.SliceStable(order, func(x, y int) bool { return subs[order[x]].Index < subs[order[y]].Index })
+	queues := map[string][]int{}
+	for _, i := range order {
+		queues[subs[i].Call()] = append(queues[subs[i].Call()], i)
+	}
+	return queues
 }
 
 // Doc is one conversation.
@@ -466,10 +495,12 @@ func Marshal(d *Doc) ([]byte, error) {
 			byCall[c.CallID] = append(byCall[c.CallID], i)
 		}
 	}
-	records := map[string]*SubagentRecord{}
-	for i := range d.Subagents {
-		if _, dup := records[d.Subagents[i].ID]; !dup && d.Subagents[i].ID != "" {
-			records[d.Subagents[i].ID] = &d.Subagents[i]
+	queues := SubagentQueues(d.Subagents)
+	emitted := make([]bool, len(d.Subagents))
+	listed := map[int]bool{}
+	for _, q := range queues {
+		for _, i := range q {
+			listed[i] = true
 		}
 	}
 	used := make([]bool, len(cards))
@@ -497,8 +528,9 @@ func Marshal(d *Doc) ([]byte, error) {
 			b.markdown(RoleNote, n.Text, map[string]any{"after": n.After, "icon": n.Icon, "css": n.CSS})
 		}
 	}
-	emitSub := func(rec *SubagentRecord) {
-		delete(records, rec.ID)
+	emitSub := func(i int) {
+		emitted[i] = true
+		rec := &d.Subagents[i]
 		b.markdown(RoleSubagent, fmt.Sprintf("**↳ Subagent %d:** %s", rec.Index, rec.Task),
 			map[string]any{"id": rec.ID, "index": rec.Index})
 		for _, i := range bySub[rec.ID] {
@@ -545,8 +577,9 @@ func Marshal(d *Doc) ([]byte, error) {
 				b.markdown(RoleAssistant, m.Text, nil)
 			}
 			for _, c := range m.Calls {
-				if rec := records[c.ID]; rec != nil && c.Name == "delegate_task" {
-					emitSub(rec)
+				if q := queues[c.ID]; c.Name == "delegate_task" && c.ID != "" && len(q) > 0 {
+					emitSub(q[0])
+					queues[c.ID] = q[1:]
 					continue
 				}
 				if queue := byCall[c.ID]; c.ID != "" && len(queue) > 0 {
@@ -558,8 +591,8 @@ func Marshal(d *Doc) ([]byte, error) {
 	}
 	emitNotes(len(d.Messages) + 1<<30)
 	for i := range d.Subagents { // a record without a matching call goes at the end
-		if rec := &d.Subagents[i]; rec.ID == "" || records[rec.ID] == rec {
-			emitSub(rec)
+		if !emitted[i] && (listed[i] || d.Subagents[i].ID == "") {
+			emitSub(i)
 		}
 	}
 	for i := range cards {

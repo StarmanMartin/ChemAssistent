@@ -84,12 +84,7 @@ func ReplayItemsFull(messages []agent.Message, cards []notebook.Card, notes []no
 			byCall[card.CallID] = append(byCall[card.CallID], i)
 		}
 	}
-	records := map[string]*notebook.SubagentRecord{}
-	for i := range subs {
-		if _, dup := records[subs[i].ID]; !dup && subs[i].ID != "" {
-			records[subs[i].ID] = &subs[i]
-		}
-	}
+	queues := notebook.SubagentQueues(subs) // per delegate_task call id, in order
 	used := make([]bool, len(cards))
 	var items []ReplayItem
 	addCard := func(i int) {
@@ -170,8 +165,9 @@ func ReplayItemsFull(messages []agent.Message, cards []notebook.Card, notes []no
 				function, _ := call["function"].(map[string]any)
 				name, _ := function["name"].(string)
 				arguments := decodeArguments(function["arguments"])
-				if id, _ := call["id"].(string); name == "delegate_task" && records[id] != nil {
-					addSub(records[id])
+				if id, _ := call["id"].(string); name == "delegate_task" && id != "" && len(queues[id]) > 0 {
+					addSub(&subs[queues[id][0]])
+					queues[id] = queues[id][1:]
 					continue
 				}
 				switch name {
@@ -188,8 +184,8 @@ func ReplayItemsFull(messages []agent.Message, cards []notebook.Card, notes []no
 		}
 	}
 	addNotes(len(messages) + 1<<30)
-	for i := range subs { // records without a matching call
-		if subs[i].ID != "" && records[subs[i].ID] == &subs[i] {
+	for i := range subs { // records without a matching call, in saved order (addSub skips shown IDs)
+		if subs[i].ID != "" {
 			addSub(&subs[i])
 		}
 	}
@@ -246,9 +242,12 @@ func cost(item ReplayItem) int {
 		return 100
 	}
 	if item.Kind == KindSubagent && item.Sub != nil {
-		n := utf8.RuneCountInString(item.Sub.Task)
+		n := utf8.RuneCountInString(item.Sub.Task) + utf8.RuneCountInString(item.Sub.Answer)
 		for _, c := range item.SubCards {
 			n += utf8.RuneCountInString(c.Code)
+			if r := c.Result; r != nil {
+				n += utf8.RuneCountInString(r.Stdout) + utf8.RuneCountInString(r.Error) + len(r.Result)
+			}
 		}
 		return min(n, ReplayMessageChars)
 	}

@@ -37,10 +37,7 @@ func (a *Agent) delegate(ctx context.Context, callID string, index int, argument
 	if extra := strings.TrimSpace(argString(arguments, "context")); extra != "" {
 		text += "\n\nContext:\n" + extra
 	}
-	if callID == "" {
-		callID = fmt.Sprintf("subagent-%d", index)
-	}
-	sub := Subagent{ID: callID, Index: index, Task: task}
+	sub := Subagent{ID: a.uniqueSubagentID(callID, index), CallID: callID, Index: index, Task: task}
 	result := a.runSubagent(ctx, sub, text)
 	switch result.Outcome {
 	case "done":
@@ -53,6 +50,26 @@ func (a *Agent) delegate(ctx context.Context, callID string, index int, argument
 		return "Not run: the user stopped the assistant."
 	}
 	return fmt.Sprintf("Subagent %d failed: %s", index, result.Error)
+}
+
+// uniqueSubagentID is the call id, or "<call id>-<index>" when a subagent of this conversation already has
+// that id ("subagent-<index>" without a call id).
+func (a *Agent) uniqueSubagentID(callID string, index int) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.subIDs == nil {
+		a.subIDs = map[string]bool{}
+	}
+	id := callID
+	if id == "" || a.subIDs[id] {
+		if callID == "" {
+			id = fmt.Sprintf("subagent-%d", index)
+		} else {
+			id = fmt.Sprintf("%s-%d", callID, index)
+		}
+	}
+	a.subIDs[id] = true
+	return id
 }
 
 // runSubagent waits for a free slot, runs the child to its end and reports start/end events.

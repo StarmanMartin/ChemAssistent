@@ -108,6 +108,7 @@ func (s *Server) newConversation(raw json.RawMessage) (any, *failure) {
 		opts.SubagentPrompt = func(sub agent.Subagent) string {
 			o := childOptions
 			o.SubagentIndex, o.SubagentTask = sub.Index, sub.Task
+			o.Developer = false // a child has no report_api_bug (agent.newChild)
 			return prompts.SystemPrompt(o)
 		}
 	}

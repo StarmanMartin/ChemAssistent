@@ -5,12 +5,15 @@ import "context"
 // G14 (owner T38): subagents. The types and context helpers here are the contract between the agent
 // (which runs subagents), the app (cards, chat block, notebook) and the headless program.
 
-// Subagent identifies one delegated task: ID is the parent's delegate_task call id, Index its number in
-// the conversation (1, 2, …), Task the task text as the model gave it.
+// Subagent identifies one delegated task: ID is unique in the conversation (the parent's delegate_task
+// call id, with "-<Index>" added when that id was used before: servers without call ids get numbered
+// ids that repeat after a restart), CallID the delegate_task call id, Index its number in the
+// conversation (1, 2, …), Task the task text as the model gave it.
 type Subagent struct {
-	ID    string
-	Index int
-	Task  string
+	ID     string
+	CallID string
+	Index  int
+	Task   string
 }
 
 // Event kinds a parent agent emits (OnEvent) about its subagents:

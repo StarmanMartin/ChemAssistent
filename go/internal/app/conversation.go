@@ -218,6 +218,7 @@ func (c *Conversation) newBuiltinAgent() Agent {
 		SubagentPrompt: func(s agent.Subagent) string {
 			o := base // a copy: Subagents stays false in a child
 			o.SubagentIndex, o.SubagentTask = s.Index, s.Task
+			o.Developer = false // a child has no report_api_bug (agent.newChild)
 			return prompts.SystemPrompt(o)
 		},
 		OnEvent: c.onAgentEvent, AutoRun: cfg.AutoRun, Exchange: c.exchange, Vision: app.Vision(cfg, cfg.AIModel), MCP: c.hub,
@@ -423,6 +424,14 @@ func (c *Conversation) ShowSaved() {
 }
 
 func (c *Conversation) hasJupyterCall() bool {
+	c.mu.Lock()
+	for _, rec := range c.records { // a subagent's calls are not in the main agent's messages
+		if rec.Subagent != "" && rec.Target == executor.TargetJupyter {
+			c.mu.Unlock()
+			return true
+		}
+	}
+	c.mu.Unlock()
 	for _, message := range c.agent.Messages() {
 		for _, call := range toolCalls(message) {
 			if function, _ := call["function"].(map[string]any); function != nil && function["name"] == "execute_jupyter" {
@@ -635,7 +644,11 @@ func (c *Conversation) onAgentEvent(kind string, data any) {
 	if c.closed.Load() {
 		return
 	}
-	if kind != "text" && kind != "thinking" {
+	streaming := kind == "text" || kind == "thinking"
+	if ev, ok := data.(agent.SubagentEvent); ok && kind == agent.EventSubagentEvent {
+		streaming = ev.Kind == "text" || ev.Kind == "thinking" // a child's stream: no usage change
+	}
+	if !streaming {
 		c.checkUsage()
 	}
 	switch kind {
@@ -879,7 +892,7 @@ func (c *Conversation) Execute(ctx context.Context, purpose, code, target, tool 
 	c.mu.Lock()
 	c.cardCount++
 	card.number = c.cardCount
-	if c.recording && callID != "" {
+	if c.recording && callID != "" && sub == nil { // a child's calls are not in the recorded messages
 		toolName := ToolNames[target]
 		if toolName == "" {
 			toolName = "execute_python"

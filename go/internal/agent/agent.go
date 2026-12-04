@@ -146,6 +146,7 @@ type Agent struct {
 	jupyter       bool
 	dropReasoning bool
 	subCount      int              // subagents started in this conversation
+	subIDs        map[string]bool  // the subagent IDs used in this conversation (unique, see Subagent)
 	subSem        chan struct{}    // at most MaxSubagents run at once
 	onUsage       func(UsageEntry) // a child reports each completion to its parent
 
@@ -385,10 +386,16 @@ func (a *Agent) Restore(messages []Message, roots []string) {
 	a.closeOpenCalls()
 	// New subagents continue the numbering of the restored ones.
 	a.subCount = 0
+	a.subIDs = map[string]bool{}
 	for _, m := range a.messages {
 		for _, call := range toolCallsOf(m) {
 			if pyStr(asMap(call["function"])["name"]) == tools.DelegateToolName {
 				a.subCount++
+				// the restored subagents' IDs: their call ids (the first one) or "<id>-<n>" (unknown here,
+				// so a repeated call id always gets the suffix)
+				if id := pyStr(call["id"]); id != "" {
+					a.subIDs[id] = true
+				}
 			}
 		}
 	}
@@ -856,7 +863,7 @@ func (a *Agent) dispatch(ctx context.Context, name string, arguments map[string]
 			reminder := a.failedRun
 			a.failedRun = false // one reminder per fixed failure
 			a.mu.Unlock()
-			if reminder && !a.opts.Headless {
+			if reminder && !a.opts.Headless && a.opts.Subagent == nil { // a child has no save_lesson
 				answer += "\n\n" + tools.LessonReminder
 			}
 		}
