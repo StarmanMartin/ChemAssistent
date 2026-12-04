@@ -230,7 +230,7 @@ func loadLegacy(file string) *notebook.Doc {
 		return f
 	}
 	doc := &notebook.Doc{ID: stem(file), Title: text("title"), Model: text("model"), Agent: text("agent"),
-		Session: text("session"), Created: number("created"), Updated: number("updated"), Messages: messages}
+		Session: text("session"), Created: number("created"), Updated: number("updated"), Messages: messages, Legacy: true}
 	_ = json.Unmarshal(fields["roots"], &doc.Roots)
 	if doc.Agent == "" {
 		doc.Agent = "api"
