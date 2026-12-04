@@ -111,7 +111,8 @@ func TestClipAndConstants(t *testing.T) {
 	if f.Constants.Columns != MaxTableColumns || f.Constants.Cell != MaxCellChars || f.Constants.Image != MaxImageWidth {
 		t.Errorf("constants differ: %+v", f.Constants)
 	}
-	if !reflect.DeepEqual(f.Constants.Sections, app.LinkSections) {
+	// G13 added "Conversation" in front of the Python app's sections.
+	if !reflect.DeepEqual(append([]string{"Conversation"}, f.Constants.Sections...), app.LinkSections) {
 		t.Errorf("app constants differ: %+v", f.Constants)
 	}
 }
