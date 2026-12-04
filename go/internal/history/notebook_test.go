@@ -111,6 +111,30 @@ func TestMigrationConvertsOnceAndKeepsTheJSON(t *testing.T) {
 	}
 }
 
+// SavedIDs (self-test --check-data) lists old and new files without converting or writing anything.
+func TestSavedIDsWritesNothing(t *testing.T) {
+	stateDir(t)
+	writeLegacy(t, "20260101-000000-aaaaaa", time.Now().Add(-2*time.Hour), "")
+	writeLegacy(t, "20260102-000000-bbbbbb", time.Now().Add(-1*time.Hour), "")
+	list := func() []string {
+		names, _ := filepath.Glob(filepath.Join(paths.HistoryDir(), "*"))
+		return names
+	}
+	before := list()
+	ids := SavedIDs()
+	if len(ids) != 2 || ids[0] != "20260102-000000-bbbbbb" || ids[1] != "20260101-000000-aaaaaa" {
+		t.Fatalf("%v", ids)
+	}
+	if after := list(); len(after) != len(before) {
+		t.Fatalf("files changed: %v -> %v", before, after)
+	}
+	// After the conversion a notebook and its JSON backup count once.
+	Entries(0)
+	if ids := SavedIDs(); len(ids) != 2 {
+		t.Fatalf("%v", ids)
+	}
+}
+
 func TestMigrationSkipsBrokenFilesAndNeedsNoDirectory(t *testing.T) {
 	stateDir(t)
 	if Count() != 0 || len(Entries(0)) != 0 { // no history folder at all

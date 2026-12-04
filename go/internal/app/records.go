@@ -186,6 +186,20 @@ func (c *Conversation) cardRecords() []notebook.Card {
 	return out
 }
 
+// hasPendingCards says whether a card still waits or runs (closing saves those as not run; a
+// conversation without them, e.g. a continued one only looked at, is not rewritten).
+func (c *Conversation) hasPendingCards() bool {
+	for _, card := range c.cardList() {
+		card.mu.Lock()
+		pending := card.state == StateWaiting || card.state == StateRunning
+		card.mu.Unlock()
+		if pending {
+			return true
+		}
+	}
+	return false
+}
+
 // addNote remembers a line of the chat that is no message, for the notebook.
 func (c *Conversation) addNote(n Note) {
 	after := len(c.agent.Messages()) - 1

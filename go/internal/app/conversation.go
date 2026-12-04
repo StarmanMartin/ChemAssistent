@@ -699,7 +699,7 @@ func (c *Conversation) saveHistory() {
 		c.saveTraining()
 	}
 	cards := c.cardRecords()
-	if c.closed.Load() && len(cards) > 0 {
+	if c.closed.Load() && c.hasPendingCards() {
 		recordsDirty = true // cards still waiting are saved as not run
 	}
 	if len(messages) == saved && !recordsDirty {

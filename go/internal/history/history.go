@@ -279,11 +279,24 @@ type listed struct {
 
 func files() []listed {
 	migrate()
-	matches, _ := filepath.Glob(filepath.Join(paths.HistoryDir(), "*"+Extension))
+	return listFiles(Extension)
+}
+
+// listFiles lists the files with these extensions, newest first, without converting anything; an id
+// found with an earlier extension hides the files of the later ones.
+func listFiles(exts ...string) []listed {
 	var result []listed
-	for _, file := range matches {
-		if info, err := os.Stat(file); err == nil {
-			result = append(result, listed{file, info.ModTime()})
+	seen := map[string]bool{}
+	for _, ext := range exts {
+		matches, _ := filepath.Glob(filepath.Join(paths.HistoryDir(), "*"+ext))
+		for _, file := range matches {
+			if seen[stem(file)] {
+				continue
+			}
+			if info, err := os.Stat(file); err == nil {
+				seen[stem(file)] = true
+				result = append(result, listed{file, info.ModTime()})
+			}
 		}
 	}
 	// Newest first; the id (it starts with the time) breaks ties.
@@ -340,6 +353,16 @@ func Entries(limit int) []Entry {
 		result = append(result, Entry{stem(item.file), title, updated, m.Model})
 	}
 	return result
+}
+
+// SavedIDs are the ids of the saved conversations, newest first, read only: the notebooks and the old
+// JSON files not converted yet (nothing is converted or written; the self-test's --check-data report).
+func SavedIDs() []string {
+	var ids []string
+	for _, item := range listFiles(Extension, legacyExt) {
+		ids = append(ids, stem(item.file))
+	}
+	return ids
 }
 
 // Count is the number of saved conversations.

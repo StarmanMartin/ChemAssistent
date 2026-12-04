@@ -349,7 +349,8 @@ func (w *Window) tabSelected(t *Tab) {
 	}
 	w.app.SetCurrent(t.conv)
 	w.hdr.bind(t.conv, t.links)
-	w.updateWindowTitle()
+	// t's title, not Active()'s: "switch-page" runs before the notebook changes its current page.
+	w.win.SetTitle(app.WindowTitle(t.conv.Title()))
 	w.updateUrgency()
 	glib.IdleAdd(func() bool {
 		if !w.closed && !t.closed && !t.loading && w.Active() == t {
