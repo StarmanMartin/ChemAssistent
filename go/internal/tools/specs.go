@@ -230,6 +230,27 @@ func ReportAPIBugTool() Tool {
 		}, "title", "description"))
 }
 
+// DelegateToolName is the name of the subagent tool (G14).
+const DelegateToolName = "delegate_task"
+
+// DelegateTaskTool is delegate_task (G14, owner T38): hands a self-contained task to a subagent.
+func DelegateTaskTool() Tool {
+	return function(DelegateToolName,
+		"Hand a self-contained part of the work to a subagent: a helper with its own context and the "+
+			"same tools as you (it cannot delegate further). Use it for independent parts that can run in "+
+			"parallel (several delegate_task calls in one message run at once, at most 3) or to keep long "+
+			"detail out of this conversation, e.g. reading a long document or exploring many elements. "+
+			"Do not use it for small or strictly sequential steps. The subagent's code needs the user's "+
+			"approval as usual. It starts without your conversation, so `task` must say everything it needs; "+
+			"the answer is its final report.",
+		params(obj{
+			"task": obj{"type": "string", "description": "What the subagent should do and what it should report " +
+				"back; self-contained."},
+			"context": obj{"type": "string", "description": "Facts it needs: ids, names, file paths, " +
+				"results so far."},
+		}, "task"))
+}
+
 // ReadOnlyTools are read_file, grep and list_files.
 func ReadOnlyTools() []Tool {
 	return []Tool{
@@ -327,6 +348,11 @@ type Options struct {
 	Developer bool   // developer mode: report_api_bug
 	Headless  bool   // headless.py: no job tools, no save_lesson, the caller's approval text
 	Vision    bool   // the model (perhaps) takes images: view_page (Python's default is true)
+	// Subagents (G14): offer delegate_task. Zero value = off, so the recorded Python tool lists stay byte-identical.
+	Subagents bool
+	// Subagent (G14): the tools of a subagent: no delegate_task, no save_lesson (no MCP admin tools are
+	// ever added to a child by the agent).
+	Subagent bool
 }
 
 // BuildTools is the model's tool list for the options: execute_python (and
@@ -343,11 +369,14 @@ func BuildTools(o Options) []Tool {
 		list = append(list, ExecutePythonTool(o.Mode, false), ExecuteJupyterTool(o.Mode, false),
 			StartJupyterJobTool(o.Mode), JupyterJobsTool())
 	}
+	if o.Subagents && !o.Subagent {
+		list = append(list, DelegateTaskTool())
+	}
 	list = append(list, ReadOnlyTools()...)
 	if o.Vision {
 		list = append(list, ViewPageTool())
 	}
-	if !o.Headless {
+	if !o.Headless && !o.Subagent {
 		list = append(list, SaveLessonTool())
 	}
 	if o.Developer {
