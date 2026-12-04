@@ -239,12 +239,25 @@ func (c *ChatPanel) historyKey(k *gdk.EventKey) bool {
 	up := key == gdk.KEY_Up || key == gdk.KEY_KP_Up
 	buf, _ := c.input.GetBuffer()
 	cursor := buf.GetIterAtMark(buf.GetInsert())
-	edge := buf.GetStartIter()
-	if !up {
-		edge = buf.GetEndIter()
-	}
-	if c.input.GetIterLocation(cursor).GetY() != c.input.GetIterLocation(edge).GetY() {
-		return false // not on the first / last line
+	// Display (wrapped) lines: the first one ends where the buffer's start moves to the end of its
+	// display line, the last one starts where the buffer's end moves back to the start of its display
+	// line. (Not GetIterLocation: gotk3's wrapper fails Go's checkptr under -race.)
+	if up {
+		firstEnd := buf.GetStartIter()
+		if !c.input.StartsDisplayLine(firstEnd) || !firstEnd.EndsLine() {
+			c.input.ForwardDisplayLineEnd(firstEnd)
+		}
+		if cursor.Compare(firstEnd) > 0 {
+			return false // not on the first line
+		}
+	} else {
+		lastStart := buf.GetEndIter()
+		if !c.input.StartsDisplayLine(lastStart) {
+			c.input.BackwardDisplayLineStart(lastStart)
+		}
+		if cursor.Compare(lastStart) < 0 {
+			return false // not on the last line
+		}
 	}
 	text, ok := c.walk.step(up, c.InputText())
 	if !ok {
