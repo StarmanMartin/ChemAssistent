@@ -818,7 +818,18 @@ func TestSettingsRaiseAboveTheirWindow(t *testing.T) {
 	if p := transient(); p != nil {
 		t.Fatal("transient for itself")
 	}
-	// A closed owner leaves no dangling parent.
+	// Re-parented: destroying the earlier parent leaves the current one.
+	other, _ := gtk.WindowNew(gtk.WINDOW_TOPLEVEL)
+	other.ShowAll()
+	t.Cleanup(other.Destroy)
+	e.Raise(other)
+	e.Raise(owner)
+	other.Destroy()
+	pumpFor(50 * time.Millisecond)
+	if p := transient(); p == nil || p.Native() != owner.Native() {
+		t.Fatalf("transient for %v after the earlier parent closed", p)
+	}
+	// A closed owner leaves no dangling parent (cleared on "unrealize", before its native window goes).
 	e.Raise(owner)
 	owner.Destroy()
 	pumpFor(50 * time.Millisecond)

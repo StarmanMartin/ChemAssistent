@@ -28,7 +28,7 @@ func (s *shell) newDesktop(a *app.App) *app.Desktop {
 		ShowPrompt:       s.showPrompt,
 		NewConversation:  s.newConversation,
 		OpenConversation: s.openConversation,
-		OpenSettings:     func() { openSettings(s.settingsParent(), nil) },
+		OpenSettings:     func() { openSettings(s.trayParent(), nil) },
 		Quit:             s.quit,
 		WindowActive: func() bool {
 			return s.win != nil && !s.win.Closed() && s.win.GtkWindow().IsActive()

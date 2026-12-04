@@ -143,6 +143,14 @@ func ServerTime(w *gdk.Window) uint32 {
 	return uint32(C.ca_server_time((*C.GdkWindow)(ptr(w.Native()))))
 }
 
+// Iconified reports whether the GDK window is minimized (GDK_WINDOW_STATE_ICONIFIED).
+func Iconified(w *gdk.Window) bool {
+	if w == nil {
+		return false
+	}
+	return C.gdk_window_get_state((*C.GdkWindow)(ptr(w.Native())))&C.GDK_WINDOW_STATE_ICONIFIED != 0
+}
+
 // DisplayType is the GObject type name of the default display
 // ("GdkX11Display", "GdkWaylandDisplay", "GdkWin32Display", ...).
 func DisplayType() string { return C.GoString(C.ca_display_type()) }

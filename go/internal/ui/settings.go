@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/gotk3/gotk3/glib"
 	"github.com/gotk3/gotk3/gtk"
 
 	"github.com/StarmanMartin/ChemAssistent/go/internal/appcontrol"
@@ -58,6 +59,9 @@ type AppControl interface {
 type SettingsWindow struct {
 	win  *gtk.Window
 	opts SettingsOptions
+	// parent is the window the settings are transient for, unparent its "unrealize" handler.
+	parent   *gtk.Window
+	unparent glib.SignalHandle
 
 	raw   *config.RawConfig
 	data  *config.Map
@@ -251,13 +255,37 @@ func (s *SettingsWindow) Raise(parent *gtk.Window) {
 	PresentWindow(s.win)
 }
 
-// SetParent makes the window transient for parent (nil: for none). Call before Show.
+// SetParent makes the window transient for parent (nil: for none). Call before Show. A minimized
+// parent is no parent: the window manager hides the transients of a minimized window, so the settings
+// opened from the top bar while the main window is minimized would not appear.
 func (s *SettingsWindow) SetParent(parent *gtk.Window) {
-	if parent != nil && parent != s.win {
-		s.win.SetTransientFor(parent)
-	} else {
-		s.win.SetTransientFor(nil) // an untyped nil: a nil *gtk.Window in the interface would crash
+	if s.parent != nil {
+		s.parent.HandlerDisconnect(s.unparent)
+		s.parent = nil
 	}
+	if parent == nil || parent.Native() == s.win.Native() || parentIconified(parent) {
+		s.win.SetTransientFor(nil) // an untyped nil: a nil *gtk.Window in the interface would crash
+		return
+	}
+	s.win.SetTransientFor(parent)
+	s.parent = parent
+	// Let go before the parent's native window is gone: on Windows a transient window is owned by its
+	// parent's HWND, and Win32 destroys owned windows with their owner (closing the prompt would close
+	// the settings and lose their edits).
+	s.unparent = parent.Connect("unrealize", func() {
+		if s.parent != nil && s.parent.Native() == parent.Native() {
+			s.parent = nil
+			if !s.closed {
+				s.win.SetTransientFor(nil)
+			}
+		}
+	})
+}
+
+// parentIconified reports whether parent is minimized (false while it is not realized).
+func parentIconified(parent *gtk.Window) bool {
+	gw, err := parent.GetWindow()
+	return err == nil && gtkx.Iconified(gw)
 }
 
 // Closed reports whether the window was destroyed.

@@ -83,3 +83,13 @@ func (s *shell) settingsParent() *gtk.Window {
 	}
 	return s.win.GtkWindow()
 }
+
+// trayParent is settingsParent for the tray's "Settings": only the active window, so settings opened
+// from the top bar do not follow a window on another workspace (the window manager puts a transient on
+// its parent's workspace and presenting it would switch there).
+func (s *shell) trayParent() *gtk.Window {
+	if parent := s.settingsParent(); parent != nil && parent.IsActive() {
+		return parent
+	}
+	return nil
+}
