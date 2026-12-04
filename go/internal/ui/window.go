@@ -64,6 +64,9 @@ type Window struct {
 
 	// main page
 	tabs     *gtk.Notebook
+	plusPage *gtk.Box // the "+" pseudo page (last page of tabs)
+	plusBtn  *gtk.Button
+	lastTab  *Tab // the tab shown before the "+" page was switched to
 	tabList  []*Tab
 	byPage   map[uintptr]*Tab
 	hdr      *header

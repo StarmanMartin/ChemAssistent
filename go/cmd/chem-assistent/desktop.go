@@ -52,6 +52,7 @@ func newStatusIcon(menu []tray.Item, onActivate func()) (func([]tray.Item), func
 // newConversation is the tray's "New conversation": with the main window open a new empty tab, else
 // the empty conversation view (which grows the window).
 func (s *shell) newConversation(empty bool) {
+	defer s.followSettings()
 	w := s.window()
 	if w.Expanded() {
 		w.NewTab()
@@ -69,6 +70,7 @@ func (s *shell) newConversation(empty bool) {
 // openConversation is open_conversation: show a conversation of the history (a job of it ended): its tab
 // when it is open, else a new tab (or the window, if there is none).
 func (s *shell) openConversation(id string) {
+	defer s.followSettings()
 	w := s.window()
 	if s.app.OpenConversation(id) == app.OpenPresent {
 		w.OpenConversation(id)

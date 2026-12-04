@@ -51,6 +51,10 @@ type Conversation struct {
 	jupyterProblem string
 	recording      bool
 
+	usageMu    sync.Mutex
+	usageSeen  int            // chat completions already reported (UsageChanged)
+	priorUsage map[string]any // the usage a continued conversation had before (notebook metadata)
+
 	emitMu   sync.Mutex
 	chatBusy bool
 
@@ -188,6 +192,7 @@ func newConversation(app *App, cfg config.Config, o StartOptions, saved *history
 		for _, rec := range c.records {
 			c.cardCount = max(c.cardCount, rec.Number)
 		}
+		c.priorUsage = saved.Usage
 		c.loading = true
 	}
 	return c, nil
@@ -356,6 +361,7 @@ func (c *Conversation) isChatBusy() bool {
 // the input yourself once the window has grown; a continued one: ShowSaved).
 func (c *Conversation) Begin() {
 	c.emit(Title{c.Title()})
+	c.emitStoredUsage()
 	c.emit(RunModeChanged{c.AutoRun()})
 	c.app.LoadModels(c.cfg, false)
 	c.modelsChanged()
@@ -613,6 +619,9 @@ func (c *Conversation) onAgentEvent(kind string, data any) {
 	if c.closed.Load() {
 		return
 	}
+	if kind != "text" && kind != "thinking" {
+		c.checkUsage()
+	}
 	switch kind {
 	case "text":
 		text, _ := data.(string)
@@ -711,7 +720,7 @@ func (c *Conversation) saveHistory() {
 		session = sa.Session()
 	}
 	data, err := history.SaveWith(c.id, title, config.ModelName(c.agent.Model()), messages, roots, c.cfg.Agent, session,
-		history.Extras{Cards: cards, Notes: notes})
+		history.Extras{Cards: cards, Notes: notes, Usage: c.usageSnapshot()})
 	if err != nil {
 		c.app.log.Warn("Could not save the conversation", "error", err)
 		return

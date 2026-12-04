@@ -307,3 +307,28 @@ func TestLargeFigureIsNotStored(t *testing.T) {
 		t.Error("the caller's card was changed")
 	}
 }
+
+func TestUsageMetadataRoundTripAndOptional(t *testing.T) {
+	doc := sample(t)
+	doc.Usage = map[string]any{"input_tokens": float64(1200), "output_tokens": float64(34), "cached_tokens": nil, "requests": float64(2)}
+	data, err := Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := Parse(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(back.Usage, doc.Usage) {
+		t.Errorf("usage %+v", back.Usage)
+	}
+	// No usage: the key is absent and the file still loads (format stays 1).
+	doc.Usage = nil
+	data, _ = Marshal(doc)
+	if bytes.Contains(data, []byte(`"usage"`)) {
+		t.Error("usage key written without usage")
+	}
+	if back, err = Parse(data); err != nil || back.Usage != nil {
+		t.Errorf("%v %+v", err, back.Usage)
+	}
+}
