@@ -11,6 +11,16 @@
       }
     },
     {
+      "id": "delegate-counts",
+      "description": "Subagents (G14): two independent counts, each delegated to a subagent (delegate_task, in parallel).",
+      "setup": "for group, n in (('A', 3), ('B', 5)):\n    for k in range(1, n + 1):\n        s = collection.new_sample_smiles('CCO')\n        s.properties['external_label'] = f'{run}-{group}-{k}'\n        s.save()\nresult = {'prefix': run}",
+      "prompt": "Delegate these two independent questions to two subagents at the same time (one each), then combine their answers: (1) How many samples in the collection {collection} have an external label that starts with '{setup.prefix}-A-'? (2) How many samples in {collection} have an external label that starts with '{setup.prefix}-B-'? Answer exactly in the form 'A=<number>, B=<number>'.",
+      "expect": {
+        "answer_regex": ["A\\s*=\\s*3(?![\\d.])", "B\\s*=\\s*5(?![\\d.])"],
+        "tools": [{"name": "delegate_task", "min": 2}]
+      }
+    },
+    {
       "id": "sample-formula",
       "description": "Read: molecular formula and weight of one sample.",
       "setup": "s = collection.new_sample_smiles('CN1C=NC2=C1C(=O)N(C(=O)N2C)C')\ns.properties['external_label'] = f'{run}-caf'\ns.save()\nresult = {'label': f'{run}-caf'}",

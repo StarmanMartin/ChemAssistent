@@ -191,7 +191,8 @@ def test_execution_events(assistant, fake):
 def test_new_conversation_options(assistant, fake):
     assistant().conversations.new_conversation(extra_body={"cache": {"no-cache": True}}, report_origin="evals")
     params = fake.received("new_conversation")[0]["params"]
-    assert params == {"extra_body": {"cache": {"no-cache": True}}, "report_origin": "evals"}
+    assert params == {"extra_body": {"cache": {"no-cache": True}}, "report_origin": "evals",
+                      "subagents": True}
 
 
 def test_error_kinds(assistant, fake):
@@ -480,3 +481,38 @@ def test_saved_settings_with_keyring(saved_settings, keyring):
     keyring.secrets.update(password="secret", ai_token="tok")
     config = headless.saved_config()
     assert (config.password, config.ai_token) == ("secret", "tok")
+
+
+def test_subagents(assistant, fake):
+    """G14: approve gets the subagent of the code, subagent events reach on_subagent and
+    Conversation.subagents, and new_conversation passes `subagents`."""
+    sub = {"id": "call_d1", "index": 1, "task": "count the samples"}
+    fake.script([{"subagents": [{**sub, "state": "done", "answer": "12 samples"}],
+                  "calls": [{"purpose": "list", "code": "result = 1", "subagent": sub},
+                            {"purpose": "main", "code": "result = 2"}]}])
+    seen, events, executions = [], [], []
+
+    def approve(purpose, code, subagent=None):
+        seen.append((purpose, subagent))
+        return True
+
+    a = assistant(approve=approve, on_execution=executions.append)
+    conv = a.conversations.new_conversation(on_subagent=events.append)
+    conv.prompt("go")
+    assert seen == [("list", sub), ("main", None)]
+    assert [e["subagent"] for e in executions] == [sub, None]
+    assert [e["state"] for e in events] == ["running", "done"]
+    assert [(s["index"], s["answer"]) for s in conv.subagents] == [(1, "12 samples")]
+    assert fake.received("new_conversation")[-1]["params"]["subagents"] is True
+    a.conversations.new_conversation(subagents=False)
+    assert fake.received("new_conversation")[-1]["params"]["subagents"] is False
+
+
+def test_approve_without_subagent_parameter_still_works(assistant, fake):
+    """An approve callback that does not name `subagent` (nor **kwargs) is called as before."""
+    fake.script([{"calls": [{"purpose": "list", "code": "result = 1",
+                             "subagent": {"id": "x", "index": 1, "task": "t"}}]}])
+    seen = []
+    conv = assistant(approve=lambda purpose, code, target="": seen.append(target) or True).conversations.new_conversation()
+    conv.prompt("go")
+    assert seen == ["chemotion"]

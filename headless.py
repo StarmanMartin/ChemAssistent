@@ -162,13 +162,15 @@ def _raise(error: dict):
 
 def _event_arguments(function: Callable, event: dict) -> dict:
     """The keyword arguments of an approval event that `function` takes by
-    name (`target`, `read_only`) or through **kwargs."""
+    name (`target`, `read_only`, `subagent`) or through **kwargs."""
     try:
         parameters = inspect.signature(function).parameters
     except (TypeError, ValueError):
         return {}
     extra = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters.values())
-    values = {"target": str(event.get("target") or ""), "read_only": bool(event.get("read_only"))}
+    values = {"target": str(event.get("target") or ""), "read_only": bool(event.get("read_only")),
+              # the delegated task whose code this is ({id, index, task}), None for the main agent
+              "subagent": event.get("subagent") or None}
     return {name: value for name, value in values.items() if extra or name in parameters}
 
 
@@ -181,6 +183,8 @@ class _Program:
         self.approve = approve
         self.on_execution = on_execution
         self.conversation_callbacks: dict[str, Callable | None] = {}
+        self.subagent_callbacks: dict[str, Callable | None] = {}
+        self.subagents: dict[str, list[dict]] = {}  # conversation id -> its ended subagents
         self.warnings: list[str] = []
         self._ids = 0
         self._pending: dict[int, queue.Queue] = {}
@@ -264,6 +268,16 @@ class _Program:
                         callback(event)
                     except Exception:
                         traceback.print_exc()
+        elif kind == "subagent":
+            conversation = str(event.get("conversation"))
+            if event.get("state") != "running":
+                self.subagents.setdefault(conversation, []).append(event)
+            callback = self.subagent_callbacks.get(conversation)
+            if callback is not None:
+                try:
+                    callback(event)
+                except Exception:
+                    traceback.print_exc()
         elif kind == "warning":
             self.warnings.append(str(event.get("text") or ""))
 
@@ -381,7 +395,9 @@ class ChemAssistent:
     ``approve`` receives (purpose, code) and must return True to run code
     (it is called from a helper thread). It also gets ``target`` and
     ``read_only`` (the kernel's check whether the code only reads) as keyword
-    arguments when it declares parameters of those names or **kwargs.
+    arguments when it declares parameters of those names or **kwargs, and
+    ``subagent`` ({id, index, task} of the delegated task whose code it is,
+    None for the main agent).
     Generated code is rejected by default; approval is not a sandbox.
     ``on_execution``: called with the event dict ({conversation, target,
     purpose, code, seconds, ran, ok, answer}) after each execute_* call.
@@ -472,28 +488,37 @@ class Conversations:
         self._assistant = assistant
 
     def new_conversation(self, extra_body: dict | None = None, report_origin: str = "",
-                         on_execution: Callable[[dict], None] | None = None) -> Conversation:
+                         on_execution: Callable[[dict], None] | None = None, *, subagents: bool = True,
+                         on_subagent: Callable[[dict], None] | None = None) -> Conversation:
         """`extra_body`: fields added to every chat completion request;
         `report_origin`: names the origin in bug reports; `on_execution`: as
-        the assistant's, for this conversation only."""
-        return Conversation(self._assistant, extra_body or {}, report_origin, on_execution)
+        the assistant's, for this conversation only. `subagents`: the agent may
+        delegate tasks to subagents (delegate_task, up to 3 at once);
+        `on_subagent`: called with each subagent event ({conversation, id,
+        index, task, state: running|done|failed|stopped, answer, error})."""
+        return Conversation(self._assistant, extra_body or {}, report_origin, on_execution,
+                            subagents=subagents, on_subagent=on_subagent)
 
 
 class Conversation:
     """An independent conversation; prompt() returns the final answer."""
 
-    def __init__(self, assistant: ChemAssistent, extra_body: dict, report_origin: str, on_execution) -> None:
+    def __init__(self, assistant: ChemAssistent, extra_body: dict, report_origin: str, on_execution, *,
+                 subagents: bool = True, on_subagent: Callable[[dict], None] | None = None) -> None:
         self._assistant = assistant  # keeps the program alive while a conversation is used
         self._program = assistant._program
         self._lock = threading.Lock()
         result = self._program.request("new_conversation", {"extra_body": extra_body,
-                                                            "report_origin": report_origin})
+                                                            "report_origin": report_origin,
+                                                            "subagents": bool(subagents)})
         self.id: str = str(result.get("conversation") or uuid.uuid4().hex)
         self.exchange: Path | None = Path(result["exchange"]) if result.get("exchange") else None
         self._notebook_url = str(result.get("notebook_url") or "")
         self._closed = False
         if on_execution is not None:
             self._program.conversation_callbacks[self.id] = on_execution
+        if on_subagent is not None:
+            self._program.subagent_callbacks[self.id] = on_subagent
 
     @property
     def notebook_url(self) -> str:
@@ -513,8 +538,15 @@ class Conversation:
     @property
     def usage(self) -> list[dict]:
         """One entry per chat completion: model, seconds, input/output/cached/
-        reasoning tokens, cost (None where the server did not say)."""
+        reasoning tokens, cost (None where the server did not say); a
+        subagent's entries carry "subagent": its index."""
         return list(self._state().get("usage") or [])
+
+    @property
+    def subagents(self) -> list[dict]:
+        """The subagents that ended in this conversation (their `subagent`
+        events: id, index, task, state, answer, error), oldest first."""
+        return list(self._program.subagents.get(self.id, []))
 
     def cancel(self) -> None:
         """Stops the running prompt(): it raises AgentError."""
@@ -527,6 +559,7 @@ class Conversation:
             return
         self._closed = True
         self._program.conversation_callbacks.pop(self.id, None)
+        self._program.subagent_callbacks.pop(self.id, None)
         try:
             self._program.request("close", {"conversation": self.id}, timeout=60)
         except HeadlessError:
