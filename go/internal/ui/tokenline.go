@@ -57,3 +57,66 @@ func (t *Tab) TokenLine() string { return t.tokens.Text() }
 
 // TokenTooltip is the token line's tooltip.
 func (t *Tab) TokenTooltip() string { return t.tokens.Tooltip() }
+
+// notebookLink is the small "Notebook" link next to the token line: the conversation's notebook (the
+// Links menu's "Conversation" section), its copy in JupyterLab once uploaded, else the local file.
+// Hidden until the conversation has been saved.
+type notebookLink struct {
+	button  *gtk.Button
+	url     string
+	jupyter bool
+}
+
+func newNotebookLink() *notebookLink {
+	n := &notebookLink{}
+	n.button, _ = gtk.ButtonNew()
+	n.button.SetRelief(gtk.RELIEF_NONE)
+	n.button.SetNoShowAll(true)
+	n.button.SetVAlign(gtk.ALIGN_CENTER)
+	n.button.SetMarginBottom(2)
+	addClass(n.button, "notebook-link")
+	label := newLabel("", "dim-label", false, false)
+	label.SetMarkup(`<span size="small">Notebook</span>`)
+	box := newBox(gtk.ORIENTATION_HORIZONTAL, 4)
+	if img, err := gtk.ImageNewFromIconName("text-x-generic-symbolic", gtk.ICON_SIZE_MENU); err == nil {
+		box.PackStart(img, false, false, 0)
+	}
+	box.PackStart(label, false, false, 0)
+	box.ShowAll()
+	n.button.Add(box)
+	n.button.Connect("clicked", func() {
+		if n.url != "" && OpenURL != nil {
+			OpenURL(n.url)
+		}
+	})
+	return n
+}
+
+// Offer takes a link of the "Conversation" section: the JupyterLab copy wins over the local file.
+func (n *notebookLink) Offer(link app.Link) {
+	if link.Section != "Conversation" || link.URL == "" {
+		return
+	}
+	jupyter := link.Text == app.JupyterNotebookText
+	if n.jupyter && !jupyter {
+		return
+	}
+	n.url, n.jupyter = link.URL, jupyter
+	if jupyter {
+		n.button.SetTooltipText("Open the conversation notebook in JupyterLab")
+	} else {
+		n.button.SetTooltipText("Open the conversation notebook (this computer)")
+	}
+	n.button.Show()
+}
+
+// NotebookURL is what the tab's notebook link opens ("" while hidden), for tests.
+func (t *Tab) NotebookURL() string {
+	if !t.notebook.button.GetVisible() {
+		return ""
+	}
+	return t.notebook.url
+}
+
+// NotebookButton is the tab's notebook link (tests).
+func (t *Tab) NotebookButton() *gtk.Button { return t.notebook.button }
