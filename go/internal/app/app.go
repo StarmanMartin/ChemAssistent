@@ -144,6 +144,8 @@ type App struct {
 	vision      map[string]*bool
 	// the version check at a conversation's start: (url, installed tag) -> warning text ("" = fits)
 	versionChecks map[[2]string]string
+
+	sent sentLog // what the user typed (inputs.go)
 }
 
 // NewApp makes the App. sink may be nil.

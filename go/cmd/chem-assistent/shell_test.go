@@ -83,3 +83,65 @@ func TestShellOpensTabsInTheMainWindow(t *testing.T) {
 		t.Errorf("closed %v, open %d", win.Closed(), len(env.App.Conversations()))
 	}
 }
+
+type fakeSettings struct {
+	closed bool
+	parent *gtk.Window
+	calls  int
+}
+
+func (f *fakeSettings) Closed() bool            { return f.closed }
+func (f *fakeSettings) SetParent(p *gtk.Window) { f.parent, f.calls = p, f.calls+1 }
+
+// G13: the tray's Settings open above the small prompt even when it is not the active window, and the
+// settings follow the prompt or main window that is shown while they are open.
+func TestSettingsAboveThePromptAndFollowingIt(t *testing.T) {
+	if os.Getenv("CHEMASSISTENT_GTK_TESTS") == "" {
+		t.Skip("set CHEMASSISTENT_GTK_TESTS=1 with a virtual display (xvfb-run)")
+	}
+	if d := os.Getenv("DISPLAY"); d == "" || strings.HasPrefix(d, ":0") || strings.HasPrefix(d, ":1") {
+		t.Skip("the GTK tests run only under xvfb-run, not on a desktop display")
+	}
+	os.Setenv("GDK_BACKEND", "x11")
+	os.Unsetenv("WAYLAND_DISPLAY")
+	gtk.Init(nil)
+	if err := ui.ApplyTheme(); err != nil {
+		t.Fatal(err)
+	}
+	env, err := fakeapp.New(t.TempDir(), t.Setenv, fakeai.Turn{Content: "hi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer env.Close()
+	s := &shell{app: env.App, source: fakeeln.New()}
+	if s.trayParent() != nil {
+		t.Fatal("a parent without a window")
+	}
+	s.showPrompt()
+	shellPump(t, "the prompt", func() bool { return s.win.GtkWindow().GetVisible() })
+	if s.win.Expanded() {
+		t.Fatal("the prompt is not the main window")
+	}
+	if p := s.trayParent(); p == nil || p.Native() != s.win.GtkWindow().Native() {
+		t.Fatalf("tray parent %v, want the visible prompt (active: %v)", p, s.win.GtkWindow().IsActive())
+	}
+	// followSettings: the open settings become transient for the shown window; closed ones are left alone.
+	fake := &fakeSettings{}
+	followParent(fake, s.settingsParent())
+	if fake.calls != 1 || fake.parent == nil || fake.parent.Native() != s.win.GtkWindow().Native() {
+		t.Errorf("settings not re-parented: %+v", fake)
+	}
+	fake.closed = true
+	followParent(fake, s.settingsParent())
+	followParent(&fakeSettings{}, nil)
+	if fake.calls != 1 {
+		t.Error("a closed settings window was re-parented")
+	}
+	// The main window: only while it is the active one.
+	s.win.StartEmpty()
+	shellPump(t, "the main window", func() bool { return s.win.Expanded() && len(s.win.Tabs()) == 1 })
+	if p := s.trayParent(); p != nil && !p.IsActive() {
+		t.Error("an inactive main window is a tray parent")
+	}
+	s.win.Close()
+}

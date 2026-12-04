@@ -74,6 +74,18 @@ static unsigned int ca_server_time(GdkWindow *w) {
 #endif
 	return 0;
 }
+// 1 = on the current desktop (or sticky, or not knowable: not X11, no EWMH desktops), 0 = elsewhere.
+static int ca_on_current_desktop(GdkWindow *w) {
+#ifndef _WIN32
+	if (w && GDK_IS_X11_WINDOW(w)) {
+		guint32 desk = gdk_x11_window_get_desktop(w);
+		guint32 cur = gdk_x11_screen_get_current_desktop(gdk_window_get_screen(w));
+		if (desk == 0xFFFFFFFF || cur == 0xFFFFFFFF) return 1;
+		return desk == cur;
+	}
+#endif
+	return 1;
+}
 static const char *ca_display_type(void) {
 	GdkDisplay *d = gdk_display_get_default();
 	return d ? G_OBJECT_TYPE_NAME(d) : "";
@@ -149,6 +161,15 @@ func Iconified(w *gdk.Window) bool {
 		return false
 	}
 	return C.gdk_window_get_state((*C.GdkWindow)(ptr(w.Native())))&C.GDK_WINDOW_STATE_ICONIFIED != 0
+}
+
+// OnCurrentDesktop reports whether the window is on the workspace the user sees (X11 EWMH desktops;
+// true when sticky, when it cannot be known, and on other backends).
+func OnCurrentDesktop(w *gdk.Window) bool {
+	if w == nil {
+		return true
+	}
+	return C.ca_on_current_desktop((*C.GdkWindow)(ptr(w.Native()))) != 0
 }
 
 // DisplayType is the GObject type name of the default display

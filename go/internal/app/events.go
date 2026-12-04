@@ -125,6 +125,17 @@ type Link struct {
 // LinkAdded: a new link for the Links tab.
 type LinkAdded struct{ Link Link }
 
+// Tokens are token counts of one request or a sum (Known false: the agent reports none, e.g. a CLI).
+type Tokens struct {
+	Input, Output, Cached int
+	Known                 bool
+}
+
+// UsageChanged (G13, T37): after each chat completion, the last request's tokens and the
+// conversation's total (incl. what a continued conversation used before); the UI shows
+// "last 3.2k/0.4k · total 12.3k/1.1k".
+type UsageChanged struct{ Last, Total Tokens }
+
 // RatingOffer: under the answer that ended a turn, Good/Bad buttons (teaching data on). Value is the
 // current rating (0 = none); the UI calls Conversation.Rate(Index, value) on a click.
 type RatingOffer struct{ Index, Value int }
@@ -186,6 +197,7 @@ func (ImageNote) isEvent()      {}
 func (CardAdded) isEvent()      {}
 func (CardChanged) isEvent()    {}
 func (LinkAdded) isEvent()      {}
+func (UsageChanged) isEvent()   {}
 func (RatingOffer) isEvent()    {}
 func (TurnEnded) isEvent()      {}
 func (Replay) isEvent()         {}
@@ -223,7 +235,8 @@ func (JobItems) isAppEvent()     {}
 func (ModelsLoaded) isAppEvent() {}
 
 // LinkSections are the sections of the Links tab.
-var LinkSections = []string{"Chemotion", "JupyterLab", "Exchange folder"}
+// "Conversation" (G13) holds the conversation's own notebook (local file, JupyterLab copy).
+var LinkSections = []string{"Conversation", "Chemotion", "JupyterLab", "Exchange folder"}
 
 func firstLine(text string) string {
 	line, _, _ := strings.Cut(text, "\n")

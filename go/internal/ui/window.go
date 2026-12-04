@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/gotk3/gotk3/gdk"
 	"github.com/gotk3/gotk3/glib"
@@ -61,17 +62,24 @@ type Window struct {
 	recentIDs  map[uintptr]string
 	recentRows []*gtk.ListBoxRow
 	promptAtt  *Attachments
+	promptWalk inputWalk // Up/Down through the sent messages in the prompt entry (prompt.go)
 
 	// main page
 	tabs     *gtk.Notebook
-	tabList  []*Tab
-	byPage   map[uintptr]*Tab
-	hdr      *header
-	dock     *Dock
-	explorer *ExplorerPanel
-	details  *DetailsPanel
-	saver    *uilogic.SettingSaver
-	dockSize [2]int // the dock's size the pane positions were last set for
+	plusPage *gtk.Box // the "+" pseudo page (last page of tabs)
+	plusBtn  *gtk.Button
+	lastTab  *Tab // the tab shown before the "+" page was switched to
+	// stripPress is when the primary button last went down in the tab strip: a switch to the "+" page
+	// right after it was a click on the "+" tab's padding (opens a tab), else the keyboard (goes back).
+	stripPress time.Time
+	tabList    []*Tab
+	byPage     map[uintptr]*Tab
+	hdr        *header
+	dock       *Dock
+	explorer   *ExplorerPanel
+	details    *DetailsPanel
+	saver      *uilogic.SettingSaver
+	dockSize   [2]int // the dock's size the pane positions were last set for
 	// selection is the Explorer's selection; every tab's chip shows it (and leaves it out by itself).
 	selection []SelectionItem
 

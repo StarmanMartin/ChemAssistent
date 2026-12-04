@@ -15,6 +15,7 @@ import (
 	"github.com/StarmanMartin/ChemAssistent/go/internal/hotkey/gnome"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/settingsform"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/ui"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/gtkx"
 )
 
 // settingsFlag: `chem-assistent --settings` opens the settings window only (the Start-menu entry
@@ -84,12 +85,45 @@ func (s *shell) settingsParent() *gtk.Window {
 	return s.win.GtkWindow()
 }
 
-// trayParent is settingsParent for the tray's "Settings": only the active window, so settings opened
-// from the top bar do not follow a window on another workspace (the window manager puts a transient on
-// its parent's workspace and presenting it would switch there).
+// trayParent is settingsParent for the tray's "Settings": the active window, or the small prompt when it
+// is shown on the workspace the user sees (it keeps above, so the settings must be transient for it to
+// appear in front); never a window on another workspace (the window manager puts a transient on its
+// parent's workspace and presenting it would switch there).
 func (s *shell) trayParent() *gtk.Window {
-	if parent := s.settingsParent(); parent != nil && parent.IsActive() {
+	parent := s.settingsParent()
+	if parent == nil {
+		return nil
+	}
+	if parent.IsActive() {
 		return parent
 	}
+	if !s.win.Expanded() {
+		if gw, err := parent.GetWindow(); err == nil && gtkx.OnCurrentDesktop(gw) {
+			return parent
+		}
+	}
 	return nil
+}
+
+// settingsReparenter is what followSettings needs of the settings window.
+type settingsReparenter interface {
+	Closed() bool
+	SetParent(*gtk.Window)
+}
+
+// followSettings: the prompt or the main window was shown or presented while the settings are open: they
+// become transient for it, so the window manager keeps them above it (no present, no focus change). No
+// visible window leaves them as they are.
+func (s *shell) followSettings() {
+	if settingsWindow == nil {
+		return
+	}
+	followParent(settingsWindow, s.settingsParent())
+}
+
+func followParent(sw settingsReparenter, parent *gtk.Window) {
+	if parent == nil || sw.Closed() {
+		return
+	}
+	sw.SetParent(parent)
 }
