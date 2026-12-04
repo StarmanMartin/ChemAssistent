@@ -28,7 +28,7 @@ func (s *shell) newDesktop(a *app.App) *app.Desktop {
 		ShowPrompt:       s.showPrompt,
 		NewConversation:  s.newConversation,
 		OpenConversation: s.openConversation,
-		OpenSettings:     func() { openSettings(nil) },
+		OpenSettings:     func() { openSettings(s.settingsParent(), nil) },
 		Quit:             s.quit,
 		WindowActive: func() bool {
 			return s.win != nil && !s.win.Closed() && s.win.GtkWindow().IsActive()
@@ -55,7 +55,7 @@ func (s *shell) newConversation(empty bool) {
 	w := s.window()
 	if w.Expanded() {
 		w.NewTab()
-		w.GtkWindow().Present()
+		ui.PresentWindow(w.GtkWindow())
 		return
 	}
 	if empty {
@@ -78,7 +78,7 @@ func (s *shell) openConversation(id string) {
 		w.OpenPrompt() // the window's first conversation grows it from the prompt
 	}
 	w.Resume(id)
-	w.GtkWindow().Present()
+	ui.PresentWindow(w.GtkWindow())
 }
 
 // quit is ChemAssistentApp.quit.

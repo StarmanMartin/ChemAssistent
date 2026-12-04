@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gotk3/gotk3/gdk"
 	"github.com/gotk3/gotk3/glib"
 	"github.com/gotk3/gotk3/gtk"
 
@@ -776,5 +777,52 @@ func TestStartStopAppButton(t *testing.T) {
 	}
 	if got := strings.Join(e.app.calls, ","); got != "stop,start,stop" {
 		t.Fatalf("calls %s", got)
+	}
+}
+
+// G11: the settings stay in front of the ChemAssistent window they were opened from (the keep-above
+// prompt or the main window) by being transient for it; opening them again re-parents and presents the
+// same window.
+func TestSettingsRaiseAboveTheirWindow(t *testing.T) {
+	settingsIsolate(t)
+	seedSettings(t)
+	e := newSettingsEnv(t, nil)
+	owner, err := gtk.WindowNew(gtk.WINDOW_TOPLEVEL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner.SetKeepAbove(true) // like the prompt
+	owner.SetTypeHint(gdk.WINDOW_TYPE_HINT_DIALOG)
+	owner.ShowAll()
+	t.Cleanup(owner.Destroy)
+	transient := func() *gtk.Window {
+		p, _ := e.GtkWindow().GetTransientFor()
+		return p
+	}
+
+	e.Raise(owner)
+	pumpFor(100 * time.Millisecond)
+	if p := transient(); p == nil || p.Native() != owner.Native() {
+		t.Fatalf("transient for %v, want the owner", p)
+	}
+	if !e.GtkWindow().GetVisible() {
+		t.Fatal("not shown")
+	}
+	// Opened again without an app window (the standalone settings): no parent.
+	e.Raise(nil)
+	if p := transient(); p != nil {
+		t.Fatalf("still transient for %v", p)
+	}
+	// The window is never its own parent.
+	e.Raise(e.GtkWindow())
+	if p := transient(); p != nil {
+		t.Fatal("transient for itself")
+	}
+	// A closed owner leaves no dangling parent.
+	e.Raise(owner)
+	owner.Destroy()
+	pumpFor(50 * time.Millisecond)
+	if p := transient(); p != nil {
+		t.Fatal("transient for a destroyed window")
 	}
 }

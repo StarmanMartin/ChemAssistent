@@ -240,7 +240,24 @@ func (s *SettingsWindow) Show() {
 	s.win.ShowAll()
 	s.showAgent() // ShowAll must not show the rows of other agents
 	s.versionRow.refresh()
-	s.win.Present()
+	PresentWindow(s.win)
+}
+
+// Raise brings the window in front of the others (opening it again). parent is the ChemAssistent
+// window it was opened from (the keep-above prompt or the main window; nil = none): the settings are
+// transient for it, so the window manager keeps them above it.
+func (s *SettingsWindow) Raise(parent *gtk.Window) {
+	s.SetParent(parent)
+	PresentWindow(s.win)
+}
+
+// SetParent makes the window transient for parent (nil: for none). Call before Show.
+func (s *SettingsWindow) SetParent(parent *gtk.Window) {
+	if parent != nil && parent != s.win {
+		s.win.SetTransientFor(parent)
+	} else {
+		s.win.SetTransientFor(nil) // an untyped nil: a nil *gtk.Window in the interface would crash
+	}
 }
 
 // Closed reports whether the window was destroyed.

@@ -24,11 +24,12 @@ var settingsFlag = flag.Bool("settings", false, "open the settings window")
 // settingsWindow is the one open settings window of this process (nil when none).
 var settingsWindow *ui.SettingsWindow
 
-// openSettings opens the settings window, or brings the open one forward. onClosed runs when it is
+// openSettings opens the settings window, or brings the open one forward, above parent (the app's
+// window it was opened from; nil = none, e.g. the standalone settings). onClosed runs when it is
 // closed (the standalone settings quit the main loop).
-func openSettings(onClosed func()) {
+func openSettings(parent *gtk.Window, onClosed func()) {
 	if settingsWindow != nil && !settingsWindow.Closed() {
-		settingsWindow.GtkWindow().Present()
+		settingsWindow.Raise(parent)
 		return
 	}
 	w, err := ui.NewSettingsWindow(ui.SettingsOptions{OnClosed: func() {
@@ -42,6 +43,7 @@ func openSettings(onClosed func()) {
 		return
 	}
 	settingsWindow = w
+	w.SetParent(parent)
 	w.Show()
 }
 
@@ -67,8 +69,17 @@ func registerSavedHotkey(accelerator string) string {
 func runSettings() {
 	// The Check button of Claude Code / Codex (main installs it with the agents; this path returns earlier).
 	settingsform.CheckCLI = cliagent.CheckCommand
-	openSettings(gtk.MainQuit)
+	openSettings(nil, gtk.MainQuit)
 	if settingsWindow != nil {
 		gtk.Main()
 	}
+}
+
+// settingsParent is the shell's visible window (prompt or main window), nil when none is shown: the
+// settings open above it.
+func (s *shell) settingsParent() *gtk.Window {
+	if s.win == nil || s.win.Closed() || !s.win.GtkWindow().GetVisible() {
+		return nil
+	}
+	return s.win.GtkWindow()
 }

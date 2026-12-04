@@ -189,7 +189,7 @@ func (w *Window) Resume(id string) { w.startConversation(app.StartOptions{Resume
 func (w *Window) OpenConversation(id string) {
 	if t := w.tabFor(id); t != nil {
 		w.SelectTab(t)
-		w.win.Present()
+		w.presentNow()
 		return
 	}
 	w.Resume(id)
@@ -350,16 +350,21 @@ func (w *Window) grow(then func()) {
 
 // presentNow shows the window and gives it the focus with a timestamp the window manager accepts:
 // menu activations from the top bar arrive over D-Bus without an event time (app.py server_time()).
-func (w *Window) presentNow() {
-	w.win.Show()
-	w.win.Deiconify()
-	if gw, err := w.win.GetWindow(); err == nil {
+func (w *Window) presentNow() { PresentWindow(w.win) }
+
+// PresentWindow shows win in front with the focus: with the X server time as the timestamp, which the
+// window manager accepts for activations without an event time (top-bar menu over D-Bus, socket);
+// a plain Present() then loses to focus-stealing prevention and the window opens in the background.
+func PresentWindow(win *gtk.Window) {
+	win.Show()
+	win.Deiconify()
+	if gw, err := win.GetWindow(); err == nil {
 		if ts := gtkx.ServerTime(gw); ts != 0 {
-			w.win.PresentWithTime(ts)
+			win.PresentWithTime(ts)
 			return
 		}
 	}
-	w.win.Present()
+	win.Present()
 }
 
 // --- keys and closing -----------------------------------------------------------------------------
