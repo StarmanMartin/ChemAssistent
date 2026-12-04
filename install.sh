@@ -6,8 +6,9 @@
 #
 #   install.sh [--package TARBALL] [--no-apt] [--no-start] [--with-jupyter]
 #
-# CHEM_ASSISTENT_REF   release to install: the GitHub release "go-<ref>" (default main; a "/" in a
-#                      branch name becomes "-"). CHEM_ASSISTENT_REF=python-final installs the last
+# CHEM_ASSISTENT_REF   release to install: the GitHub release "go-<ref>" (default main; in the install.sh
+#                      of a release tag the branch it was built from; a "/" in a branch name becomes
+#                      "-"). CHEM_ASSISTENT_REF=python-final installs the last
 #                      Python version instead (fallback: it downloads that tag's install.sh and runs it).
 #                      CHEM_ASSISTENT_REPO = the repository, as owner/name or as its GitHub URL
 #                      (default StarmanMartin/ChemAssistent);
