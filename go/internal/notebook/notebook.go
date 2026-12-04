@@ -41,6 +41,16 @@ const (
 	RoleAssistant = "assistant"
 	RoleNote      = "note"
 	RoleCode      = "code"
+	// G14: the cells around a subagent's cards (ignored on reading; the records hold the data).
+	RoleSubagent       = "subagent"
+	RoleSubagentAnswer = "subagent-answer"
+)
+
+// Subagent states of a SubagentRecord.
+const (
+	SubagentDone    = "done"
+	SubagentFailed  = "failed"
+	SubagentStopped = "stopped"
 )
 
 // Targets (executor's names; this package does not import it).
@@ -75,7 +85,8 @@ type Card struct {
 	NotebookURL  string   `json:"notebook_url,omitempty"`
 	Job          string   `json:"job,omitempty"`
 	NewKernel    bool     `json:"new_kernel,omitempty"`
-	Files        []string `json:"files,omitempty"` // the run's exchanged files, relative to the exchange folder
+	Files        []string `json:"files,omitempty"`    // the run's exchanged files, relative to the exchange folder
+	Subagent     string   `json:"subagent,omitempty"` // G14: the ID of the subagent (the parent's delegate_task call id) that ran it; "" = the main agent
 	// Omitted are texts for figures that were too large to store (MaxFigureBytes), shown as outputs.
 	Omitted []string `json:"-"` // (kept as text outputs)
 	// Synthesized: made from the agent's messages (migration), not recorded by the app.
@@ -98,6 +109,20 @@ type Note struct {
 	CSS   string `json:"css,omitempty"`
 }
 
+// SubagentRecord is one finished subagent (G14, T38): ID is the parent's delegate_task call id, Index its
+// number, State done, failed or stopped, Answer its final text, Error the error text, Messages its own
+// messages without the system prompt (raw, as the agent wrote them) and Usage its chat completions.
+type SubagentRecord struct {
+	ID       string            `json:"id"`
+	Index    int               `json:"index"`
+	Task     string            `json:"task"`
+	State    string            `json:"state"`
+	Answer   string            `json:"answer,omitempty"`
+	Error    string            `json:"error,omitempty"`
+	Messages []json.RawMessage `json:"messages,omitempty"`
+	Usage    []map[string]any  `json:"usage,omitempty"`
+}
+
 // Doc is one conversation.
 type Doc struct {
 	ID      string
@@ -112,6 +137,9 @@ type Doc struct {
 	Messages []json.RawMessage
 	Cards    []Card
 	Notes    []Note
+	// Subagents are the records of the subagents of this conversation (G14); their cards are in Cards
+	// with Card.Subagent set.
+	Subagents []SubagentRecord
 	// Usage is the token usage of the conversation so far (agent.UsageTotal keys; nil = unknown).
 	Usage map[string]any
 	// Legacy: converted from an old JSON conversation (not stored). Only such a doc gets cards made
@@ -137,6 +165,8 @@ type chemMeta struct {
 	Roots    []string          `json:"roots"`
 	Messages []json.RawMessage `json:"messages"`
 	Usage    map[string]any    `json:"usage,omitempty"` // the conversation's token usage so far (G13, optional)
+	// Subagents (G14, optional): the subagents' records; absent in older notebooks.
+	Subagents []SubagentRecord `json:"subagents,omitempty"`
 }
 
 type mdCell struct {
@@ -427,9 +457,19 @@ func (b *builder) code(c Card) {
 func Marshal(d *Doc) ([]byte, error) {
 	cards := capFigures(Complete(d))
 	byCall := map[string][]int{} // in order: a repeated id takes its cards one after the other
+	bySub := map[string][]int{}  // a subagent's cards (their call ids are the child's own)
 	for i, c := range cards {
-		if c.CallID != "" {
+		switch {
+		case c.Subagent != "":
+			bySub[c.Subagent] = append(bySub[c.Subagent], i)
+		case c.CallID != "":
 			byCall[c.CallID] = append(byCall[c.CallID], i)
+		}
+	}
+	records := map[string]*SubagentRecord{}
+	for i := range d.Subagents {
+		if _, dup := records[d.Subagents[i].ID]; !dup && d.Subagents[i].ID != "" {
+			records[d.Subagents[i].ID] = &d.Subagents[i]
 		}
 	}
 	used := make([]bool, len(cards))
@@ -441,7 +481,7 @@ func Marshal(d *Doc) ([]byte, error) {
 	}
 	orphans := func(b *builder, turn int) {
 		for i, c := range cards {
-			if !used[i] && c.CallID == "" && c.Turn == turn {
+			if !used[i] && c.CallID == "" && c.Subagent == "" && c.Turn == turn {
 				emitCard(b, i)
 			}
 		}
@@ -456,6 +496,21 @@ func Marshal(d *Doc) ([]byte, error) {
 			next++
 			b.markdown(RoleNote, n.Text, map[string]any{"after": n.After, "icon": n.Icon, "css": n.CSS})
 		}
+	}
+	emitSub := func(rec *SubagentRecord) {
+		delete(records, rec.ID)
+		b.markdown(RoleSubagent, fmt.Sprintf("**↳ Subagent %d:** %s", rec.Index, rec.Task),
+			map[string]any{"id": rec.ID, "index": rec.Index})
+		for _, i := range bySub[rec.ID] {
+			emitCard(b, i)
+		}
+		text := rec.Answer
+		if rec.State == SubagentFailed || (text == "" && rec.Error != "") {
+			text = fmt.Sprintf("**Subagent %d failed:** %s", rec.Index, rec.Error)
+		} else if text == "" {
+			text = fmt.Sprintf("Subagent %d %s.", rec.Index, rec.State)
+		}
+		b.markdown(RoleSubagentAnswer, text, map[string]any{"id": rec.ID, "index": rec.Index, "state": rec.State})
 	}
 	turns := 0
 	for i, raw := range d.Messages {
@@ -490,6 +545,10 @@ func Marshal(d *Doc) ([]byte, error) {
 				b.markdown(RoleAssistant, m.Text, nil)
 			}
 			for _, c := range m.Calls {
+				if rec := records[c.ID]; rec != nil && c.Name == "delegate_task" {
+					emitSub(rec)
+					continue
+				}
 				if queue := byCall[c.ID]; c.ID != "" && len(queue) > 0 {
 					emitCard(b, queue[0])
 					byCall[c.ID] = queue[1:]
@@ -498,6 +557,11 @@ func Marshal(d *Doc) ([]byte, error) {
 		}
 	}
 	emitNotes(len(d.Messages) + 1<<30)
+	for i := range d.Subagents { // a record without a matching call goes at the end
+		if rec := &d.Subagents[i]; rec.ID == "" || records[rec.ID] == rec {
+			emitSub(rec)
+		}
+	}
 	for i := range cards {
 		emitCard(b, i)
 	}
@@ -516,7 +580,7 @@ func Marshal(d *Doc) ([]byte, error) {
 			"kernelspec":    map[string]any{"name": "python3", "display_name": "Python 3", "language": "python"},
 			"language_info": map[string]any{"name": "python"},
 			"chemassistent": chemMeta{Format: FormatVersion, ID: d.ID, Title: d.Title, Model: d.Model, Agent: d.Agent, Session: d.Session,
-				Created: d.Created, Updated: d.Updated, Roots: roots, Messages: messages, Usage: d.Usage},
+				Created: d.Created, Updated: d.Updated, Roots: roots, Messages: messages, Usage: d.Usage, Subagents: d.Subagents},
 		},
 		"nbformat": 4, "nbformat_minor": 5,
 	}
@@ -569,7 +633,7 @@ func Parse(data []byte) (*Doc, error) {
 	}
 	m := nb.Metadata.Chemassistent
 	d := &Doc{ID: m.ID, Title: m.Title, Model: m.Model, Agent: m.Agent, Session: m.Session, Created: m.Created,
-		Updated: m.Updated, Roots: m.Roots, Messages: m.Messages, Usage: m.Usage}
+		Updated: m.Updated, Roots: m.Roots, Messages: m.Messages, Usage: m.Usage, Subagents: m.Subagents}
 	if d.Agent == "" {
 		d.Agent = "api"
 	}

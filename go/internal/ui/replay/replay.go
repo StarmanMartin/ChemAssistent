@@ -28,6 +28,9 @@ type Item struct {
 	Icon     string
 	CSS      string
 	Card     *app.CardView
+	// Kind "subagent" (G14): a finished subagent with its cards (Sub, SubCards).
+	Sub      *app.SubagentView
+	SubCards []app.CardView
 }
 
 // cost is what an item counts for in a chunk: its text (at most MessageChars), a note 100, a card its
@@ -36,6 +39,15 @@ func (it Item) cost() int {
 	switch it.Kind {
 	case "note":
 		return 100
+	case "subagent":
+		n := utf8.RuneCountInString(it.Task())
+		for _, c := range it.SubCards {
+			n += utf8.RuneCountInString(c.Code)
+			if r := c.Result; r != nil {
+				n += utf8.RuneCountInString(r.Stdout) + utf8.RuneCountInString(r.Error) + len(r.Result)
+			}
+		}
+		return min(n, MessageChars)
 	case "card":
 		if it.Card == nil {
 			return 100
@@ -87,4 +99,12 @@ func Clip(text string, limit int) (string, bool) {
 		end = cut
 	}
 	return rstrip(string(runes[:end])), true
+}
+
+// Task is a subagent item's task and answer (what counts for its size).
+func (it Item) Task() string {
+	if it.Sub == nil {
+		return ""
+	}
+	return it.Sub.Task + it.Sub.Answer
 }
