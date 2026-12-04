@@ -161,7 +161,9 @@ Dev tooling may still use Python (pytest for the Python app until G9, fixture ge
    - GTK changes: run `go run ./cmd/chem-assistent --show` with throwaway config/state dirs
      (env overrides, never the user's real config) and capture the window
      (`gdk.PixbufGetFromWindow`); compare with the Python app on the parity checklist;
-   - Windows: only the CI build and `self-test` once a workflow exists (from G0/G7);
+   - Windows: only the CI build and `self-test` (`go-release.yml`; it runs by itself only on main and
+     `release/**`, so for installer, bundle or Windows-specific changes start it on the milestone branch
+     by hand before the merge: `gh workflow run go-release.yml --ref go/gN-<slug>`);
    - agent prompt or tool changes: propose an eval run (costs tokens); the owner decides.
 
 ## Finish

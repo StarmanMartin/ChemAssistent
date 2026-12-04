@@ -9,15 +9,18 @@
 #            raw.githubusercontent.com/<repo>/go-<branch>/install.ps1 installs that branch
 # Both archives must hold no Python file (G9): a step fails the build when one does.
 #
-# Nothing reaches users by accident: a push to a go/** branch only makes artifacts of the run. The
-# release job runs only for a push to main, or when started by hand with "publish" ticked (then for the
+# When it runs (owner T35): on pushes to main and release/** branches only; a feature branch (go/**)
+# is built by starting the workflow by hand (gh workflow run go-release.yml --ref <branch>), e.g.
+# before merging installer or bundle changes. go.yml (build, vet, tests) still runs on every push/PR.
+# Nothing reaches users by accident: the release job runs only for a push to main or to a release/**
+# branch (pre-release go-release-<name>), or when started by hand with "publish" ticked (then for the
 # branch it was started on: tag go-<branch>, marked as a pre-release unless that branch is main).
 # The last Python version is the release python-final (its assets were copied, nothing builds them).
 name: Go release
 
 on:
   push:
-    branches: ["go/**", main]
+    branches: [main, "release/**"]
     paths:
       - "go/**"
       - "install.ps1"
@@ -259,8 +262,8 @@ jobs:
           if (Get-Process -Name ChemAssistentGo -ErrorAction SilentlyContinue) { throw "the app still runs after the uninstall" }
 
   release:
-    # Only a push to main, or a manual run with "publish": nothing else may publish.
-    if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.publish) }}
+    # Only a push to main or a release/** branch, or a manual run with "publish": nothing else may publish.
+    if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))) || (github.event_name == 'workflow_dispatch' && inputs.publish) }}
     needs: [linux, windows]
     runs-on: ubuntu-latest
     permissions:
