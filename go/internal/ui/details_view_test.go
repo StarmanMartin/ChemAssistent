@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,7 +25,7 @@ type detailsHarness struct {
 	root      string
 	opened    []string
 	mentioned []string
-	synced    int
+	synced    atomic.Int32 // Sync runs on its own goroutine
 	syncNotes []string
 }
 
@@ -41,7 +42,7 @@ func newDetailsHarness(t *testing.T, jupyter bool, mod func(*fakeeln.Fake)) *det
 		t := DownloadTargets{Downloads: filepath.Join(h.root, "downloads")}
 		if jupyter {
 			t.Jupyter = &JupyterTarget{Exchange: filepath.Join(h.root, "exchange"), Sync: func() ([]string, error) {
-				h.synced++
+				h.synced.Add(1)
 				return h.syncNotes, nil
 			}}
 		}
@@ -422,7 +423,7 @@ func TestDetailsFileMenuDownloadToJupyterLab(t *testing.T) {
 		t.Fatalf("menu rows %v", rows)
 	}
 	rows["Download to JupyterLab"].Emit("clicked", glib.TYPE_NONE)
-	pumpUntil(t, "the upload", func() bool { return h.synced == 1 && strings.HasPrefix(fileStatus(ex), "Saved to JupyterLab") })
+	pumpUntil(t, "the upload", func() bool { return h.synced.Load() == 1 && strings.HasPrefix(fileStatus(ex), "Saved to JupyterLab") })
 	got := fileStatus(ex)
 	if !strings.Contains(got, "chemotion/API-751/") || !strings.Contains(got, "big.bin is too large for JupyterLab") {
 		t.Fatalf("status %q", got)
