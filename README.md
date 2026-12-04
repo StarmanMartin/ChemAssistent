@@ -38,12 +38,17 @@ looked the same; a new recording is planned.*
 
 1. Press **Ctrl+Space twice** quickly, or click the Chemotion icon in the
    top bar and choose **Ask Chemotion…** (a middle click on the icon opens it
-   directly). A prompt opens in the middle of the screen.
+   directly). A prompt opens in the middle of the screen (drag it by its
+   background to move it).
 2. Type what you want, e.g. “Which samples are in my collection Main Test?”,
    and press Enter.
 3. The window grows to the full screen:
    - **left**: the chat with the agent. Ask follow-up questions (Enter sends,
-     Shift+Enter starts a new line); **Stop** or Esc interrupts the agent.
+     Shift+Enter starts a new line; Up/Down on the first/last line bring back
+     your earlier messages, also from saved conversations); **Stop** or Esc
+     interrupts the agent. Each conversation is a tab (**+** after the last tab
+     opens a new one); the line under it shows the tokens of the last request
+     and of the whole conversation (in/out).
      Short notes show what it read in the documentation. The paperclip button
      (or dropping files on the chat) attaches files or folders to your next
      message: the agent may read them and use them in its code, e.g. to
@@ -61,7 +66,8 @@ looked the same; a new recording is planned.*
 4. The output appears in the same tab below the code (the latest ten tabs are
    kept; code that waits or runs is never dropped): tables for lists and dicts,
    text otherwise, the error traceback when it fails. The **Links** tab
-   collects every link the conversation showed: Chemotion elements, the
+   collects every link the conversation showed: the conversation's own
+   notebook (on this computer and its copy in JupyterLab), Chemotion elements, the
    JupyterLab notebooks (also of background jobs) and files in the exchange
    folder. Chemotion elements (samples, reactions, …) are rows you can click to
    open the element in the browser. “Copy JSON” copies the result.
