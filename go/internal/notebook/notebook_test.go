@@ -111,6 +111,17 @@ type nb struct {
 	NBFormatMinor int `json:"nbformat_minor"`
 }
 
+// userText is the message inside a user cell's box (T41): what follows the "You" label up to the next
+// blank line.
+func userText(source string) string {
+	_, rest, ok := strings.Cut(source, "**🧑 You**\n\n")
+	if !ok {
+		return source
+	}
+	text, _, _ := strings.Cut(rest, "\n\n")
+	return text
+}
+
 func TestNbformatShape(t *testing.T) {
 	data, _ := Marshal(sample(t))
 	var n nb
@@ -136,7 +147,7 @@ func TestNbformatShape(t *testing.T) {
 		t.Errorf("cells = %s", got)
 	}
 	first := n.Cells[0]
-	if strings.Join(first.Source, "") != "Show my samples" || first.Metadata.C["attachments"] == nil {
+	if userText(strings.Join(first.Source, "")) != "Show my samples" || first.Metadata.C["attachments"] == nil {
 		t.Errorf("user cell = %+v", first)
 	}
 	code := n.Cells[2]
@@ -246,7 +257,7 @@ func TestCardsWithoutCallIdFollowTheirTurn(t *testing.T) {
 	_ = json.Unmarshal(data, &n)
 	var order []string
 	for _, c := range n.Cells {
-		order = append(order, strings.Join(c.Source, ""))
+		order = append(order, userText(strings.Join(c.Source, "")))
 	}
 	if got := strings.Join(order, ","); got != "one,a1,two,x,a2,y" {
 		t.Errorf("order = %s", got)

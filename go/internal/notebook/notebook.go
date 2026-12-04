@@ -171,6 +171,8 @@ type Doc struct {
 	Subagents []SubagentRecord
 	// Usage is the token usage of the conversation so far (agent.UsageTotal keys; nil = unknown).
 	Usage map[string]any
+	// Setup (G15): the values of the setup cell at the top; nil = no setup cell.
+	Setup *Setup
 	// Legacy: converted from an old JSON conversation (not stored). Only such a doc gets cards made
 	// from its messages (Complete); the app records every card it shows, so an execute_* call without
 	// a record in a doc it wrote never had a card (no JupyterLab, stopped before it ran).
@@ -196,6 +198,8 @@ type chemMeta struct {
 	Usage    map[string]any    `json:"usage,omitempty"` // the conversation's token usage so far (G13, optional)
 	// Subagents (G14, optional): the subagents' records; absent in older notebooks.
 	Subagents []SubagentRecord `json:"subagents,omitempty"`
+	// Setup (G15, optional): the values of the setup cell.
+	Setup *Setup `json:"setup,omitempty"`
 }
 
 type mdCell struct {
@@ -521,6 +525,13 @@ func Marshal(d *Doc) ([]byte, error) {
 	sort.SliceStable(notes, func(i, j int) bool { return notes[i].After < notes[j].After })
 	next := 0
 	b := &builder{cells: []any{}}
+	var setup *Setup
+	if d.Setup != nil {
+		clean := *d.Setup
+		clean.ELNURL = SafeURL(clean.ELNURL) // no user info or query in the file
+		setup = &clean
+		b.setup(clean)
+	}
 	emitNotes := func(upTo int) {
 		for next < len(notes) && notes[next].After <= upTo {
 			n := notes[next]
@@ -567,7 +578,7 @@ func Marshal(d *Doc) ([]byte, error) {
 					if len(p.Selected) > 0 {
 						meta["selected"] = p.Selected
 					}
-					b.markdown(RoleUser, p.Typed, meta)
+					b.markdown(RoleUser, UserBox(p.Typed, p.Paths), meta)
 					turns++
 					orphans(b, turns)
 				}
@@ -613,7 +624,7 @@ func Marshal(d *Doc) ([]byte, error) {
 			"kernelspec":    map[string]any{"name": "python3", "display_name": "Python 3", "language": "python"},
 			"language_info": map[string]any{"name": "python"},
 			"chemassistent": chemMeta{Format: FormatVersion, ID: d.ID, Title: d.Title, Model: d.Model, Agent: d.Agent, Session: d.Session,
-				Created: d.Created, Updated: d.Updated, Roots: roots, Messages: messages, Usage: d.Usage, Subagents: d.Subagents},
+				Created: d.Created, Updated: d.Updated, Roots: roots, Messages: messages, Usage: d.Usage, Subagents: d.Subagents, Setup: setup},
 		},
 		"nbformat": 4, "nbformat_minor": 5,
 	}
@@ -666,7 +677,7 @@ func Parse(data []byte) (*Doc, error) {
 	}
 	m := nb.Metadata.Chemassistent
 	d := &Doc{ID: m.ID, Title: m.Title, Model: m.Model, Agent: m.Agent, Session: m.Session, Created: m.Created,
-		Updated: m.Updated, Roots: m.Roots, Messages: m.Messages, Usage: m.Usage, Subagents: m.Subagents}
+		Updated: m.Updated, Roots: m.Roots, Messages: m.Messages, Usage: m.Usage, Subagents: m.Subagents, Setup: m.Setup}
 	if d.Agent == "" {
 		d.Agent = "api"
 	}

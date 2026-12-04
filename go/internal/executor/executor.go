@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/StarmanMartin/ChemAssistent/go/internal/agent"
@@ -134,6 +135,23 @@ type Executor struct {
 	// gone says whether rt's kernel no longer exists on the server (culled, server restarted); nil =
 	// unknown (set by startRuntime).
 	gone func(ctx context.Context) bool
+	// startedTag is the release of the last Chemotion kernel started (string; unset before the first):
+	// what the snippets ran with, even when another release was installed since.
+	startedTag atomic.Value
+	// eln is the ELN (elnTarget) the last Chemotion snippet ran against: the config is read before every
+	// run, so it may differ from the one the conversation started with.
+	eln atomic.Value
+}
+
+type elnTarget struct {
+	URL       string
+	VerifyTLS bool
+}
+
+// ELN is the ELN URL and TLS setting the last Chemotion snippet ran with; ok is false before the first.
+func (e *Executor) ELN() (url string, verifyTLS, ok bool) {
+	t, ok := e.eln.Load().(elnTarget)
+	return t.URL, t.VerifyTLS, ok
 }
 
 var _ agent.Executor = (*Executor)(nil)
@@ -307,6 +325,24 @@ func (e *Executor) release() string {
 	return apiversions.InstalledTag(workspace)
 }
 
+// ReleaseDir is chemotion_api's folder on the Jupyter server for this conversation (as
+// kernel.Runtime.ReleaseDir: "~/…"): the release of the running Chemotion kernel, else the one the
+// next kernel gets; "" when no release is chosen.
+func (e *Executor) ReleaseDir() string {
+	tag, _ := e.startedTag.Load().(string)
+	if tag == "" {
+		tag = e.release()
+	}
+	if tag == "" {
+		return ""
+	}
+	root := e.opts.Root
+	if root == "" {
+		root = kernel.DefaultRoot
+	}
+	return strings.TrimRight(root, "/") + "/" + tag
+}
+
 // ChemotionNotebook is the notebook of the Chemotion kernel's session, below the conversation's
 // jobs/ folder (never synced, so the exchange folder stays clean).
 func (e *Executor) chemotionNotebook() string {
@@ -356,6 +392,7 @@ func (e *Executor) startRuntime(ctx context.Context, cfg config.Config) (runtime
 		_, exists, err := client.KernelState(ctx, id)
 		return err == nil && !exists
 	}
+	e.startedTag.Store(tag)
 	return kernel.New(adapter, kernel.Options{Tag: tag, Root: e.opts.Root, RestartWait: wait}), exchange, nil
 }
 
@@ -367,6 +404,7 @@ func timeoutOf(cfg config.Config) time.Duration {
 // comes down after the snippet (the snippet's `exchange` is the conversation's folder on the
 // server), and a `result` is saved there as chemotion_result_<n>.json.
 func (e *Executor) runChemotion(ctx context.Context, cfg config.Config, req Request) Result {
+	e.eln.Store(elnTarget{URL: cfg.URL, VerifyTLS: cfg.VerifyTLS})
 	rt, exchange, err := e.chemotion(ctx)
 	if err != nil {
 		return Failure(err.Error())

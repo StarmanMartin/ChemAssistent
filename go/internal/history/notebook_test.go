@@ -217,3 +217,22 @@ func TestSaveWithKeepsSubagents(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// G15: the setup values are stored; a save without them keeps those of the file.
+func TestSaveWithKeepsSetup(t *testing.T) {
+	stateDir(t)
+	id := NewID()
+	messages := []map[string]any{{"role": "user", "content": "hi"}, {"role": "assistant", "content": "yo"}}
+	setup := &notebook.Setup{ELNURL: "http://eln", VerifyTLS: true, ReleaseDir: "~/r/v402.0.1"}
+	if _, err := SaveWith(id, "T", "m", messages, nil, "api", "", Extras{Setup: setup}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := SaveWith(id, "T", "m", messages, nil, "api", "", Extras{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := notebook.Parse(data)
+	if err != nil || doc.Setup == nil || *doc.Setup != *setup {
+		t.Fatalf("setup %+v (%v)", doc.Setup, err)
+	}
+}

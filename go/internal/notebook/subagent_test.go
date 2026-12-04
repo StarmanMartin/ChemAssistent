@@ -155,7 +155,7 @@ func TestSubagentsWithARepeatedCallID(t *testing.T) {
 	_ = json.Unmarshal(data, &n)
 	var order []string
 	for _, c := range n.Cells {
-		order = append(order, strings.Join(c.Source, ""))
+		order = append(order, userText(strings.Join(c.Source, "")))
 	}
 	got := strings.Join(order, "|")
 	if want := "one|**↳ Subagent 1:** first|A|two|**↳ Subagent 2:** second|B"; got != want {

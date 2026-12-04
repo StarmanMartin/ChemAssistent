@@ -99,11 +99,14 @@ closing a tab that is still working asks first), and the code the assistant
 wants to run appears as a card in the conversation, with its result below it
 once it ran. Conversations are saved after every answer as Jupyter notebooks
 in `~/.local/state/chem-assistent/history/<id>.ipynb` (the newest 200):
-your messages and the answers as text cells, every snippet as a code cell
-with its output. With JupyterLab configured, a copy goes to the
-conversation's folder there (`conversation.ipynb`), so you can read it in
-JupyterLab (the Chemotion snippets in it are a record: they need the app's
-login and are run again from the app). Conversations of older versions are
+your messages (in a blue "You" box) and the answers as text cells, every
+snippet as a code cell with its output. With JupyterLab configured, a copy
+goes to the conversation's folder there (`conversation.ipynb`), so you can
+read it in JupyterLab and run it again: its first cell (the setup, which the
+assistant never runs) loads the chemotion_api release the conversation used,
+logs in to the ELN with your API token (asked for when you run the cell, never
+stored in the notebook) and sets `exchange` to that folder; the snippets below
+then run as they did in the app. Conversations of older versions are
 converted once (their `.json` files stay as a backup). The prompt lists the
 latest ones: click one to continue it (the chat comes back with its code
 cards and results), the bin icon deletes it. **Clear history** in

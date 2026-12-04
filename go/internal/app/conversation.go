@@ -752,7 +752,7 @@ func (c *Conversation) saveHistory() {
 		session = sa.Session()
 	}
 	data, err := history.SaveWith(c.id, title, config.ModelName(c.agent.Model()), messages, roots, c.cfg.Agent, session,
-		history.Extras{Cards: cards, Notes: notes, Usage: c.usageSnapshot(), Subagents: c.subagentRecords()})
+		history.Extras{Cards: cards, Notes: notes, Usage: c.usageSnapshot(), Subagents: c.subagentRecords(), Setup: c.notebookSetup()})
 	if err != nil {
 		c.app.log.Warn("Could not save the conversation", "error", err)
 		return
@@ -763,6 +763,25 @@ func (c *Conversation) saveHistory() {
 	c.mu.Unlock()
 	c.copyToJupyter(data)
 	c.conversationLinks(false)
+}
+
+// notebookSetup is what the notebook's setup cell needs (G15, T40): the ELN URL and TLS setting and
+// chemotion_api's folder on the Jupyter server; nil without JupyterLab (no snippet ever ran there).
+func (c *Conversation) notebookSetup() *notebook.Setup {
+	if c.runner == nil {
+		return nil
+	}
+	s := &notebook.Setup{ELNURL: c.cfg.URL, VerifyTLS: c.cfg.VerifyTLS}
+	// The ELN the snippets actually ran against (the settings may have changed since the start).
+	if r, ok := c.runner.(interface{ ELN() (string, bool, bool) }); ok {
+		if url, verify, ran := r.ELN(); ran {
+			s.ELNURL, s.VerifyTLS = url, verify
+		}
+	}
+	if r, ok := c.runner.(interface{ ReleaseDir() string }); ok {
+		s.ReleaseDir = r.ReleaseDir()
+	}
+	return s
 }
 
 // saveTraining writes the teaching-data record (a small local file, like the history); failures are
