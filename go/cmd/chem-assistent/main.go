@@ -177,7 +177,7 @@ func (s *shell) options() ui.Options {
 		},
 		Source:       s.source,
 		Install:      settingsform.ExplorerInstall(),
-		OpenSettings: func() { openSettings(nil) },
+		OpenSettings: func() { openSettings(s.settingsParent(), nil) },
 		OnClosed: func(w *ui.Window) {
 			if s.win == w {
 				s.win = nil
@@ -214,7 +214,7 @@ func (s *shell) showPrompt() {
 	w := s.window()
 	if w.Expanded() {
 		w.NewTab()
-		w.GtkWindow().Present()
+		ui.PresentWindow(w.GtkWindow())
 		return
 	}
 	w.OpenPrompt()
