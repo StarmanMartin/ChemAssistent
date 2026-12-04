@@ -9,15 +9,21 @@
 #            raw.githubusercontent.com/<repo>/go-<branch>/install.ps1 installs that branch
 # Both archives must hold no Python file (G9): a step fails the build when one does.
 #
-# Nothing reaches users by accident: a push to a go/** branch only makes artifacts of the run. The
-# release job runs only for a push to main, or when started by hand with "publish" ticked (then for the
+# When it runs (owner T35): on pushes to main and release/** branches only; a feature branch (go/**)
+# is built by starting the workflow by hand (gh workflow run go-release.yml --ref <branch>), e.g.
+# before merging installer or bundle changes. go.yml (build, vet, tests) still runs on every push/PR
+# that touches go/**; a branch that changes only installers, skills/ or icons gets no CI unless this
+# workflow is started by hand. The paths filter also holds for a new release/** branch: one created
+# without a new commit touching these paths builds nothing until such a push or a manual run (publish).
+# Nothing reaches users by accident: the release job runs only for a push to main or to a release/**
+# branch (pre-release go-release-<name>), or when started by hand with "publish" ticked (then for the
 # branch it was started on: tag go-<branch>, marked as a pre-release unless that branch is main).
 # The last Python version is the release python-final (its assets were copied, nothing builds them).
 name: Go release
 
 on:
   push:
-    branches: ["go/**", main]
+    branches: [main, "release/**"]
     paths:
       - "go/**"
       - "install.ps1"
@@ -259,8 +265,8 @@ jobs:
           if (Get-Process -Name ChemAssistentGo -ErrorAction SilentlyContinue) { throw "the app still runs after the uninstall" }
 
   release:
-    # Only a push to main, or a manual run with "publish": nothing else may publish.
-    if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.publish) }}
+    # Only a push to main or a release/** branch, or a manual run with "publish": nothing else may publish.
+    if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))) || (github.event_name == 'workflow_dispatch' && inputs.publish) }}
     needs: [linux, windows]
     runs-on: ubuntu-latest
     permissions:
@@ -279,31 +285,42 @@ jobs:
           set -euo pipefail
           ls -l assets
           tag="go-${GITHUB_REF_NAME//\//-}"
-          # The tag points to a commit on top of the branch whose install.ps1 installs this branch by
-          # default, so that raw.githubusercontent.com/<repo>/go-<branch>/install.ps1 does (the file on a
-          # branch always says 'main'). Built with plumbing in a separate index (the working tree stays out).
+          # The tag points to a commit on top of the branch whose install.ps1 and install.sh install this
+          # branch by default, so that raw.githubusercontent.com/<repo>/go-<branch>/install.ps1 (and
+          # .../install.sh) do (the files on a branch always say 'main'). Built with plumbing in a separate
+          # index (the working tree stays out). Branch names map "/" to "-" in the tag: do not name a branch
+          # release-x next to release/x (both would publish go-release-x).
           git show "$GITHUB_SHA:install.ps1" > "$RUNNER_TEMP/install.ps1"
-          python3 - "$RUNNER_TEMP/install.ps1" "$GITHUB_REF_NAME" <<'EOF'
-          import sys
-          path, ref = sys.argv[1], sys.argv[2]
-          line = b"$DefaultRef = 'main'"
-          text = open(path, "rb").read()
-          if text.count(line) != 1:
-              sys.exit(f"install.ps1 must contain the line {line!r} exactly once")
+          git show "$GITHUB_SHA:install.sh" > "$RUNNER_TEMP/install.sh"
+          python3 - "$RUNNER_TEMP" "$GITHUB_REF_NAME" <<'EOF'
+          import re, sys
+          tmp, ref = sys.argv[1], sys.argv[2]
+          def rewrite(name, line, new):
+              path = f"{tmp}/{name}"
+              text = open(path, "rb").read()
+              if text.count(line) != 1:
+                  sys.exit(f"{name} must contain the line {line!r} exactly once")
+              open(path, "wb").write(text.replace(line, new))
           quoted = ref.replace("'", "''").encode()
-          open(path, "wb").write(text.replace(line, b"$DefaultRef = '" + quoted + b"'"))
+          rewrite("install.ps1", b"$DefaultRef = 'main'", b"$DefaultRef = '" + quoted + b"'")
+          # install.sh: the ref goes into a double-quoted shell word, so only plain branch names.
+          if not re.fullmatch(r"[A-Za-z0-9._/-]+", ref):
+              sys.exit(f"branch name {ref!r} cannot be the default of install.sh")
+          rewrite("install.sh", b'REF="${CHEM_ASSISTENT_REF:-main}"', b'REF="${CHEM_ASSISTENT_REF:-' + ref.encode() + b'}"')
           EOF
-          blob=$(git hash-object -w "$RUNNER_TEMP/install.ps1")
+          ps1=$(git hash-object -w "$RUNNER_TEMP/install.ps1")
+          sh=$(git hash-object -w "$RUNNER_TEMP/install.sh")
           export GIT_INDEX_FILE="$RUNNER_TEMP/tag-index"
           git read-tree "$GITHUB_SHA"
-          git update-index --cacheinfo "100644,$blob,install.ps1"
+          git update-index --cacheinfo "100644,$ps1,install.ps1"
+          git update-index --cacheinfo "$(git ls-tree "$GITHUB_SHA" install.sh | cut -d' ' -f1),$sh,install.sh"
           tree=$(git write-tree)
           unset GIT_INDEX_FILE
           commit="$GITHUB_SHA"
           if [ "$tree" != "$(git rev-parse "$GITHUB_SHA^{tree}")" ]; then
             commit=$(git -c user.name="github-actions[bot]" \
               -c user.email="41898283+github-actions[bot]@users.noreply.github.com" \
-              commit-tree "$tree" -p "$GITHUB_SHA" -m "install.ps1 for the branch $GITHUB_REF_NAME")
+              commit-tree "$tree" -p "$GITHUB_SHA" -m "install.ps1/install.sh for the branch $GITHUB_REF_NAME")
           fi
           git tag -f "$tag" "$commit"
           git push -f origin "refs/tags/$tag"
