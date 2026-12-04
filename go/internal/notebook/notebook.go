@@ -112,6 +112,8 @@ type Doc struct {
 	Messages []json.RawMessage
 	Cards    []Card
 	Notes    []Note
+	// Usage is the token usage of the conversation so far (agent.UsageTotal keys; nil = unknown).
+	Usage map[string]any
 	// Legacy: converted from an old JSON conversation (not stored). Only such a doc gets cards made
 	// from its messages (Complete); the app records every card it shows, so an execute_* call without
 	// a record in a doc it wrote never had a card (no JupyterLab, stopped before it ran).
@@ -134,6 +136,7 @@ type chemMeta struct {
 	Updated  float64           `json:"updated"`
 	Roots    []string          `json:"roots"`
 	Messages []json.RawMessage `json:"messages"`
+	Usage    map[string]any    `json:"usage,omitempty"` // the conversation's token usage so far (G13, optional)
 }
 
 type mdCell struct {
@@ -512,7 +515,8 @@ func Marshal(d *Doc) ([]byte, error) {
 		"metadata": map[string]any{
 			"kernelspec":    map[string]any{"name": "python3", "display_name": "Python 3", "language": "python"},
 			"language_info": map[string]any{"name": "python"},
-			"chemassistent": chemMeta{FormatVersion, d.ID, d.Title, d.Model, d.Agent, d.Session, d.Created, d.Updated, roots, messages},
+			"chemassistent": chemMeta{Format: FormatVersion, ID: d.ID, Title: d.Title, Model: d.Model, Agent: d.Agent, Session: d.Session,
+				Created: d.Created, Updated: d.Updated, Roots: roots, Messages: messages, Usage: d.Usage},
 		},
 		"nbformat": 4, "nbformat_minor": 5,
 	}
@@ -565,7 +569,7 @@ func Parse(data []byte) (*Doc, error) {
 	}
 	m := nb.Metadata.Chemassistent
 	d := &Doc{ID: m.ID, Title: m.Title, Model: m.Model, Agent: m.Agent, Session: m.Session, Created: m.Created,
-		Updated: m.Updated, Roots: m.Roots, Messages: m.Messages}
+		Updated: m.Updated, Roots: m.Roots, Messages: m.Messages, Usage: m.Usage}
 	if d.Agent == "" {
 		d.Agent = "api"
 	}

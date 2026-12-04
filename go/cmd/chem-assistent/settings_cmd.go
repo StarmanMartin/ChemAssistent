@@ -84,12 +84,41 @@ func (s *shell) settingsParent() *gtk.Window {
 	return s.win.GtkWindow()
 }
 
-// trayParent is settingsParent for the tray's "Settings": only the active window, so settings opened
-// from the top bar do not follow a window on another workspace (the window manager puts a transient on
-// its parent's workspace and presenting it would switch there).
+// trayParent is settingsParent for the tray's "Settings": the small prompt whenever it is shown (it is
+// centered on the current work area and keeps above, so the settings appear where the user is), the
+// main window only when it is the active window, so settings opened from the top bar do not follow a
+// window on another workspace (the window manager puts a transient on its parent's workspace and
+// presenting it would switch there).
 func (s *shell) trayParent() *gtk.Window {
-	if parent := s.settingsParent(); parent != nil && parent.IsActive() {
+	parent := s.settingsParent()
+	if parent == nil {
+		return nil
+	}
+	if parent.IsActive() || !s.win.Expanded() {
 		return parent
 	}
 	return nil
+}
+
+// settingsReparenter is what followSettings needs of the settings window.
+type settingsReparenter interface {
+	Closed() bool
+	SetParent(*gtk.Window)
+}
+
+// followSettings: the prompt or the main window was shown or presented while the settings are open: they
+// become transient for it, so the window manager keeps them above it (no present, no focus change). No
+// visible window leaves them as they are.
+func (s *shell) followSettings() {
+	if settingsWindow == nil {
+		return
+	}
+	followParent(settingsWindow, s.settingsParent())
+}
+
+func followParent(sw settingsReparenter, parent *gtk.Window) {
+	if parent == nil || sw.Closed() {
+		return
+	}
+	sw.SetParent(parent)
 }

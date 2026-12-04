@@ -24,11 +24,13 @@ const TabTitleChars = 24
 // The app delivers the conversation's events to sink from any goroutine; they are shown one at a time
 // on the main thread.
 type Tab struct {
-	w     *Window
-	conv  *app.Conversation
-	chat  *ChatPanel
-	links *linksBox
-	label *tabLabel
+	w      *Window
+	conv   *app.Conversation
+	chat   *ChatPanel
+	links  *linksBox
+	label  *tabLabel
+	page   *gtk.Box // the notebook page: the chat with the token line below it
+	tokens *tokenLine
 
 	title      string
 	loading    bool // a continued conversation is being laid out (ShowSaved comes after the window grew)
@@ -90,6 +92,10 @@ func (t *Tab) build() {
 		panic(err) // GTK could not make a box: nothing works then
 	}
 	t.chat = chat
+	t.tokens = newTokenLine()
+	t.page = newBox(gtk.ORIENTATION_VERTICAL, 0)
+	t.page.PackStart(chat, true, true, 0)
+	t.page.PackStart(t.tokens.label, false, false, 0)
 	t.label = newTabLabel(func() { t.w.requestCloseTab(t) })
 	t.setTitle(t.conv.Title())
 }
@@ -223,6 +229,8 @@ func (t *Tab) handle(e app.Event) {
 		if t.links.Add(e.Link) && active {
 			w.hdr.setLinks(t.links)
 		}
+	case app.UsageChanged:
+		t.tokens.Set(e)
 	case app.RatingOffer:
 		index := e.Index
 		conv := t.conv
@@ -322,11 +330,12 @@ func (w *Window) tabFor(id string) *Tab {
 // addTab appends the tab's page and selects it.
 func (w *Window) addTab(t *Tab) {
 	w.tabList = append(w.tabList, t)
-	w.byPage[t.chat.ToWidget().Native()] = t
+	w.byPage[t.page.ToWidget().Native()] = t
 	t.chat.SetSelection(w.selection)
-	t.chat.ShowAll()
-	n := w.tabs.AppendPage(t.chat, t.label.box)
-	w.tabs.SetTabReorderable(t.chat, true)
+	t.page.ShowAll()
+	// before the "+" pseudo page, which stays last
+	n := w.tabs.InsertPage(t.page, t.label.box, w.tabs.GetNPages()-1)
+	w.tabs.SetTabReorderable(t.page, true)
 	w.tabs.SetCurrentPage(n)
 	w.tabSelected(t)
 }
@@ -336,7 +345,7 @@ func (w *Window) SelectTab(t *Tab) {
 	if t == nil || t.closed {
 		return
 	}
-	if n := w.tabs.PageNum(t.chat); n >= 0 {
+	if n := w.tabs.PageNum(t.page); n >= 0 {
 		w.tabs.SetCurrentPage(n)
 	}
 	w.tabSelected(t)
@@ -347,6 +356,7 @@ func (w *Window) tabSelected(t *Tab) {
 	if t == nil || t.closed {
 		return
 	}
+	w.lastTab = t
 	w.app.SetCurrent(t.conv)
 	w.hdr.bind(t.conv, t.links)
 	// t's title, not Active()'s: "switch-page" runs before the notebook changes its current page.
@@ -373,14 +383,15 @@ func (w *Window) closeTab(t *Tab) {
 			break
 		}
 	}
-	delete(w.byPage, t.chat.ToWidget().Native())
+	delete(w.byPage, t.page.ToWidget().Native())
 	if len(w.tabList) == 0 {
 		w.Close()
 		return
 	}
-	if n := w.tabs.PageNum(t.chat); n >= 0 {
+	if n := w.tabs.PageNum(t.page); n >= 0 {
 		w.tabs.RemovePage(n)
 	}
+	w.leavePlus()
 	w.tabSelected(w.Active())
 	w.updateUrgency()
 }

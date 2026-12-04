@@ -180,3 +180,23 @@ func TestLoadedNotebookIsAValidNbformat(t *testing.T) {
 		t.Errorf("%s", raw)
 	}
 }
+
+func TestSaveWithKeepsUsage(t *testing.T) {
+	stateDir(t)
+	id := NewID()
+	messages := []map[string]any{{"role": "user", "content": "hi"}, {"role": "assistant", "content": "yo"}}
+	usage := map[string]any{"input_tokens": float64(10), "output_tokens": float64(2)}
+	if _, err := SaveWith(id, "T", "m", messages, nil, "api", "", Extras{Usage: usage}); err != nil {
+		t.Fatal(err)
+	}
+	got := Load(id)
+	if got == nil || got.Usage["input_tokens"] != float64(10) || got.Usage["output_tokens"] != float64(2) {
+		t.Fatalf("%+v", got)
+	}
+	if _, err := SaveWith(id, "T", "m", messages, nil, "api", "", Extras{}); err != nil {
+		t.Fatal(err)
+	}
+	if got = Load(id); got.Usage != nil {
+		t.Errorf("%+v", got.Usage)
+	}
+}

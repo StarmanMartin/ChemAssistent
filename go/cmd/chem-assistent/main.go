@@ -212,6 +212,7 @@ func (s *shell) window() *ui.Window {
 // window the small prompt, with it a new tab with the input focused.
 func (s *shell) showPrompt() {
 	w := s.window()
+	defer s.followSettings()
 	if w.Expanded() {
 		w.NewTab()
 		ui.PresentWindow(w.GtkWindow())
