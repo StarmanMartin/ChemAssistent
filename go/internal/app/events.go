@@ -131,6 +131,29 @@ type Tokens struct {
 	Known                 bool
 }
 
+// SubagentView is a subagent's block in the chat (G14, T38): ID = the parent's delegate_task call id,
+// Index its number, Task the task, State SubagentRunning/Done/Failed/Stopped, Status a short line
+// ("Writing…", "Waiting for your approval", "Done."), Text what it has written so far, Answer its final
+// answer (set when it ended).
+type SubagentView struct {
+	ID, Task, State, Status, Text, Answer string
+	Index                                 int
+}
+
+// Subagent states.
+const (
+	SubagentRunning = "running"
+	SubagentDone    = "done"
+	SubagentFailed  = "failed"
+	SubagentStopped = "stopped"
+)
+
+// SubagentStarted: a block for a new subagent (cards with CardView.Subagent == its ID go into it).
+type SubagentStarted struct{ Sub SubagentView }
+
+// SubagentChanged: the block's state, status, text or answer changed (always the whole view).
+type SubagentChanged struct{ Sub SubagentView }
+
 // UsageChanged (G13, T37): after each chat completion, the last request's tokens and the
 // conversation's total (incl. what a continued conversation used before); the UI shows
 // "last 3.2k/0.4k · total 12.3k/1.1k".
@@ -187,26 +210,28 @@ type JobItem struct {
 // Closed is the last event of a conversation.
 type Closed struct{}
 
-func (Title) isEvent()          {}
-func (UserMessage) isEvent()    {}
-func (Text) isEvent()           {}
-func (Busy) isEvent()           {}
-func (Note) isEvent()           {}
-func (ClearActions) isEvent()   {}
-func (ImageNote) isEvent()      {}
-func (CardAdded) isEvent()      {}
-func (CardChanged) isEvent()    {}
-func (LinkAdded) isEvent()      {}
-func (UsageChanged) isEvent()   {}
-func (RatingOffer) isEvent()    {}
-func (TurnEnded) isEvent()      {}
-func (Replay) isEvent()         {}
-func (FocusInput) isEvent()     {}
-func (ModelsView) isEvent()     {}
-func (ModelSwitched) isEvent()  {}
-func (RunModeChanged) isEvent() {}
-func (JobsMenu) isEvent()       {}
-func (Closed) isEvent()         {}
+func (Title) isEvent()           {}
+func (UserMessage) isEvent()     {}
+func (Text) isEvent()            {}
+func (Busy) isEvent()            {}
+func (Note) isEvent()            {}
+func (ClearActions) isEvent()    {}
+func (ImageNote) isEvent()       {}
+func (CardAdded) isEvent()       {}
+func (CardChanged) isEvent()     {}
+func (LinkAdded) isEvent()       {}
+func (UsageChanged) isEvent()    {}
+func (SubagentStarted) isEvent() {}
+func (SubagentChanged) isEvent() {}
+func (RatingOffer) isEvent()     {}
+func (TurnEnded) isEvent()       {}
+func (Replay) isEvent()          {}
+func (FocusInput) isEvent()      {}
+func (ModelsView) isEvent()      {}
+func (ModelSwitched) isEvent()   {}
+func (RunModeChanged) isEvent()  {}
+func (JobsMenu) isEvent()        {}
+func (Closed) isEvent()          {}
 
 // --- the App's events ----------------------------------------------------------------
 

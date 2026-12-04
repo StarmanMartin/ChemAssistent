@@ -105,6 +105,7 @@ type CardView struct {
 	Auto       string // "", AutoReadOnly, AutoAlways
 	AutoBadge  string // "auto · read-only" / "auto-run" / ""
 	AutoReason string // why auto-run was skipped ("" = not skipped)
+	Subagent   string // G14: the subagent's ID (its block holds the card); "" = the main agent
 	RunLabel   string
 	RunTooltip string
 	Noun       string
