@@ -1,11 +1,15 @@
 package ui
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/gotk3/gotk3/gdk"
 
+	"github.com/StarmanMartin/ChemAssistent/go/internal/app"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/fakeai"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/gtkx"
 )
@@ -152,5 +156,46 @@ func TestPromptBackgroundPressMovesTheWindow(t *testing.T) {
 	}
 	if tw.promptPress(3, 10, 10, 0) || len(moves) != 1 {
 		t.Fatalf("secondary press must not move: %v", moves)
+	}
+}
+
+// The notebook link next to the token line: hidden before the first save, then the local file; the
+// JupyterLab copy wins once it is there; a click opens it.
+func TestNotebookLinkNextToTheTokenLine(t *testing.T) {
+	tw := newTestWindow(t, fakeai.Turn{Content: "Hello."})
+	tw.open()
+	tw.SetPromptText("hi")
+	tw.Submit()
+	pumpUntil(t, "the conversation page", func() bool { return tw.Expanded() })
+	tw.idle(t)
+	tab := tw.Active()
+	pumpUntil(t, "the notebook link", func() bool { return tab.NotebookURL() != "" })
+	if !strings.HasPrefix(tab.NotebookURL(), "file://") || !strings.HasSuffix(tab.NotebookURL(), ".ipynb") {
+		t.Fatalf("local link %q", tab.NotebookURL())
+	}
+	jl := "http://jupyter.test/lab/tree/ChemAssistent/x/conversation.ipynb"
+	tab.notebook.Offer(app.Link{Section: "Conversation", Text: app.JupyterNotebookText, URL: jl})
+	tab.notebook.Offer(app.Link{Section: "Conversation", Text: app.LocalNotebookText, URL: "file:///other.ipynb"})
+	tab.notebook.Offer(app.Link{Section: "Chemotion", Text: "x", URL: "http://eln/1"})
+	if tab.NotebookURL() != jl {
+		t.Fatalf("url %q, want the JupyterLab copy", tab.NotebookURL())
+	}
+	tab.tokens.Set(app.UsageChanged{Last: app.Tokens{Input: 3210, Output: 402, Known: true}, Total: app.Tokens{Input: 12300, Output: 1100, Known: true}})
+	if shot := os.Getenv("CHEMASSISTENT_SHOT_DIR"); shot != "" {
+		pumpFor(400 * time.Millisecond)
+		_ = os.MkdirAll(shot, 0o755)
+		if gw, err := tw.GtkWindow().GetWindow(); err == nil {
+			if err := gtkx.WindowPNG(gw, filepath.Join(shot, "notebook-link.png")); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	var opened []string
+	old := OpenURL
+	OpenURL = func(u string) { opened = append(opened, u) }
+	defer func() { OpenURL = old }()
+	tab.NotebookButton().Clicked()
+	if len(opened) != 1 || opened[0] != jl {
+		t.Fatalf("opened %v", opened)
 	}
 }

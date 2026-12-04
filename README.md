@@ -48,7 +48,8 @@ looked the same; a new recording is planned.*
      your earlier messages, also from saved conversations); **Stop** or Esc
      interrupts the agent. Each conversation is a tab (**+** after the last tab
      opens a new one); the line under it shows the tokens of the last request
-     and of the whole conversation (in/out).
+     and of the whole conversation (in/out), and **Notebook** next to it opens
+     the conversation's notebook (its copy in JupyterLab when there is one).
      Short notes show what it read in the documentation. The paperclip button
      (or dropping files on the chat) attaches files or folders to your next
      message: the agent may read them and use them in its code, e.g. to

@@ -24,13 +24,14 @@ const TabTitleChars = 24
 // The app delivers the conversation's events to sink from any goroutine; they are shown one at a time
 // on the main thread.
 type Tab struct {
-	w      *Window
-	conv   *app.Conversation
-	chat   *ChatPanel
-	links  *linksBox
-	label  *tabLabel
-	page   *gtk.Box // the notebook page: the chat with the token line below it
-	tokens *tokenLine
+	w        *Window
+	conv     *app.Conversation
+	chat     *ChatPanel
+	links    *linksBox
+	label    *tabLabel
+	page     *gtk.Box // the notebook page: the chat with the token line below it
+	tokens   *tokenLine
+	notebook *notebookLink // the conversation's notebook, next to the token line
 
 	title      string
 	loading    bool // a continued conversation is being laid out (ShowSaved comes after the window grew)
@@ -94,9 +95,14 @@ func (t *Tab) build() {
 	}
 	t.chat = chat
 	t.tokens = newTokenLine()
+	t.notebook = newNotebookLink()
 	t.page = newBox(gtk.ORIENTATION_VERTICAL, 0)
 	t.page.PackStart(chat, true, true, 0)
-	t.page.PackStart(t.tokens.label, false, false, 0)
+	// the line under the conversation: the notebook link next to the token line, both on the right
+	bottom := newBox(gtk.ORIENTATION_HORIZONTAL, 0)
+	bottom.PackEnd(t.tokens.label, false, false, 0)
+	bottom.PackEnd(t.notebook.button, false, false, 0)
+	t.page.PackStart(bottom, false, false, 0)
 	t.label = newTabLabel(func() { t.w.requestCloseTab(t) })
 	t.setTitle(t.conv.Title())
 }
@@ -239,6 +245,7 @@ func (t *Tab) handle(e app.Event) {
 		t.cardStates[e.Card.Number] = e.Card.State
 		t.updateWaiting()
 	case app.LinkAdded:
+		t.notebook.Offer(e.Link)
 		if t.links.Add(e.Link) && active {
 			w.hdr.setLinks(t.links)
 		}
