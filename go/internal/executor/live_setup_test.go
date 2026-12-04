@@ -65,6 +65,13 @@ func TestLiveNotebookSetupCell(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := folder + "/" + jupyter.ConversationCopy
+	t.Cleanup(func() { // runs after the kernel's shutdown below; best effort (a folder must be empty)
+		bg := context.Background()
+		for _, name := range []string{"note.txt", jupyter.ConversationCopy, ".ipynb_checkpoints"} {
+			_ = c.Delete(bg, folder+"/"+name)
+		}
+		_ = c.Delete(bg, folder)
+	})
 	if err := c.WriteNotebook(ctx, path, nb); err != nil {
 		t.Fatal(err)
 	}

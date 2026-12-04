@@ -35,12 +35,23 @@ const SetupHeader = "**Setup** — run the next cell by hand before the cells be
 
 // SafeURL is u without user info, query and fragment (a URL is shown in the notebook).
 func SafeURL(u string) string {
-	parsed, err := url.Parse(strings.TrimSpace(u))
-	if err != nil || parsed.Host == "" {
-		return strings.TrimSpace(u)
+	u = strings.TrimSpace(u)
+	parsed, err := url.Parse(u)
+	if err == nil && parsed.Host != "" {
+		parsed.User, parsed.RawQuery, parsed.Fragment, parsed.ForceQuery = nil, "", "", false
+		return parsed.String()
 	}
-	parsed.User, parsed.RawQuery, parsed.Fragment, parsed.ForceQuery = nil, "", "", false
-	return parsed.String()
+	// Not an absolute URL (no scheme, say): cut the same parts by hand.
+	u, _, _ = strings.Cut(u, "#")
+	u, _, _ = strings.Cut(u, "?")
+	host, rest, _ := strings.Cut(u, "/")
+	if i := strings.LastIndex(host, "@"); i >= 0 {
+		host = host[i+1:]
+	}
+	if rest != "" || strings.HasSuffix(u, "/") {
+		return host + "/" + rest
+	}
+	return host
 }
 
 // SetupCode is the setup cell's source.
@@ -48,10 +59,7 @@ func SetupCode(s Setup) string {
 	if strings.TrimSpace(s.ELNURL) == "" {
 		return strings.TrimRight(setupExchange, "\n")
 	}
-	release := s.ReleaseDir
-	if release == "" {
-		release = "~/.chemassistent/chemotionapi"
-	}
+	release := s.ReleaseDir // "" = unknown: the template falls back to the kernel's chemotion_api
 	verify := "True"
 	if !s.VerifyTLS {
 		verify = "False"
@@ -93,17 +101,19 @@ func UserBox(text string, paths []string) string {
 }
 
 func escapeDivClose(s string) string {
+	// "</div" is ASCII: compare byte-wise without case so offsets stay those of s (strings.ToLower
+	// changes the length of some non-ASCII text).
+	const tag = "</div"
 	var out strings.Builder
-	lower := strings.ToLower(s)
-	for {
-		i := strings.Index(lower, "</div")
-		if i < 0 {
-			out.WriteString(s)
-			return out.String()
+	start := 0
+	for i := 0; i+len(tag) <= len(s); i++ {
+		if s[i] == '<' && strings.EqualFold(s[i:i+len(tag)], tag) {
+			out.WriteString(s[start:i] + "&lt;")
+			start = i + 1
 		}
-		out.WriteString(s[:i] + "&lt;/")
-		s, lower = s[i+2:], lower[i+2:]
 	}
+	out.WriteString(s[start:])
+	return out.String()
 }
 
 func baseName(p string) string {

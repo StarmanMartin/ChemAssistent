@@ -72,7 +72,7 @@ func TestSetupCellVariants(t *testing.T) {
 		t.Errorf("exchange-only cell:\n%s", code)
 	}
 	if c := SetupCode(Setup{ELNURL: "http://eln", VerifyTLS: true}); !strings.Contains(c, "VERIFY_TLS = True") ||
-		!strings.Contains(c, "expanduser('~/.chemassistent/chemotionapi')") {
+		!strings.Contains(c, "RELEASE_DIR = os.path.expanduser('')") {
 		t.Errorf("defaults:\n%s", c)
 	}
 	data, _ := Marshal(setupDoc(t, nil))
@@ -121,6 +121,12 @@ func TestUserBox(t *testing.T) {
 	if strings.Count(got, "</div>") != 1 {
 		t.Error("one closing div")
 	}
+	// Case folding that changes the byte length (İ, Ⱥ) must neither panic nor shift the escape.
+	for in, want := range map[string]string{"İ</div>": "İ&lt;/div>", "ȺȺȺȺȺȺ</Div": "ȺȺȺȺȺȺ&lt;/Div", "a</di": "a</di"} {
+		if got := escapeDivClose(in); got != want {
+			t.Errorf("escapeDivClose(%q) = %q, want %q", in, got, want)
+		}
+	}
 	if UserBox("", nil) != `<div style="`+UserBoxStyle+`">`+"\n\n**🧑 You**\n\n</div>" {
 		t.Error("an empty message (attachments only)")
 	}
@@ -131,6 +137,8 @@ func TestSafeURL(t *testing.T) {
 		"https://u:p@eln.kit.edu/path?x=1#f": "https://eln.kit.edu/path",
 		" http://localhost:3579 ":            "http://localhost:3579",
 		"not a url":                          "not a url",
+		"u:p@eln.kit.edu/path?token=x#f":     "eln.kit.edu/path",
+		"localhost:3579?token=x":             "localhost:3579",
 	} {
 		if got := SafeURL(in); got != want {
 			t.Errorf("SafeURL(%q) = %q, want %q", in, got, want)

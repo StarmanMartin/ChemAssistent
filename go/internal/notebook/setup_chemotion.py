@@ -13,11 +13,11 @@ VERIFY_TLS = __VERIFY_TLS__
 # chemotion_api as ChemAssistent installed it on this Jupyter server (pip --target per release).
 RELEASE_DIR = os.path.expanduser(__RELEASE_DIR__)
 
-if os.path.isdir(RELEASE_DIR):
+if RELEASE_DIR and os.path.isdir(RELEASE_DIR):
     if RELEASE_DIR not in sys.path:
         sys.path.insert(0, RELEASE_DIR)
 else:
-    print(f"{RELEASE_DIR} is missing: using the chemotion_api installed in this kernel, if any.")
+    print(f"{RELEASE_DIR or 'The release folder'} is missing: using the chemotion_api installed in this kernel, if any.")
 
 try:
     import magic  # noqa: F401  (python-magic needs libmagic)

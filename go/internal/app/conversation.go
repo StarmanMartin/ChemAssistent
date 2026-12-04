@@ -765,8 +765,6 @@ func (c *Conversation) saveHistory() {
 	c.conversationLinks(false)
 }
 
-// saveTraining writes the teaching-data record (a small local file, like the history); failures are
-// only logged.
 // notebookSetup is what the notebook's setup cell needs (G15, T40): the ELN URL and TLS setting and
 // chemotion_api's folder on the Jupyter server; nil without JupyterLab (no snippet ever ran there).
 func (c *Conversation) notebookSetup() *notebook.Setup {
@@ -774,12 +772,20 @@ func (c *Conversation) notebookSetup() *notebook.Setup {
 		return nil
 	}
 	s := &notebook.Setup{ELNURL: c.cfg.URL, VerifyTLS: c.cfg.VerifyTLS}
+	// The ELN the snippets actually ran against (the settings may have changed since the start).
+	if r, ok := c.runner.(interface{ ELN() (string, bool, bool) }); ok {
+		if url, verify, ran := r.ELN(); ran {
+			s.ELNURL, s.VerifyTLS = url, verify
+		}
+	}
 	if r, ok := c.runner.(interface{ ReleaseDir() string }); ok {
 		s.ReleaseDir = r.ReleaseDir()
 	}
 	return s
 }
 
+// saveTraining writes the teaching-data record (a small local file, like the history); failures are
+// only logged.
 func (c *Conversation) saveTraining() {
 	if !c.recording {
 		return

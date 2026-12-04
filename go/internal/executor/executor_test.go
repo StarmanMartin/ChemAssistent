@@ -523,4 +523,22 @@ func TestReleaseDir(t *testing.T) {
 	if got := (&Executor{opts: Options{Workspace: t.TempDir()}}).ReleaseDir(); got != "" {
 		t.Errorf("no release: %q", got)
 	}
+	// A running kernel keeps the release it started with, even when another one was chosen since.
+	started := &Executor{opts: Options{Tag: "v402.0.2"}}
+	started.startedTag.Store("v402.0.1")
+	if got := started.ReleaseDir(); got != "~/.chemassistent/chemotionapi/v402.0.1" {
+		t.Errorf("started kernel: %q", got)
+	}
+}
+
+// G15 review: the setup cell gets the ELN the snippets ran against.
+func TestELNOfTheLastRun(t *testing.T) {
+	e := &Executor{}
+	if _, _, ok := e.ELN(); ok {
+		t.Error("no run yet")
+	}
+	e.eln.Store(elnTarget{URL: "http://new-eln", VerifyTLS: false})
+	if url, verify, ok := e.ELN(); !ok || url != "http://new-eln" || verify {
+		t.Errorf("%q %v %v", url, verify, ok)
+	}
 }
