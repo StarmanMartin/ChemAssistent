@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"time"
+
 	"github.com/gotk3/gotk3/gdk"
 	"github.com/gotk3/gotk3/glib"
 	"github.com/gotk3/gotk3/gtk"
@@ -30,6 +32,9 @@ func (w *Window) buildMain() {
 	w.tabs.AddEvents(int(gdk.BUTTON_PRESS_MASK))
 	w.tabs.Connect("button-press-event", func(nb *gtk.Notebook, ev *gdk.Event) bool {
 		b := gdk.EventButtonNewFromEvent(ev)
+		if b.Button() == gdk.BUTTON_PRIMARY && w.inTabStrip(b.Y()) {
+			w.stripPress = time.Now()
+		}
 		if b.Button() != 3 || !w.inTabStrip(b.Y()) || w.dock == nil {
 			return false
 		}
@@ -106,6 +111,9 @@ func (w *Window) inTabStrip(y float64) bool {
 	return y <= float64(bottom)+6
 }
 
+// plusClickWindow is how soon after a press in the tab strip a switch to the "+" page counts as its click.
+const plusClickWindow = 700 * time.Millisecond
+
 // buildPlusPage appends the "+" pseudo page: an empty page whose tab label is the new-conversation
 // button. It is no conversation (not in byPage/tabList), is never selected for long (leavePlus), stays
 // the last page (new tabs are inserted before it, reordering cannot move a tab past it) and cannot be
@@ -141,6 +149,12 @@ func (w *Window) PlusButton() *gtk.Button { return w.plusBtn }
 // else the last one.
 func (w *Window) leavePlus() {
 	if w.closed || !w.PlusPageSelected() {
+		return
+	}
+	if time.Since(w.stripPress) < plusClickWindow {
+		// a click on the "+" tab beside the button: what the button does
+		w.stripPress = time.Time{}
+		w.NewTab()
 		return
 	}
 	target := w.lastTab

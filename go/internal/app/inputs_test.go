@@ -40,9 +40,9 @@ func TestSentMessagesOrderAndSources(t *testing.T) {
 	}
 	conv := e.start(StartOptions{Text: "first open"})
 	conv.Begin()
-	e.col.waitFor(isTurnEnded("done"), 0)
+	_, next := e.col.waitFor(isTurnEnded("done"), 0)
 	conv.Send(SendOptions{Text: "second open"})
-	e.col.waitFor(isTurnEnded("done"), 0)
+	e.col.waitFor(isTurnEnded("done"), next) // the second turn's end, not the first one again
 
 	done := make(chan struct{})
 	e.app.LoadSentHistory(func() { close(done) })

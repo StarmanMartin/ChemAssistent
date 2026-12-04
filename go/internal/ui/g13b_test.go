@@ -106,3 +106,24 @@ func TestTokenLine(t *testing.T) {
 		pw.shot(t, "g13b-2-token-line")
 	}
 }
+
+// A click on the "+" tab beside its button (a press in the tab strip, then the switch to the "+" page)
+// opens a tab like the button; without a press (keyboard) the switch only goes back.
+func TestPlusTabPaddingClickOpensATab(t *testing.T) {
+	pw := newPanelWindow(t, nil)
+	pw.startEmpty(t)
+	before := len(pw.Tabs())
+	pw.stripPress = time.Now()
+	pw.tabs.SetCurrentPage(pw.tabs.PageNum(pw.plusPage))
+	pumpUntil(t, "a new tab", func() bool { return len(pw.Tabs()) == before+1 && !pw.PlusPageSelected() })
+	if !plusLast(pw) {
+		t.Fatal("the + is not last")
+	}
+	pw.stripPress = time.Time{}
+	pw.tabs.SetCurrentPage(pw.tabs.PageNum(pw.plusPage))
+	pumpUntil(t, "the revert", func() bool { return !pw.PlusPageSelected() })
+	pumpFor(100 * time.Millisecond)
+	if len(pw.Tabs()) != before+1 {
+		t.Fatalf("tabs %d, want %d", len(pw.Tabs()), before+1)
+	}
+}

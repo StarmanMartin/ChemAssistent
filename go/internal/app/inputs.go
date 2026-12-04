@@ -32,10 +32,11 @@ type sentLog struct {
 // view_page's images, the stopped note, job reports without text, MCP admin commands).
 func userText(content any) string {
 	parts := notebook.SplitUser(agent.MessageText(content))
-	if !parts.HasUser || tools.MCPCommand(parts.Typed) {
-		return ""
+	typed := strings.TrimSpace(parts.Typed)
+	if !parts.HasUser || tools.MCPCommand(parts.Typed) || typed == AttachmentsOnlyText {
+		return "" // AttachmentsOnlyText stands in for an empty input with attachments: nothing typed
 	}
-	return strings.TrimSpace(parts.Typed)
+	return typed
 }
 
 // typedMessages is the typed texts of a message list, newest first.

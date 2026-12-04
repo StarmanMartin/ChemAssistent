@@ -28,6 +28,15 @@ func usageNumber(v any) (float64, bool) {
 	return 0, false
 }
 
+// roundTo rounds x to digits decimals (agent.UsageTotal's rounding of cost and seconds).
+func roundTo(x float64, digits int) float64 {
+	f, err := strconv.ParseFloat(strconv.FormatFloat(x, 'f', digits, 64), 64)
+	if err != nil {
+		return x
+	}
+	return f
+}
+
 // TokensOf are the tokens of one usage entry or total map; Known is false when it reports no input and
 // no output count.
 func TokensOf(m map[string]any) Tokens {
@@ -49,6 +58,10 @@ func MergeUsage(prior map[string]any, entries []agent.UsageEntry) map[string]any
 		a, okA := usageNumber(prior[key])
 		b, okB := usageNumber(now[key])
 		switch {
+		case okA && okB && key == "cost":
+			out[key] = roundTo(a+b, 6) // like agent.UsageTotal: no float noise in the stored sum
+		case okA && okB && key == "seconds":
+			out[key] = roundTo(a+b, 3)
 		case okA && okB:
 			out[key] = a + b
 		case okA:

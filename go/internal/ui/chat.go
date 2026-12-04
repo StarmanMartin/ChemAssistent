@@ -389,7 +389,7 @@ func (c *ChatPanel) doSend() {
 	attachments := c.chips.Take()
 	c.walk.sent(text)
 	if text == "" {
-		text = "Have a look at the attachments."
+		text = app.AttachmentsOnlyText
 	}
 	if c.onSend != nil {
 		c.onSend(text, attachments)

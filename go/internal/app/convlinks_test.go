@@ -74,7 +74,7 @@ func TestConversationLinksWithoutJupyterCopyAndOnFailure(t *testing.T) {
 func TestConversationLinksOnContinue(t *testing.T) {
 	e := newEnv(t, fakeai.Turn{Content: "Hello."})
 	e.runner.notebook = "http://jupyter.test/lab/tree/ChemAssistent/id/analysis.ipynb"
-	withUploads(e)
+	up := withUploads(e)
 	conv := e.start(StartOptions{Text: "Hi"})
 	conv.Begin()
 	e.col.waitFor(isTurnEnded("done"), 0)
@@ -86,11 +86,49 @@ func TestConversationLinksOnContinue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	uploadsBefore := up.count()
 	again.Begin()
 	again.ShowSaved()
-	links := conversationLinksOf(e.col)
+	var links []Link
+	deadline := time.Now().Add(5 * time.Second)
+	for links = conversationLinksOf(e.col); len(links) < 2 && time.Now().Before(deadline); links = conversationLinksOf(e.col) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if up.count() <= uploadsBefore {
+		t.Error("the continued conversation was not uploaded again")
+	}
 	if len(links) != 2 || links[0].Text != LocalNotebookText || links[1].Text != JupyterNotebookText ||
 		!strings.HasSuffix(links[1].URL, "/ChemAssistent/id/conversation.ipynb") {
 		t.Fatalf("links at load = %+v", links)
 	}
+}
+
+// A continued conversation whose upload fails gets no JupyterLab link (it would point to a missing file).
+func TestConversationLinksOnContinueWithoutUpload(t *testing.T) {
+	e := newEnv(t, fakeai.Turn{Content: "Hello."})
+	e.runner.notebook = "http://jupyter.test/lab/tree/ChemAssistent/id/analysis.ipynb"
+	up := withUploads(e)
+	conv := e.start(StartOptions{Text: "Hi"})
+	conv.Begin()
+	e.col.waitFor(isTurnEnded("done"), 0)
+	conv.Close()
+	conv.Wait()
+
+	up.mu.Lock()
+	up.fail = true
+	up.mu.Unlock()
+	e.col = newCollector(t)
+	again, err := e.app.NewConversation(StartOptions{ResumeID: conv.ID()}, e.col.sink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.Begin()
+	again.ShowSaved()
+	time.Sleep(300 * time.Millisecond)
+	links := conversationLinksOf(e.col)
+	if len(links) != 1 || links[0].Text != LocalNotebookText {
+		t.Fatalf("links = %+v", links)
+	}
+	again.Close()
+	again.Wait()
 }

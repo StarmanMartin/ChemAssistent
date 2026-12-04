@@ -104,14 +104,15 @@ func (w *Window) promptPress(button uint, rootX, rootY int, ts uint32) bool {
 // promptHistoryKey: Up/Down in the prompt's entry walk through the sent messages.
 func (w *Window) promptHistoryKey(k *gdk.EventKey) bool {
 	key := k.KeyVal()
-	if (key != gdk.KEY_Up && key != gdk.KEY_Down) ||
+	if (key != gdk.KEY_Up && key != gdk.KEY_Down && key != gdk.KEY_KP_Up && key != gdk.KEY_KP_Down) ||
 		gdk.ModifierType(k.State())&(gdk.SHIFT_MASK|gdk.CONTROL_MASK|gdk.MOD1_MASK|gdk.SUPER_MASK) != 0 {
 		return false
 	}
+	up := key == gdk.KEY_Up || key == gdk.KEY_KP_Up
 	current, _ := w.entry.GetText()
-	text, ok := w.promptWalk.step(key == gdk.KEY_Up, current)
+	text, ok := w.promptWalk.step(up, current)
 	if !ok {
-		return key == gdk.KEY_Up && w.promptWalk.h.Walking()
+		return up && w.promptWalk.h.Walking()
 	}
 	w.promptWalk.moving = true
 	w.entry.SetText(text)

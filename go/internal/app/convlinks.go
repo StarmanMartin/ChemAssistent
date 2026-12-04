@@ -31,7 +31,7 @@ func (c *Conversation) conversationCopyURL() string {
 
 // conversationLinks adds the links to the conversation's notebook (a saved turn made the file, or it was
 // loaded from the history: loaded = true): the file on this computer at once, the copy in JupyterLab
-// when the upload has gone through (a failed upload adds nothing), for a loaded one at once.
+// when the upload has gone through (a failed upload adds nothing); a loaded one is uploaded first.
 func (c *Conversation) conversationLinks(loaded bool) {
 	file := history.Path(c.id)
 	if _, err := os.Stat(file); err != nil {
@@ -42,9 +42,12 @@ func (c *Conversation) conversationLinks(loaded bool) {
 	if target == "" {
 		return
 	}
-	if loaded { // a continued conversation: the copy of its last save is there
-		c.addLink(Link{Section: "Conversation", Text: JupyterNotebookText, URL: target})
-		return
+	if loaded {
+		// A continued conversation: its copy may be missing (saved while JupyterLab was unreachable,
+		// converted from the old JSON history) or older; put the current file up, link once it is there.
+		if data, err := os.ReadFile(file); err == nil {
+			c.copyToJupyter(data)
+		}
 	}
 	c.mu.Lock()
 	if c.links[target] || c.links["waiting:"+target] {

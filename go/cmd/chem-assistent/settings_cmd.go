@@ -15,6 +15,7 @@ import (
 	"github.com/StarmanMartin/ChemAssistent/go/internal/hotkey/gnome"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/settingsform"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/ui"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/ui/gtkx"
 )
 
 // settingsFlag: `chem-assistent --settings` opens the settings window only (the Start-menu entry
@@ -84,18 +85,22 @@ func (s *shell) settingsParent() *gtk.Window {
 	return s.win.GtkWindow()
 }
 
-// trayParent is settingsParent for the tray's "Settings": the small prompt whenever it is shown (it is
-// centered on the current work area and keeps above, so the settings appear where the user is), the
-// main window only when it is the active window, so settings opened from the top bar do not follow a
-// window on another workspace (the window manager puts a transient on its parent's workspace and
-// presenting it would switch there).
+// trayParent is settingsParent for the tray's "Settings": the active window, or the small prompt when it
+// is shown on the workspace the user sees (it keeps above, so the settings must be transient for it to
+// appear in front); never a window on another workspace (the window manager puts a transient on its
+// parent's workspace and presenting it would switch there).
 func (s *shell) trayParent() *gtk.Window {
 	parent := s.settingsParent()
 	if parent == nil {
 		return nil
 	}
-	if parent.IsActive() || !s.win.Expanded() {
+	if parent.IsActive() {
 		return parent
+	}
+	if !s.win.Expanded() {
+		if gw, err := parent.GetWindow(); err == nil && gtkx.OnCurrentDesktop(gw) {
+			return parent
+		}
 	}
 	return nil
 }
