@@ -112,6 +112,10 @@ type Doc struct {
 	Messages []json.RawMessage
 	Cards    []Card
 	Notes    []Note
+	// Legacy: converted from an old JSON conversation (not stored). Only such a doc gets cards made
+	// from its messages (Complete); the app records every card it shows, so an execute_* call without
+	// a record in a doc it wrote never had a card (no JupyterLab, stopped before it ran).
+	Legacy bool
 }
 
 // ErrNotNotebook: the file is no ChemAssistent conversation notebook.
@@ -275,7 +279,7 @@ func synthesize(c call, answer string, hasAnswer bool, number, turn int) (Card, 
 	case !hasAnswer || strings.HasPrefix(answer, "Not run:"):
 		card.State, card.Status, card.Decision = StateAbandoned, "Not run.", "abandoned"
 	case strings.HasPrefix(answer, "The user rejected the"):
-		card.State, card.Status, card.Decision = StateRejected, "Rejected. The code did not run.", "rejected"
+		card.State, card.Status, card.Decision = StateRejected, RejectedStatus(answer), "rejected"
 		card.Stdout = ""
 		card.Notes = []string{answer}
 	case strings.Contains(answer, tools.RanText):
@@ -290,10 +294,32 @@ func synthesize(c call, answer string, hasAnswer bool, number, turn int) (Card, 
 	return card, true
 }
 
-// Complete returns the cards of d plus one made from the messages for every execute_* call that has
-// none (a conversation that was saved before cards existed).
+// RejectedStatus is a rejected card's status from the tool answer the model got (executor.RejectedText,
+// the Python app's text too), as a live card shows it: "Rejected: <reason>. The <noun> did not run.".
+func RejectedStatus(answer string) string {
+	const prefix, sep, marker = "The user rejected the ", "; it did not run.", " Reason: "
+	noun := "code"
+	rest, ok := strings.CutPrefix(answer, prefix)
+	if !ok {
+		return "Rejected. The code did not run."
+	}
+	if i := strings.Index(rest, sep); i > 0 {
+		noun, rest = rest[:i], rest[i+len(sep):]
+	}
+	status := "Rejected"
+	if reason, found := strings.CutPrefix(rest, marker); found && strings.TrimSpace(reason) != "" {
+		status += ": " + strings.TrimSpace(reason)
+	}
+	return status + ". The " + noun + " did not run."
+}
+
+// Complete returns the cards of d plus, for a Legacy doc (a conversation saved before cards existed),
+// one made from the messages for every execute_* call that has none.
 func Complete(d *Doc) []Card {
 	cards := append([]Card(nil), d.Cards...)
+	if !d.Legacy {
+		return cards
+	}
 	have := map[string]int{} // recorded cards per call id (a provider may repeat ids across turns)
 	number := 0
 	for _, c := range cards {

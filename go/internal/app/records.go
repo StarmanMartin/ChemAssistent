@@ -78,6 +78,10 @@ func ViewOf(rec notebook.Card, exchange string) CardView {
 	if view.Purpose == "" {
 		view.Purpose = info.Default
 	}
+	// A card converted before the status carried the reason keeps the answer in Notes.
+	if rec.State == notebook.StateRejected && rec.Synthesized && !strings.HasPrefix(rec.Status, "Rejected:") && len(rec.Notes) > 0 {
+		view.Status = notebook.RejectedStatus(rec.Notes[0])
+	}
 	if rec.State == notebook.StateDone || rec.State == notebook.StateFailed {
 		result := &CardResult{OK: rec.State == notebook.StateDone, Stdout: rec.Stdout, Error: rec.Error, Value: rec.Value,
 			HasValue: rec.HasValue, Images: rec.Images, ExchangedFiles: absoluteFiles(exchange, rec.Files), Notes: append(append([]string(nil), rec.Notes...), rec.Omitted...), NotebookURL: rec.NotebookURL,

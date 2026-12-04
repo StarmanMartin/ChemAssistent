@@ -187,6 +187,7 @@ func TestSourceAsStringAndLists(t *testing.T) {
 func TestCompleteMakesCardsFromTheMessages(t *testing.T) {
 	doc := sample(t)
 	doc.Cards, doc.Notes = nil, nil
+	doc.Legacy = true
 	data, err := Marshal(doc)
 	if err != nil {
 		t.Fatal(err)
@@ -200,8 +201,38 @@ func TestCompleteMakesCardsFromTheMessages(t *testing.T) {
 		a.OK == nil || !*a.OK || !a.Synthesized || a.Number != 1 || a.Turn != 1 {
 		t.Errorf("a = %+v", a)
 	}
-	if b.CallID != "call_2" || b.State != StateRejected || b.Code != "sample.delete()" || b.Number != 2 || len(b.Notes) != 1 {
+	if b.CallID != "call_2" || b.State != StateRejected || b.Code != "sample.delete()" || b.Number != 2 || len(b.Notes) != 1 ||
+		b.Status != "Rejected: no. The code did not run." {
 		t.Errorf("b = %+v", b)
+	}
+}
+
+// A doc the app wrote gets no made-up cards: an execute_* call without a record never had a card (no
+// JupyterLab), and numbering one after the recorded cards would renumber it at every save.
+func TestCompleteMakesNoCardsForAppDocs(t *testing.T) {
+	doc := sample(t)
+	recorded := doc.Cards[:1]
+	doc.Cards = recorded
+	if cards := Complete(doc); len(cards) != 1 || cards[0].CallID != recorded[0].CallID {
+		t.Fatalf("%+v", cards)
+	}
+	data, _ := Marshal(doc)
+	back, _ := Parse(data)
+	if len(back.Cards) != 1 || back.Cards[0].Number != recorded[0].Number {
+		t.Errorf("%+v", back.Cards)
+	}
+}
+
+func TestRejectedStatus(t *testing.T) {
+	for answer, want := range map[string]string{
+		"The user rejected the code; it did not run. Reason: wrong sample":                                      "Rejected: wrong sample. The code did not run.",
+		"The user rejected the MCP call; it did not run. No reason was given; ask the user what to do instead.": "Rejected. The MCP call did not run.",
+		"The user rejected the code; it did not run. Reason:   ":                                                "Rejected. The code did not run.",
+		"something else": "Rejected. The code did not run.",
+	} {
+		if got := RejectedStatus(answer); got != want {
+			t.Errorf("%q: %q", answer, got)
+		}
 	}
 }
 

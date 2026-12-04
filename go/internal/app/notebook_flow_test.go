@@ -314,3 +314,17 @@ func TestNotebookKeepsNoAbsolutePaths(t *testing.T) {
 		t.Errorf("relativeFiles = %v", got)
 	}
 }
+
+// A rejected card converted from an old conversation shows the reason like a live card, also when it
+// was converted before the status carried it (the answer is in its Notes).
+func TestReplayedRejectedCardShowsTheReason(t *testing.T) {
+	rec := notebook.Card{Number: 1, Target: "chemotion", State: notebook.StateRejected, Synthesized: true,
+		Status: "Rejected. The code did not run.", Notes: []string{"The user rejected the code; it did not run. Reason: wrong sample"}}
+	if got := ViewOf(rec, "").Status; got != "Rejected: wrong sample. The code did not run." {
+		t.Errorf("status %q", got)
+	}
+	rec.Notes = []string{"The user rejected the code; it did not run. No reason was given; ask the user what to do instead."}
+	if got := ViewOf(rec, "").Status; got != "Rejected. The code did not run." {
+		t.Errorf("status %q", got)
+	}
+}
