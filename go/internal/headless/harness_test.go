@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/StarmanMartin/ChemAssistent/go/internal/chemmcp"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/StarmanMartin/ChemAssistent/go/internal/chemmcp"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/config"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/executor"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/fakeai"

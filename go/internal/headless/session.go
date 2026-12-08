@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/StarmanMartin/ChemAssistent/go/internal/chemmcp"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/StarmanMartin/ChemAssistent/go/internal/apiversions"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/chemmcp"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/config"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/executor"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/jupyter"
@@ -79,7 +79,7 @@ func withDefaults(d Deps) Deps {
 	if d.NewCatalog == nil {
 		d.NewCatalog = func(cfg config.Config, tag string) chemmcp.Source {
 			return executor.NewCatalog(jupyter.NewClient(jupyter.OptionsFrom(cfg)), cfg.JupyterFolder,
-				kernel.Options{Tag: tag}).Source()
+				kernel.Options{Tag: tag, RestartWait: time.Duration(cfg.RestartWait) * time.Second}).Source()
 		}
 	}
 	if d.SkillsDir == "" {
@@ -225,6 +225,9 @@ func (s *Server) start(ctx context.Context, raw json.RawMessage) (any, *failure)
 		"chemotion_tools": s.chemotionTools(ctx, cfg, workspace, tag)}, nil
 }
 
+// catalogLimit bounds start's listing of the MCP catalog.
+const catalogLimit = 3 * time.Minute
+
 // chemotionTools is start's `chemotion_tools`: the counts of the release's MCP catalog
 // ({available, minimum, extended}), or nil when the release has none or it cannot be listed (the
 // agent then works from the skill as before; the problem goes to the log).
@@ -232,12 +235,15 @@ func (s *Server) chemotionTools(ctx context.Context, cfg config.Config, workspac
 	if !chemmcp.Available(workspace) {
 		return nil
 	}
+	// The catalog kernel is not closed: its notebook (chemotion-tools.ipynb) is shared by every
+	// program on this JupyterLab, so closing it could kill another program's listing or render. It
+	// is only started on a cache miss (once per release) and a dead one is replaced on the next call.
 	src := s.deps.NewCatalog(cfg, tag)
-	// Its kernel is only needed for this listing (the agent's tools come in G18).
-	if closer, ok := src.(interface{ Close(context.Context) error }); ok {
-		defer closer.Close(context.WithoutCancel(ctx))
-	}
-	tools, err := chemmcp.Tools(ctx, workspace, apiversions.InstalledTag(workspace), src)
+	// The counts are only information: a slow or hanging catalog kernel must not hold `start` up
+	// (headless.py gives it START_TIMEOUT_S in all).
+	lctx, cancel := context.WithTimeout(ctx, catalogLimit)
+	defer cancel()
+	tools, err := chemmcp.Tools(lctx, workspace, apiversions.InstalledTag(workspace), src)
 	if err != nil {
 		s.log.Warn("chemotion_api MCP catalog", "error", err)
 		return nil

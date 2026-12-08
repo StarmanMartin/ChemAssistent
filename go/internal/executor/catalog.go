@@ -64,10 +64,11 @@ func (c *Catalog) Render(ctx context.Context, name string, args map[string]any, 
 }
 
 // drop forgets rt after a transport failure (a culled or crashed kernel): the next call starts a new
-// one. A refusal of the catalog itself keeps it.
+// one. A refusal or failure the kernel answered itself keeps it.
 func (c *Catalog) drop(ctx context.Context, rt *kernel.Runtime, err error) {
 	var te *kernel.ToolError
-	if err == nil || errors.As(err, &te) || errors.Is(err, kernel.ErrNoCatalog) {
+	var ce *kernel.CatalogError
+	if err == nil || errors.As(err, &te) || errors.As(err, &ce) || errors.Is(err, kernel.ErrNoCatalog) {
 		return
 	}
 	c.mu.Lock()

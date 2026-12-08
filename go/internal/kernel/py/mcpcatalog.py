@@ -13,6 +13,18 @@ def _ca_mcp_catalog():
         return None, {"ok": False, "error": f"import of the MCP catalog failed: {type(exc).__name__}: {exc}"}
 
 
+def _ca_mcp_guard(function):
+    # An exception inside the catalog (a template bug, NameError included) is an answer, not a lost
+    # helper: the Go side would take a NameError for a restarted kernel and set it up again.
+    def guarded(*args):
+        try:
+            return function(*args)
+        except Exception as exc:
+            return {"ok": False, "error": f"chemotion_api's MCP catalog failed: {type(exc).__name__}: {exc}"}
+    return guarded
+
+
+@_ca_mcp_guard
 def _ca_mcp_tools():
     catalog, problem = _ca_mcp_catalog()
     if problem:
@@ -24,6 +36,7 @@ def _ca_mcp_tools():
     return {"ok": True, "tools": tools}
 
 
+@_ca_mcp_guard
 def _ca_mcp_render(args_b64, extended):
     import base64
     import json

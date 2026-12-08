@@ -736,7 +736,7 @@ func TestStartReportsChemotionTools(t *testing.T) {
 	if string(r["chemotion_tools"]) != "null" || h.catalog != nil {
 		t.Fatalf("chemotion_tools without catalog: %s (catalog %+v)", r["chemotion_tools"], h.catalog)
 	}
-	// with one: the counts, the list asked once, the kernel closed again
+	// with one: the counts, the list asked once; the shared catalog kernel stays up
 	h = newHarness(t)
 	h.withCatalog = true
 	r = h.mustOK(h.start(nil, nil))
@@ -745,7 +745,7 @@ func TestStartReportsChemotionTools(t *testing.T) {
 	if got["available"] != true || got["minimum"] != float64(2) || got["extended"] != float64(1) {
 		t.Fatalf("chemotion_tools: %s", r["chemotion_tools"])
 	}
-	if h.catalog.lists != 1 || h.catalog.closed != 1 || h.catalog.tags[0] != strOf(r["release"]) {
+	if h.catalog.lists != 1 || h.catalog.closed != 0 || h.catalog.tags[0] != strOf(r["release"]) {
 		t.Fatalf("catalog use: %+v", h.catalog)
 	}
 	// a second program on the same workspace reads the cache: no kernel listing

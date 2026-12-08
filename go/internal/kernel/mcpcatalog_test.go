@@ -101,7 +101,9 @@ func TestMCPRender(t *testing.T) {
 	if _, err := rt.MCPRender(ctx, "old", nil, false); !errors.Is(err, ErrNoCatalog) {
 		t.Fatal(err)
 	}
-	if _, err := rt.MCPRender(ctx, "boom", nil, false); err == nil || errors.As(err, &te) || errors.Is(err, ErrNoCatalog) {
+	var ce *CatalogError // the kernel answered: a CatalogError, so executor.Catalog keeps the kernel
+	if _, err := rt.MCPRender(ctx, "boom", nil, false); !errors.As(err, &ce) || errors.As(err, &te) || errors.Is(err, ErrNoCatalog) ||
+		ce.Msg != "import of the MCP catalog failed: X" {
 		t.Fatal(err)
 	}
 }

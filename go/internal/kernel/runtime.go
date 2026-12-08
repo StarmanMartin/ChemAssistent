@@ -654,6 +654,12 @@ type ToolError struct{ Msg string }
 
 func (e *ToolError) Error() string { return e.Msg }
 
+// CatalogError is the catalog's own failure, answered by a working kernel (a broken release or
+// template, a failed import of the catalog): the kernel is fine, the call is not.
+type CatalogError struct{ Msg string }
+
+func (e *CatalogError) Error() string { return e.Msg }
+
 // MCPTool is one tool of the catalog (minimum and extended ones alike).
 type MCPTool struct {
 	Name, Description string
@@ -744,7 +750,7 @@ func catalogFailure(m map[string]any) error {
 		return &ToolError{Msg: str(m, "error")}
 	}
 	if s := str(m, "error"); s != "" {
-		return errors.New(s)
+		return &CatalogError{Msg: s}
 	}
-	return errors.New("the kernel's catalog answer was not understood")
+	return &CatalogError{Msg: "the kernel's catalog answer was not understood"}
 }
