@@ -318,3 +318,20 @@ def test_pricing_options():
     assert runner.parse_args([]).pricing is None and not runner.parse_args([]).no_pricing
     assert runner.parse_args(["--no-pricing"]).no_pricing
     assert runner.parse_args(["--pricing", "x.json"]).pricing.name == "x.json"
+
+
+def test_fixture_plain_text_reads_deltas_that_are_not_dicts():
+    from evals import chemotion_fixture as fixture
+
+    class PropertyDict:  # chemotion_api's wrapper: has get(), is no dict, has no strip()
+        def __init__(self, data):
+            self.data = data
+
+        def get(self, key, default=None):
+            return self.data.get(key, default)
+
+    delta = PropertyDict({"ops": [PropertyDict({"insert": "Clear solution\n"}), PropertyDict({"insert": {"image": "x"}})]})
+    assert fixture.plain_text(delta) == "Clear solution"
+    assert fixture.plain_text({"ops": [{"insert": " Note "}]}) == "Note"
+    assert fixture.plain_text(PropertyDict({})) == ""
+    assert fixture.plain_text(None) == "" and fixture.plain_text(" x ") == "x"

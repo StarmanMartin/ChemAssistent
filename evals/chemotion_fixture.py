@@ -28,8 +28,9 @@ def locate(root, path, expected_id):
 
 
 def plain_text(value):
-    if isinstance(value, dict):
-        value = "".join(op["insert"] for op in value.get("ops", []) if isinstance(op.get("insert"), str))
+    """Text of a string or a Quill delta; chemotion_api wraps deltas in a PropertyDict, not a dict."""
+    if value is not None and not isinstance(value, str):
+        value = "".join(op.get("insert") for op in (value.get("ops") or []) if isinstance(op.get("insert"), str))
     return (value or "").strip()
 
 
