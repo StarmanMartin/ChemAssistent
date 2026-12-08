@@ -456,6 +456,8 @@ class ChemAssistent:
         self._finalizer = weakref.finalize(self, self._program.shutdown)
         self.version = str(started.get("version") or "")
         self.release = str(started.get("release") or "")
+        # {"available", "minimum", "extended"} when the release has chemotion_api's MCP catalog, else None.
+        self.chemotion_tools = started.get("chemotion_tools")
         self.version_warning = str(started.get("version_warning") or "") if check_version else ""
         for text in list(self._program.warnings):  # e.g. the release could not be chosen from the server
             warnings.warn(text, UserWarning, stacklevel=2)

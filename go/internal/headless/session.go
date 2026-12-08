@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/chemmcp"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -73,6 +74,12 @@ func withDefaults(d Deps) Deps {
 	if d.NewChecker == nil {
 		d.NewChecker = func(cfg config.Config) Checker {
 			return executor.NewChecker(jupyter.NewClient(jupyter.OptionsFrom(cfg)), cfg.JupyterFolder)
+		}
+	}
+	if d.NewCatalog == nil {
+		d.NewCatalog = func(cfg config.Config, tag string) chemmcp.Source {
+			return executor.NewCatalog(jupyter.NewClient(jupyter.OptionsFrom(cfg)), cfg.JupyterFolder,
+				kernel.Options{Tag: tag}).Source()
 		}
 	}
 	if d.SkillsDir == "" {
@@ -214,7 +221,29 @@ func (s *Server) start(ctx context.Context, raw json.RawMessage) (any, *failure)
 	s.sess = sess
 	s.mu.Unlock()
 	ready = true
-	return map[string]any{"version": s.deps.Version, "release": tag, "version_warning": warning}, nil
+	return map[string]any{"version": s.deps.Version, "release": tag, "version_warning": warning,
+		"chemotion_tools": s.chemotionTools(ctx, cfg, workspace, tag)}, nil
+}
+
+// chemotionTools is start's `chemotion_tools`: the counts of the release's MCP catalog
+// ({available, minimum, extended}), or nil when the release has none or it cannot be listed (the
+// agent then works from the skill as before; the problem goes to the log).
+func (s *Server) chemotionTools(ctx context.Context, cfg config.Config, workspace, tag string) any {
+	if !chemmcp.Available(workspace) {
+		return nil
+	}
+	src := s.deps.NewCatalog(cfg, tag)
+	// Its kernel is only needed for this listing (the agent's tools come in G18).
+	if closer, ok := src.(interface{ Close(context.Context) error }); ok {
+		defer closer.Close(context.WithoutCancel(ctx))
+	}
+	tools, err := chemmcp.Tools(ctx, workspace, apiversions.InstalledTag(workspace), src)
+	if err != nil {
+		s.log.Warn("chemotion_api MCP catalog", "error", err)
+		return nil
+	}
+	minimum, extended := chemmcp.Counts(tools)
+	return map[string]any{"available": true, "minimum": minimum, "extended": extended}
 }
 
 // loadConfig is the config object of `start`, or the saved config when it is null.

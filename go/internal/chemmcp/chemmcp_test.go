@@ -140,17 +140,17 @@ func TestAvailable(t *testing.T) {
 	if Available(ws) {
 		t.Fatal("empty workspace")
 	}
-	dir := filepath.Join(ws, "chemotionapi", "chemotion_api", "mcp")
+	dir := filepath.Join(ws, "chemotionapi", "docs", "mcp")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if Available(ws) {
-		t.Fatal("no catalog.py")
+		t.Fatal("no min_tools.json")
 	}
-	if err := os.WriteFile(filepath.Join(dir, "catalog.py"), []byte("#"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "min_tools.json"), []byte("#"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if !Available(ws) {
-		t.Fatal("catalog.py exists")
+		t.Fatal("min_tools.json exists")
 	}
 }

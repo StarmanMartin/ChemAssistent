@@ -6,6 +6,7 @@ import (
 	pathpkg "path"
 	"sync"
 
+	"github.com/StarmanMartin/ChemAssistent/go/internal/chemmcp"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/jupyter"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/kernel"
 )
@@ -111,4 +112,29 @@ func (c *Catalog) Close(ctx context.Context) error {
 		return nil
 	}
 	return rt.Close(ctx)
+}
+
+// Source is the Catalog as a chemmcp.Source (the tool cache and the agent's Chemotion tools use it).
+func (c *Catalog) Source() chemmcp.Source { return catalogSource{c} }
+
+type catalogSource struct{ c *Catalog }
+
+func (s catalogSource) ListTools(ctx context.Context) ([]chemmcp.Tool, error) {
+	list, err := s.c.Tools(ctx)
+	if err != nil {
+		return nil, err
+	}
+	tools := make([]chemmcp.Tool, len(list))
+	for i, t := range list {
+		tools[i] = chemmcp.Tool{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema,
+			Effect: t.Effect, Extended: t.Extended}
+	}
+	return tools, nil
+}
+
+// Close shuts the catalog kernel down.
+func (s catalogSource) Close(ctx context.Context) error { return s.c.Close(ctx) }
+
+func (s catalogSource) RenderTool(ctx context.Context, name string, args map[string]any, extended bool) (string, error) {
+	return s.c.Render(ctx, name, args, extended)
 }

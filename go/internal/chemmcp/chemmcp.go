@@ -43,9 +43,14 @@ type Source interface {
 	RenderTool(ctx context.Context, name string, args map[string]any, extended bool) (string, error)
 }
 
+// Marker is the file of the workspace that says the installed release has the MCP catalog: the
+// workspace keeps only the release's skills/ and docs/ (kernel.ProvisionWorkspace), and releases
+// with the catalog ship its tool list in docs/mcp/ (chemotion_api v402.1.0 and later).
+var Marker = filepath.Join("chemotionapi", "docs", "mcp", "min_tools.json")
+
 // Available reports whether the workspace's chemotion_api release has an MCP catalog.
 func Available(workspace string) bool {
-	info, err := os.Stat(filepath.Join(workspace, "chemotionapi", "chemotion_api", "mcp", "catalog.py"))
+	info, err := os.Stat(filepath.Join(workspace, Marker))
 	return err == nil && info.Mode().IsRegular()
 }
 

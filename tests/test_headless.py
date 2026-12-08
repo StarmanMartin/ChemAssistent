@@ -382,7 +382,7 @@ def test_version_warning_from_the_program(fake, config, monkeypatch):
     monkeypatch.setenv("FAKE_HEADLESS_WARNING", 'chemotion_api v312 for ELN 4.0.1: pip install "x"')
     with pytest.warns(ChemotionVersionWarning, match="ELN 4.0.1") as record:
         made = ChemAssistent(config, program=fake.command)
-    assert made.version_warning.startswith("chemotion_api v312") and made.release == "v401.1.1"
+    assert made.version_warning.startswith("chemotion_api v312") and made.release == "v401.1.1" and made.chemotion_tools is None
     assert record[0].filename == __file__  # points at the caller
     made.close()
     assert headless.version_warning(config, program=fake.command).startswith("chemotion_api v312")

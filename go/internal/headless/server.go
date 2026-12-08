@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/chemmcp"
 	"io"
 	"log/slog"
 	"sync"
@@ -58,6 +59,9 @@ type Deps struct {
 	NewRunner func(cfg config.Config, info executor.ConversationInfo, opts executor.Options) (Runner, error)
 	// NewChecker makes the read-only checker (default executor.NewChecker on cfg's JupyterLab).
 	NewChecker func(cfg config.Config) Checker
+	// NewCatalog makes the chemotion_api MCP catalog of release tag (default executor.NewCatalog on
+	// cfg's JupyterLab, its own kernel); only used when the workspace's release has one.
+	NewCatalog func(cfg config.Config, tag string) chemmcp.Source
 	// Workspace is the default workspace folder ("" = paths.WorkspaceDir()).
 	Workspace string
 	// SkillsDir is the app's own skills folder ("" = settingsform.SkillsDir()).
