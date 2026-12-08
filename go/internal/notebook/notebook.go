@@ -63,30 +63,33 @@ const (
 // Card is the record of one execute_* call: what ran, how it was decided, what came out. The fields
 // without a json name are the code cell's source and outputs, the rest its metadata.
 type Card struct {
-	CallID       string   `json:"call_id,omitempty"` // the agent's tool call id; "" for a CLI agent's card
-	Turn         int      `json:"turn,omitempty"`    // user messages so far (places a card without a call id)
-	Number       int      `json:"number"`
-	Purpose      string   `json:"purpose"`     // as shown (the target's default when the model gave none)
-	RawPurpose   string   `json:"raw_purpose"` // as the model gave it
-	Tool         string   `json:"tool,omitempty"`
-	Target       string   `json:"target"`
-	Tag          string   `json:"tag,omitempty"`
-	Language     string   `json:"language,omitempty"` // "python" or "json"
-	Time         string   `json:"time,omitempty"`
-	Auto         string   `json:"auto,omitempty"`
-	AutoReason   string   `json:"auto_reason,omitempty"`
-	State        string   `json:"state"`
-	Status       string   `json:"status,omitempty"`
-	Decision     string   `json:"decision,omitempty"` // run, edited, rejected, auto, abandoned
-	OriginalCode string   `json:"original_code,omitempty"`
-	DurationS    *float64 `json:"duration_s,omitempty"`
-	OK           *bool    `json:"ok,omitempty"`
-	Notes        []string `json:"notes,omitempty"`
-	NotebookURL  string   `json:"notebook_url,omitempty"`
-	Job          string   `json:"job,omitempty"`
-	NewKernel    bool     `json:"new_kernel,omitempty"`
-	Files        []string `json:"files,omitempty"`    // the run's exchanged files, relative to the exchange folder
-	Subagent     string   `json:"subagent,omitempty"` // G14: the ID of the subagent (the parent's delegate_task call id) that ran it; "" = the main agent
+	CallID     string `json:"call_id,omitempty"` // the agent's tool call id; "" for a CLI agent's card
+	Turn       int    `json:"turn,omitempty"`    // user messages so far (places a card without a call id)
+	Number     int    `json:"number"`
+	Purpose    string `json:"purpose"`     // as shown (the target's default when the model gave none)
+	RawPurpose string `json:"raw_purpose"` // as the model gave it
+	Tool       string `json:"tool,omitempty"`
+	// ChemotionTool (G18): the chemotion_ tool call whose rendered code this cell holds (metadata key
+	// "chemotion_tool"; optional, format still 1; "tool" is the prefixed name or the MCP tool).
+	ChemotionTool *ChemotionToolRecord `json:"chemotion_tool,omitempty"`
+	Target        string               `json:"target"`
+	Tag           string               `json:"tag,omitempty"`
+	Language      string               `json:"language,omitempty"` // "python" or "json"
+	Time          string               `json:"time,omitempty"`
+	Auto          string               `json:"auto,omitempty"`
+	AutoReason    string               `json:"auto_reason,omitempty"`
+	State         string               `json:"state"`
+	Status        string               `json:"status,omitempty"`
+	Decision      string               `json:"decision,omitempty"` // run, edited, rejected, auto, abandoned
+	OriginalCode  string               `json:"original_code,omitempty"`
+	DurationS     *float64             `json:"duration_s,omitempty"`
+	OK            *bool                `json:"ok,omitempty"`
+	Notes         []string             `json:"notes,omitempty"`
+	NotebookURL   string               `json:"notebook_url,omitempty"`
+	Job           string               `json:"job,omitempty"`
+	NewKernel     bool                 `json:"new_kernel,omitempty"`
+	Files         []string             `json:"files,omitempty"`    // the run's exchanged files, relative to the exchange folder
+	Subagent      string               `json:"subagent,omitempty"` // G14: the ID of the subagent (the parent's delegate_task call id) that ran it; "" = the main agent
 	// Omitted are texts for figures that were too large to store (MaxFigureBytes), shown as outputs.
 	Omitted []string `json:"-"` // (kept as text outputs)
 	// Synthesized: made from the agent's messages (migration), not recorded by the app.
@@ -99,6 +102,13 @@ type Card struct {
 	Value    string          `json:"-"` // the value of the last expression of a JupyterLab run
 	HasValue bool            `json:"-"`
 	Images   []string        `json:"-"` // PNG figures (base64)
+}
+
+// ChemotionToolRecord is a chemotion_ tool call: name without prefix, the decoded arguments, the effect.
+type ChemotionToolRecord struct {
+	Name      string         `json:"name"`
+	Arguments map[string]any `json:"arguments,omitempty"`
+	Effect    string         `json:"effect,omitempty"`
 }
 
 // Note is a line of the chat that is no message (a model switch): shown after `After` messages.

@@ -43,6 +43,7 @@ type requestCard struct {
 	spinner  *gtk.Spinner
 	cancel   *gtk.Button
 
+	tag        *gtk.Label // the header's target tag ("chemotion · tool"); nil without one
 	dot        *gtk.Label // the header's state dot
 	headStatus *gtk.Label // the header's short status
 
@@ -57,6 +58,9 @@ func newRequestCard(v app.CardView, handle CardHandle, expanded bool) *requestCa
 	addClass(c.Box, "request-card")
 	addClass(c.Box, "inline-card")
 	addClass(c.Box, v.State)
+	if v.Effect == "destructive" {
+		addClass(c.Box, "destructive")
+	}
 
 	head := newBox(gtk.ORIENTATION_HORIZONTAL, 8)
 	c.dot = newLabel("●", "tab-state", false, false)
@@ -71,7 +75,13 @@ func newRequestCard(v app.CardView, handle CardHandle, expanded bool) *requestCa
 		head.PackEnd(newLabel(v.AutoBadge, "dim", false, false), false, false, 0)
 	}
 	if v.Tag != "" {
-		head.PackEnd(newLabel(v.Tag, "request-target", false, false), false, false, 0)
+		tag := newLabel(v.Tag, "request-target", false, false)
+		if v.Effect == "destructive" { // G18: a chemotion_ tool that deletes or transfers data
+			addClass(tag, "request-destructive")
+			tag.SetTooltipText("This tool deletes or transfers data: it is never run without your confirmation.")
+		}
+		c.tag = tag
+		head.PackEnd(tag, false, false, 0)
 	}
 	c.headStatus = newLabel("", "dim", false, false)
 	c.headStatus.SetEllipsize(pango.ELLIPSIZE_END)
