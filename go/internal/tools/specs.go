@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/StarmanMartin/ChemAssistent/go/internal/chemmcp"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/documents"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/lessons"
 )
@@ -98,6 +99,14 @@ const approvalByProgram = "The calling program's approval function decides wheth
 // "readonly", "always"; anything else counts as "off"): what the description
 // says about running depends on it. headless: the caller's approval function decides.
 func ExecutePythonTool(mode string, headless bool) Tool {
+	return executePythonTool(mode, headless, false)
+}
+
+// ChemotionMCPNote is the sentence execute_python's description gains when the chemotion_ tools are
+// offered (Options.ChemotionMCP).
+const ChemotionMCPNote = " Use a `chemotion_` tool when one fits; this tool is for what they do not cover."
+
+func executePythonTool(mode string, headless, chemotionMCP bool) Tool {
 	var confirm string
 	switch {
 	case headless:
@@ -120,11 +129,15 @@ func ExecutePythonTool(mode string, headless bool) Tool {
 		tail = " Assign the data you need to `result`. The answer contains the printed output, " +
 			"`result` as JSON, the error traceback, or that the code was not approved."
 	}
+	note := ""
+	if chemotionMCP {
+		note = ChemotionMCPNote
+	}
 	return function("execute_python",
 		"Run Python code against the user's Chemotion ELN with the chemotion_api package. "+
 			"A logged-in `instance` (chemotion_api.Instance) is predefined; never log in. "+
 			"Only chemotion_api and the standard library are available: never install packages "+
-			"or start other programs (pip, subprocess) here. "+confirm+tail,
+			"or start other programs (pip, subprocess) here. "+confirm+tail+note,
 		params(obj{
 			"purpose": obj{"type": "string", "description": "One short sentence for the user: what the code does and " +
 				"whether it changes data."},
@@ -353,6 +366,37 @@ type Options struct {
 	// Subagent (G14): the tools of a subagent: no delegate_task, no save_lesson (no MCP admin tools are
 	// ever added to a child by the agent).
 	Subagent bool
+	// ChemotionMCP (G18): the chemotion_ tools are offered; execute_python's description says so.
+	// Zero = off, so the recorded Python tool lists stay byte-identical.
+	ChemotionMCP bool
+}
+
+// ChemotionPrefix starts the name of every tool made from a chemotion_api MCP catalog entry (owner T45).
+const ChemotionPrefix = "chemotion_"
+
+// ChemotionEffectSuffix is what a tool's description says about its effect ("" for an unknown one).
+func ChemotionEffectSuffix(effect string) string {
+	switch effect {
+	case chemmcp.EffectRead:
+		return " (Reads only.)"
+	case chemmcp.EffectWrite:
+		return " (Changes data; the user confirms.)"
+	case chemmcp.EffectDestructive:
+		return " (Deletes or transfers data; the user always confirms; pass confirm: true.)"
+	}
+	return ""
+}
+
+// ChemotionTool is the OpenAI function definition of a catalog tool: the name with ChemotionPrefix,
+// the catalog's description plus the effect, the catalog's input schema as the parameters.
+func ChemotionTool(t chemmcp.Tool) Tool {
+	params := t.InputSchema
+	if params == nil {
+		params = obj{"type": "object", "properties": obj{}}
+	}
+	return Tool{"type": "function", "function": obj{
+		"name": ChemotionPrefix + t.Name, "description": t.Description + ChemotionEffectSuffix(t.Effect),
+		"parameters": params}}
 }
 
 // BuildTools is the model's tool list for the options: execute_python (and
@@ -362,11 +406,11 @@ func BuildTools(o Options) []Tool {
 	var list []Tool
 	switch {
 	case !o.Jupyter:
-		list = append(list, ExecutePythonTool(o.Mode, o.Headless))
+		list = append(list, executePythonTool(o.Mode, o.Headless, o.ChemotionMCP))
 	case o.Headless: // no background jobs: nothing would deliver their reports
-		list = append(list, ExecutePythonTool(o.Mode, true), ExecuteJupyterTool(o.Mode, true))
+		list = append(list, executePythonTool(o.Mode, true, o.ChemotionMCP), ExecuteJupyterTool(o.Mode, true))
 	default:
-		list = append(list, ExecutePythonTool(o.Mode, false), ExecuteJupyterTool(o.Mode, false),
+		list = append(list, executePythonTool(o.Mode, false, o.ChemotionMCP), ExecuteJupyterTool(o.Mode, false),
 			StartJupyterJobTool(o.Mode), JupyterJobsTool())
 	}
 	if o.Subagents && !o.Subagent {
