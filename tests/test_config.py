@@ -562,3 +562,18 @@ def test_restart_wait(tmp_path, monkeypatch, value, expected):
 def test_the_example_has_the_new_keys():
     assert app_config.EXAMPLE["chemotion_token"] == "" and app_config.EXAMPLE["restart_wait"] == 15
     assert "chemotion_token" in app_config.SECRET_KEYS
+
+
+@pytest.mark.parametrize("data, tools, extended", [
+    ({}, "auto", False), ({"chemotion_tools": "skill"}, "skill", False), ({"chemotion_tools": " skill "}, "skill", False),
+    ({"chemotion_tools": "mcp"}, "auto", False), ({"chemotion_tools": 5}, "auto", False),
+    ({"chemotion_extended_tools": True}, "auto", True), ({"chemotion_extended_tools": False}, "auto", False),
+])
+def test_chemotion_tools_settings(tmp_path, monkeypatch, data, tools, extended):
+    monkeypatch.setattr(app_config, "CONFIG_FILE", config_file(tmp_path))
+    monkeypatch.setattr(app_config, "CONFIG_DIR", tmp_path)
+    save_raw_config({"url": "http://chemotion.test", "user": "u", "password": "p", "ai_token": "t",
+                     "use_keyring": False, **data})
+    loaded = load_config()
+    assert (loaded.chemotion_tools, loaded.chemotion_extended_tools) == (tools, extended)
+    assert app_config.EXAMPLE["chemotion_tools"] == "auto" and app_config.EXAMPLE["chemotion_extended_tools"] is False

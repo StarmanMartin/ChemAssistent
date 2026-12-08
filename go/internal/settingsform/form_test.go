@@ -502,3 +502,17 @@ func TestIntValueReadsSavedNumbers(t *testing.T) {
 		}
 	}
 }
+
+func TestExtendedToolsSwitchRoundTrips(t *testing.T) {
+	data := config.Example()
+	data.Set("chemotion_tools", "skill")
+	v := FromData(data)
+	if v.ChemotionExtendedTools {
+		t.Fatal("default must be off")
+	}
+	v.ChemotionExtendedTools = true
+	out := v.Merged(data)
+	if !out.BoolDefault("chemotion_extended_tools", false) || out.Str("chemotion_tools") != "skill" {
+		t.Fatalf("extended %v tools %q", out.Value("chemotion_extended_tools"), out.Str("chemotion_tools"))
+	}
+}

@@ -162,7 +162,8 @@ def _raise(error: dict):
 
 def _event_arguments(function: Callable, event: dict) -> dict:
     """The keyword arguments of an approval event that `function` takes by
-    name (`target`, `read_only`, `subagent`) or through **kwargs."""
+    name (`target`, `read_only`, `subagent`, and for a
+    chemotion_ tool call `tool`, `arguments`, `effect`) or through **kwargs."""
     try:
         parameters = inspect.signature(function).parameters
     except (TypeError, ValueError):
@@ -170,7 +171,11 @@ def _event_arguments(function: Callable, event: dict) -> dict:
     extra = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters.values())
     values = {"target": str(event.get("target") or ""), "read_only": bool(event.get("read_only")),
               # the delegated task whose code this is ({id, index, task}), None for the main agent
-              "subagent": event.get("subagent") or None}
+              "subagent": event.get("subagent") or None,
+              # G18: a chemotion_<tool> call: the tool's name (without prefix), its arguments (dict)
+              # and its effect (read|write|destructive); None for plain execute_python
+              "tool": event.get("tool") or None, "arguments": event.get("arguments"),
+              "effect": event.get("effect") or None}
     return {name: value for name, value in values.items() if extra or name in parameters}
 
 
@@ -491,30 +496,49 @@ class Conversations:
 
     def new_conversation(self, extra_body: dict | None = None, report_origin: str = "",
                          on_execution: Callable[[dict], None] | None = None, *, subagents: bool = True,
-                         on_subagent: Callable[[dict], None] | None = None) -> Conversation:
+                         on_subagent: Callable[[dict], None] | None = None,
+                         chemotion_tools: str | None = None,
+                         chemotion_extended_tools: bool | None = None) -> Conversation:
         """`extra_body`: fields added to every chat completion request;
         `report_origin`: names the origin in bug reports; `on_execution`: as
         the assistant's, for this conversation only. `subagents`: the agent may
         delegate tasks to subagents (delegate_task, up to 3 at once);
         `on_subagent`: called with each subagent event ({conversation, id,
-        index, task, state: running|done|failed|stopped, answer, error})."""
+        index, task, state: running|done|failed|stopped, answer, error}).
+        `chemotion_tools`: "auto" | "skill" | "mcp" (None: the saved setting;
+        "mcp" is an error when the installed chemotion_api has no tool
+        catalog); `chemotion_extended_tools`: also the admin, optional-service
+        and version-history tools (None: the saved setting). The mode in use
+        is `Conversation.chemotion_tools` ("mcp" or "skill"). `approve(purpose,
+        code, ...)` and `on_execution` may also take `tool=`, `arguments=` and
+        `effect=` (as well as `target=`, `read_only=`, `subagent=`): for a
+        chemotion_<tool> call the tool name (without prefix), its arguments
+        and "read"/"write"/"destructive"; None for plain execute_python."""
         return Conversation(self._assistant, extra_body or {}, report_origin, on_execution,
-                            subagents=subagents, on_subagent=on_subagent)
+                            subagents=subagents, on_subagent=on_subagent,
+                            chemotion_tools=chemotion_tools, chemotion_extended_tools=chemotion_extended_tools)
 
 
 class Conversation:
     """An independent conversation; prompt() returns the final answer."""
 
     def __init__(self, assistant: ChemAssistent, extra_body: dict, report_origin: str, on_execution, *,
-                 subagents: bool = True, on_subagent: Callable[[dict], None] | None = None) -> None:
+                 subagents: bool = True, on_subagent: Callable[[dict], None] | None = None,
+                 chemotion_tools: str | None = None, chemotion_extended_tools: bool | None = None) -> None:
         self._assistant = assistant  # keeps the program alive while a conversation is used
         self._program = assistant._program
         self._lock = threading.Lock()
-        result = self._program.request("new_conversation", {"extra_body": extra_body,
-                                                            "report_origin": report_origin,
-                                                            "subagents": bool(subagents)})
+        params = {"extra_body": extra_body, "report_origin": report_origin, "subagents": bool(subagents)}
+        # None = the saved setting: the parameter is left out
+        if chemotion_tools is not None:
+            params["chemotion_tools"] = str(chemotion_tools)
+        if chemotion_extended_tools is not None:
+            params["chemotion_extended_tools"] = bool(chemotion_extended_tools)
+        result = self._program.request("new_conversation", params)
         self.id: str = str(result.get("conversation") or uuid.uuid4().hex)
         self.exchange: Path | None = Path(result["exchange"]) if result.get("exchange") else None
+        # "mcp" (chemotion_<tool> tools) or "skill" (execute_python with the skill); "" from an older program
+        self.chemotion_tools: str = str(result.get("chemotion_tools") or "")
         self._notebook_url = str(result.get("notebook_url") or "")
         self._closed = False
         if on_execution is not None:

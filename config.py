@@ -133,6 +133,10 @@ class Config:
     # The ELN API token (tried first; user and password are the fallback).
     chemotion_token: str = ""
     restart_wait: int = DEFAULT_RESTART_WAIT
+    # "auto": the agent uses chemotion_api's MCP tools when the release has them; "skill": never.
+    chemotion_tools: str = "auto"
+    # Also the admin, optional-service and version-history tools.
+    chemotion_extended_tools: bool = False
 
     @property
     def jupyter(self) -> bool:
@@ -174,6 +178,8 @@ EXAMPLE = {
     "use_keyring": True,
     "chemotion_token": "",
     "restart_wait": DEFAULT_RESTART_WAIT,
+    "chemotion_tools": "auto",
+    "chemotion_extended_tools": False,
 }
 
 
@@ -558,4 +564,6 @@ def load_config(keyring_required: bool = True) -> Config:
         history_access=bool(data.get("history_access", False)),
         chemotion_token=str(data.get("chemotion_token") or "").strip(),
         restart_wait=restart_wait,
+        chemotion_tools="skill" if str(data.get("chemotion_tools") or "").strip() == "skill" else "auto",
+        chemotion_extended_tools=bool(data.get("chemotion_extended_tools", False)),
     )
