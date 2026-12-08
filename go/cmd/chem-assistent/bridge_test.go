@@ -49,6 +49,7 @@ type appStub struct {
 	mu      sync.Mutex
 	calls   []execCall
 	token   string
+	chem    []any // G18: the "chemotion_tools" of the mcp_tools answer
 	answer  func(ctx context.Context, c execCall) string
 	cancels chan struct{}
 }
@@ -69,6 +70,9 @@ func (a *appStub) Execute(ctx context.Context, session, purpose, code, target, t
 func (a *appStub) MCP(ctx context.Context, session, kind string) any {
 	if kind == ipc.TypeMCPList {
 		return map[string]any{"text": "Servers: none"}
+	}
+	if a.chem != nil {
+		return map[string]any{"tools": []any{}, "chemotion_tools": a.chem}
 	}
 	return map[string]any{"tools": []any{
 		map[string]any{"name": "mcp__srv__echo", "description": "[MCP server srv] Echo.",
@@ -669,5 +673,48 @@ func TestChainCancelEndsTheBridgeAndAbandonsTheCard(t *testing.T) {
 	defer c.mu.Unlock()
 	if c.events[len(c.events)-1] != "stopped" {
 		t.Fatalf("events %v", c.events)
+	}
+}
+
+// G18: the app's visible chemotion_ tools are offered to the CLI and a call is an "execute" request with
+// the prefixed name as tool and the raw arguments as code (the app renders it).
+func TestBridgeChemotionTools(t *testing.T) {
+	isolate(t)
+	app, server := startApp(t)
+	app.chem = []any{
+		map[string]any{"name": "chemotion_get_sample", "description": "Get. (Reads only.)",
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "integer"}}},
+			"annotations": map[string]any{"readOnlyHint": true}},
+		map[string]any{"name": "chemotion_delete_sample", "description": "Delete.",
+			"inputSchema": map[string]any{"type": "object"}, "annotations": map[string]any{"readOnlyHint": false}},
+	}
+	s := connect(t, session(server, "conv-1", nil))
+	got := names(t, s)
+	for _, want := range []string{"chemotion_get_sample", "chemotion_delete_sample", "execute_python"} {
+		found := false
+		for _, n := range got {
+			found = found || n == want
+		}
+		if !found {
+			t.Fatalf("tools %v lack %s", got, want)
+		}
+	}
+	list, _ := s.ListTools(context.Background(), nil)
+	for _, tool := range list.Tools {
+		if tool.Name == "chemotion_get_sample" && (tool.Annotations == nil || !tool.Annotations.ReadOnlyHint) {
+			t.Errorf("get_sample is not read-only")
+		}
+		if tool.Name == "chemotion_delete_sample" && tool.Annotations != nil && tool.Annotations.ReadOnlyHint {
+			t.Errorf("delete_sample is read-only")
+		}
+	}
+	r := callTool(t, s, "chemotion_get_sample", map[string]any{"id": 3})
+	if r.IsError || !strings.HasPrefix(text(r), "ran: ") {
+		t.Fatalf("call: %+v", r)
+	}
+	c := app.recorded()
+	if len(c) != 1 || c[0].tool != "chemotion_get_sample" || c[0].target != "chemotion" || c[0].session != "conv-1" ||
+		!strings.Contains(c[0].code, `"id"`) {
+		t.Fatalf("app saw %+v", c)
 	}
 }

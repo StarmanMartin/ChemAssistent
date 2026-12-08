@@ -3,9 +3,12 @@ package app
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"strings"
 
+	"github.com/StarmanMartin/ChemAssistent/go/internal/agent"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/executor"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/tools"
 )
 
 // The app's end of mcp_bridge.py (execute_for_bridge / mcp_for_bridge): a CLI agent's calls arrive over
@@ -41,6 +44,9 @@ func (a *App) ExecuteForBridge(ctx context.Context, session, purpose, code, targ
 	if c == nil {
 		return ClosedText
 	}
+	if strings.HasPrefix(tool, tools.ChemotionPrefix) && (target == "" || target == executor.TargetChemotion) {
+		return a.chemotionForBridge(ctx, c, tool, code)
+	}
 	if target == "" {
 		target = executor.TargetChemotion
 	}
@@ -56,11 +62,60 @@ func (a *App) ExecuteForBridge(ctx context.Context, session, purpose, code, targ
 	return c.Execute(ctx, purpose, code, target, tool)
 }
 
+// chemotionForBridge is a CLI agent's chemotion_<tool> call: the bridge sends the prefixed name as the
+// tool and the raw JSON arguments as the code. It becomes the same card as the built-in agent's
+// (agent.CallChemotion); a refused render is the answer, nothing runs.
+func (a *App) chemotionForBridge(ctx context.Context, c *Conversation, name, raw string) string {
+	cat := c.Chemotion()
+	if cat == nil {
+		return "Not run: the chemotion_ tools are not offered in this conversation."
+	}
+	return callChemotionJSON(ctx, cat, agent.ExecutorFunc(c.Execute), name, raw)
+}
+
+// callChemotionJSON decodes the raw arguments and runs the call through ex.
+func callChemotionJSON(ctx context.Context, cat agent.ChemotionTools, ex agent.Executor, name, raw string) string {
+	var args map[string]any
+	if strings.TrimSpace(raw) == "" {
+		raw = "{}"
+	}
+	if err := json.Unmarshal([]byte(raw), &args); err != nil || args == nil {
+		return "Error: The arguments must be a JSON object."
+	}
+	answer, ok := agent.CallChemotion(ctx, cat, ex, name, args, raw)
+	if !ok {
+		return "There is no tool " + name + " in this conversation."
+	}
+	return answer
+}
+
+// chemotionBridgeTools are the conversation's visible chemotion_ tools as MCP tool objects for the
+// bridge (names with the prefix; the CLI adds its own server prefix).
+func chemotionBridgeTools(cat agent.ChemotionTools) []map[string]any {
+	list := []map[string]any{}
+	if cat == nil {
+		return list
+	}
+	for _, t := range cat.Tools() {
+		fn, _ := tools.ChemotionTool(t)["function"].(map[string]any)
+		list = append(list, map[string]any{"name": fn["name"], "description": fn["description"],
+			"inputSchema": fn["parameters"], "annotations": map[string]any{"readOnlyHint": t.Effect == "read"}})
+	}
+	return list
+}
+
 // MCPForBridge answers the bridge's {"type": "mcp_tools"} (starts the servers) or "mcp_list".
 func (a *App) MCPForBridge(ctx context.Context, session, kind string) any {
 	c, _ := a.bridgeConversation(session)
-	if c == nil || c.hub == nil {
+	if c == nil {
 		return map[string]any{"tools": []any{}, "text": "This ChemAssistent conversation is closed."}
+	}
+	chem := chemotionBridgeTools(c.Chemotion()) // G18: listed with the MCP tools, called as "execute"
+	if c.hub == nil {
+		if kind == "mcp_list" {
+			return map[string]any{"text": "This ChemAssistent conversation is closed."}
+		}
+		return map[string]any{"tools": []any{}, "chemotion_tools": chem}
 	}
 	if kind == "mcp_list" {
 		return map[string]any{"text": c.hub.Describe()}
@@ -71,5 +126,5 @@ func (a *App) MCPForBridge(ctx context.Context, session, kind string) any {
 	for _, problem := range c.hub.Start(ctx) {
 		c.onAgentEvent("warning", problem)
 	}
-	return map[string]any{"tools": c.hub.MCPTools()}
+	return map[string]any{"tools": c.hub.MCPTools(), "chemotion_tools": chem}
 }
