@@ -39,6 +39,7 @@ type Conversation struct {
 	agent    Agent
 	hub      Hub // the conversation's MCP servers (never nil)
 	runner   Runner
+	chem     agent.ChemotionTools // G18: the chemotion_ tools (nil = skill mode)
 	// runnerErr is why there is no runner (JupyterLab off or unusable).
 	runnerErr string
 	exchange  string
@@ -131,6 +132,7 @@ func newConversation(app *App, cfg config.Config, o StartOptions, saved *history
 		c.exchange = "" // no JupyterLab: no exchange folder in the prompt or the agent
 	}
 
+	c.chem = app.chemotionFor(cfg, c.runner != nil)
 	c.hub = app.newHub(cfg.MCPServers)
 	if isCLI(cfg.Agent) {
 		// A CLI agent reaches the code only through the bridge's execute_python (no JupyterLab tools).
@@ -208,13 +210,14 @@ func newConversation(app *App, cfg config.Config, o StartOptions, saved *history
 func (c *Conversation) newBuiltinAgent() Agent {
 	app, cfg := c.app, c.cfg
 	base := prompts.Options{Workspace: c.workspace, Jupyter: c.runner != nil, Exchange: c.exchange,
-		SkillsDir: app.deps.SkillsDir, Developer: cfg.DeveloperMode, History: cfg.HistoryAccess}
+		SkillsDir: app.deps.SkillsDir, Developer: cfg.DeveloperMode, History: cfg.HistoryAccess,
+		ChemotionMCP: c.chem != nil}
 	main := base
 	main.Subagents = true // G14: delegate_task
 	prompt := prompts.SystemPrompt(main)
 	return agent.New(agent.Options{
 		URL: cfg.AIURL, Token: cfg.AIToken, Model: cfg.AIModel, SystemPrompt: prompt, Execute: c,
-		MaxSubagents: MaxSubagents,
+		MaxSubagents: MaxSubagents, Chemotion: c.chem,
 		SubagentPrompt: func(s agent.Subagent) string {
 			o := base // a copy: Subagents stays false in a child
 			o.SubagentIndex, o.SubagentTask = s.Index, s.Task
@@ -243,7 +246,8 @@ func (c *Conversation) newCLIAgent() (Agent, error) {
 	if app.deps.NewCLIAgent == nil {
 		return nil, errors.New(CLIAgentText)
 	}
-	prompt := prompts.SystemPrompt(prompts.Options{Workspace: c.workspace, Developer: cfg.DeveloperMode, History: cfg.HistoryAccess})
+	prompt := prompts.SystemPrompt(prompts.Options{Workspace: c.workspace, Developer: cfg.DeveloperMode, History: cfg.HistoryAccess,
+		ChemotionMCP: c.chem != nil})
 	spec := CLISpec{Config: cfg, SystemPrompt: prompt, OnEvent: c.onAgentEvent, AutoRun: cfg.AutoRun, Workspace: c.workspace}
 	if app.deps.Endpoint != nil {
 		spec.Address, spec.Token = app.deps.Endpoint()
@@ -896,6 +900,9 @@ func (c *Conversation) Execute(ctx context.Context, purpose, code, target, tool 
 	auto, reason := DecideAuto(ctx, c.AutoRun(), target, code, mcpReadOnly, readOnly)
 	card := &Card{conv: c, req: executor.Request{Purpose: purpose, Code: code, Target: target, Tool: tool},
 		when: time.Now(), auto: auto, reason: reason, state: StateWaiting, done: make(chan struct{})}
+	if call, ok := agent.ChemotionCallFrom(ctx); ok && target == executor.TargetChemotion {
+		card.chem = &call
+	}
 	card.status = card.waitingStatus()
 	callID, sub := agent.CallFrom(ctx)
 	if callID == "" && sub == nil {
@@ -916,8 +923,8 @@ func (c *Conversation) Execute(ctx context.Context, purpose, code, target, tool 
 		if toolName == "" {
 			toolName = "execute_python"
 		}
-		if target == executor.TargetMCP {
-			toolName = tool
+		if target == executor.TargetMCP || card.chem != nil {
+			toolName = tool // the MCP tool's name; a chemotion_ tool's prefixed name
 		}
 		card.event = training.NewEvent(callID, toolName, target, purpose, code)
 		c.trainEvents[callID] = card.event
@@ -936,6 +943,9 @@ func (c *Conversation) Execute(ctx context.Context, purpose, code, target, tool 
 		text += " · JupyterLab job"
 	case executor.TargetMCP:
 		text += " · MCP"
+	}
+	if card.chem != nil {
+		text += " · " + ChemotionTag(card.chem.Name)
 	}
 	if auto != "" {
 		text += " · auto-run"

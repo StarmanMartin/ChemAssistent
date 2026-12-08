@@ -78,6 +78,15 @@ func ViewOf(rec notebook.Card, exchange string) CardView {
 	if view.Purpose == "" {
 		view.Purpose = info.Default
 	}
+	if ct := rec.ChemotionTool; ct != nil {
+		view.ChemotionTool, view.Effect = ct.Name, ct.Effect
+		if raw, err := json.Marshal(ct.Arguments); err == nil && ct.Arguments != nil {
+			view.Arguments = string(raw)
+		}
+		if view.Tag == "" {
+			view.Tag = ChemotionTag(ct.Name)
+		}
+	}
 	// A card converted before the status carried the reason keeps the answer in Notes.
 	if rec.State == notebook.StateRejected && rec.Synthesized && !strings.HasPrefix(rec.Status, "Rejected:") && len(rec.Notes) > 0 {
 		view.Status = notebook.RejectedStatus(rec.Notes[0])
@@ -103,6 +112,9 @@ func (c *Card) record() notebook.Card {
 	rec := notebook.Card{CallID: c.callID, Subagent: c.subagent, Turn: c.turn, Number: c.number, Purpose: view.Purpose, RawPurpose: c.req.Purpose,
 		Tool: view.Tool, Target: c.req.Target, Tag: view.Tag, Language: view.Language, Time: view.Time, Auto: c.auto,
 		AutoReason: c.reason, Status: c.status, Decision: c.decision, DurationS: c.duration, OK: c.ok, Code: c.req.Code}
+	if c.chem != nil {
+		rec.ChemotionTool = &notebook.ChemotionToolRecord{Name: c.chem.Name, Arguments: c.chem.Arguments, Effect: c.chem.Effect}
+	}
 	if c.ran != "" {
 		rec.Code = c.ran
 		if c.ran != c.req.Code {

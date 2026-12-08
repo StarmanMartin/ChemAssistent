@@ -1,0 +1,326 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/StarmanMartin/ChemAssistent/go/internal/agent"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/chemmcp"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/config"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/executor"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/fakeai"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/history"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/kernel"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/training"
+)
+
+// fakeCatalog is the App's catalog kernel: a fixed list, renders to a comment line + code.
+type fakeCatalog struct {
+	mu      sync.Mutex
+	listed  int
+	closed  int
+	renders []string
+	tools   []chemmcp.Tool
+	listErr error
+}
+
+func (f *fakeCatalog) Source() chemmcp.Source { return f }
+func (f *fakeCatalog) Close(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closed++
+	return nil
+}
+func (f *fakeCatalog) ListTools(context.Context) ([]chemmcp.Tool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.listed++
+	return f.tools, f.listErr
+}
+func (f *fakeCatalog) RenderTool(_ context.Context, name string, args map[string]any, _ bool) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.renders = append(f.renders, name)
+	if name == "create_collection" {
+		if _, ok := args["name"]; !ok {
+			return "", &kernel.ToolError{Msg: "name is required"}
+		}
+	}
+	return "result = instance.tool(" + name + ")\n", nil
+}
+
+func chemTools() []chemmcp.Tool {
+	obj := map[string]any{"type": "object", "properties": map[string]any{"name": map[string]any{"type": "string"}}}
+	return []chemmcp.Tool{
+		{Name: "list_collections", Description: "Lists.", InputSchema: obj, Effect: "read"},
+		{Name: "create_collection", Description: "Creates.", InputSchema: obj, Effect: "write"},
+		{Name: "delete_collection", Description: "Deletes.", InputSchema: obj, Effect: "destructive"},
+		{Name: "list_admin", Description: "Admin.", InputSchema: obj, Effect: "read", Extended: true},
+	}
+}
+
+// chemEnv is an env whose workspace has the catalog marker and whose App has a fakeCatalog.
+func chemEnv(t *testing.T, script ...fakeai.Turn) (*env, *fakeCatalog) {
+	t.Helper()
+	e := newEnv(t, script...)
+	marker := filepath.Join(e.ws, chemmcp.Marker)
+	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(marker, []byte("[]"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cat := &fakeCatalog{tools: chemTools()}
+	e.deps.NewCatalog = func(config.Config, string) CatalogHandle { return cat }
+	return e, cat
+}
+
+func chemCall(name string, args map[string]any) fakeai.Turn {
+	return fakeai.Turn{ToolCalls: []fakeai.Call{{Name: name, Arguments: args}}}
+}
+
+func toolNames(req map[string]any) []string {
+	var out []string
+	list, _ := req["tools"].([]any)
+	for _, t := range list {
+		fn, _ := t.(map[string]any)["function"].(map[string]any)
+		out = append(out, fn["name"].(string))
+	}
+	return out
+}
+
+func TestChemotionToolCardAndRun(t *testing.T) {
+	e, cat := chemEnv(t, chemCall("chemotion_create_collection", map[string]any{"name": "X"}), fakeai.Turn{Content: "Done."})
+	conv := e.start(StartOptions{Text: "Make X"})
+	if conv.Chemotion() == nil || len(conv.Chemotion().Tools()) != 3 {
+		t.Fatalf("tools = %+v", conv.Chemotion())
+	}
+	conv.Begin()
+	ev, pos := e.col.waitFor(isCardAdded, 0)
+	view := ev.(CardAdded).Card
+	if view.Target != "chemotion" || view.ChemotionTool != "create_collection" || view.Effect != "write" ||
+		view.Tool != "chemotion_create_collection" || view.Code != "result = instance.tool(create_collection)\n" ||
+		view.Tag != "chemotion · create_collection" || !strings.Contains(view.Arguments, `"name"`) || !view.Actions {
+		t.Fatalf("view = %+v", view)
+	}
+	found := false
+	for _, n := range e.col.noteTexts() {
+		found = found || strings.HasSuffix(n, "· chemotion · create_collection")
+	}
+	if !found {
+		t.Fatalf("notes = %v", e.col.noteTexts())
+	}
+	conv.cardList()[0].Run(view.Code)
+	e.col.waitFor(isTurnEnded("done"), pos)
+	if e.runner.runCount() != 1 || e.runner.runs[0].Target != "chemotion" || e.runner.runs[0].Code != view.Code {
+		t.Fatalf("runs = %+v", e.runner.runs)
+	}
+	if got := toolNames(e.ai.Requests()[0]); !contains(got, "chemotion_create_collection") || contains(got, "chemotion_list_admin") ||
+		!contains(got, "execute_python") {
+		t.Fatalf("tools offered = %v", got)
+	}
+	if cat.listed != 1 {
+		t.Fatalf("listed %d times", cat.listed)
+	}
+	if !strings.Contains(e.requestsText(), "chemotion_") {
+		t.Fatal("system prompt lacks the chemotion_ bullets")
+	}
+}
+
+func TestChemotionExtendedToolsFollowTheSetting(t *testing.T) {
+	e, _ := chemEnv(t)
+	e.cfg.ChemotionExtendedTools = true
+	conv := e.start(StartOptions{Empty: true})
+	if n := len(conv.Chemotion().Tools()); n != 4 {
+		t.Fatalf("%d tools", n)
+	}
+}
+
+func TestChemotionRenderErrorMakesNoCard(t *testing.T) {
+	e, _ := chemEnv(t, chemCall("chemotion_create_collection", map[string]any{}), fakeai.Turn{Content: "Oops."})
+	conv := e.start(StartOptions{Text: "Make"})
+	conv.Begin()
+	e.col.waitFor(isTurnEnded("done"), 0)
+	for _, ev := range e.col.all() {
+		if isCardAdded(ev) {
+			t.Fatal("a refused render must not make a card")
+		}
+	}
+	if e.runner.runCount() != 0 || !strings.Contains(e.requestsText(), "Error: ") {
+		t.Fatalf("runs %d, requests %s", e.runner.runCount(), e.requestsText())
+	}
+}
+
+func TestChemotionDestructiveNeverRunsAutomatically(t *testing.T) {
+	for _, mode := range []string{"always", "readonly"} {
+		e, _ := chemEnv(t, chemCall("chemotion_delete_collection", map[string]any{"name": "X", "confirm": true}), fakeai.Turn{Content: "Gone."})
+		e.cfg.AutoRun = mode
+		e.runner.readOnly = func(string) (bool, string, error) { return true, "", nil }
+		conv := e.start(StartOptions{Text: "Delete X"})
+		conv.Begin()
+		ev, pos := e.col.waitFor(isCardAdded, 0)
+		view := ev.(CardAdded).Card
+		if view.Auto != "" || !view.Actions || view.Effect != "destructive" || view.AutoReason != DestructiveReason {
+			t.Fatalf("%s: view = %+v", mode, view)
+		}
+		if e.runner.runCount() != 0 {
+			t.Fatalf("%s: ran without confirmation", mode)
+		}
+		conv.cardList()[0].Run(view.Code)
+		e.col.waitFor(isTurnEnded("done"), pos)
+	}
+}
+
+func TestChemotionWriteAutoRunsInAlways(t *testing.T) {
+	e, _ := chemEnv(t, chemCall("chemotion_create_collection", map[string]any{"name": "X"}), fakeai.Turn{Content: "Done."})
+	e.cfg.AutoRun = "always"
+	conv := e.start(StartOptions{Text: "Make X"})
+	conv.Begin()
+	ev, _ := e.col.waitFor(isCardAdded, 0)
+	if ev.(CardAdded).Card.Auto != AutoAlways {
+		t.Fatalf("view = %+v", ev.(CardAdded).Card)
+	}
+	e.col.waitFor(isTurnEnded("done"), 0)
+	if e.runner.runCount() != 1 {
+		t.Fatal("did not run")
+	}
+}
+
+func TestChemotionReadAutoRunsInReadonlyThroughTheCheck(t *testing.T) {
+	e, _ := chemEnv(t, chemCall("chemotion_list_collections", map[string]any{}), fakeai.Turn{Content: "Listed."})
+	e.cfg.AutoRun = "readonly"
+	e.runner.readOnly = func(code string) (bool, string, error) { return true, "", nil }
+	conv := e.start(StartOptions{Text: "List"})
+	conv.Begin()
+	ev, _ := e.col.waitFor(isCardAdded, 0)
+	if ev.(CardAdded).Card.Auto != AutoReadOnly {
+		t.Fatalf("view = %+v", ev.(CardAdded).Card)
+	}
+	e.col.waitFor(isTurnEnded("done"), 0)
+	if len(e.runner.checks) != 1 || e.runner.checks[0] != "result = instance.tool(list_collections)\n" {
+		t.Fatalf("checks = %v", e.runner.checks)
+	}
+}
+
+func TestChemotionSkillModeIsUnchanged(t *testing.T) {
+	for _, mode := range []string{"skill", "noCatalog", "listFails"} {
+		e, cat := chemEnv(t, fakeai.Turn{Content: "Hi."})
+		switch mode {
+		case "skill":
+			e.cfg.ChemotionTools = "skill"
+		case "noCatalog":
+			_ = os.Remove(filepath.Join(e.ws, chemmcp.Marker))
+		case "listFails":
+			cat.listErr = errors.New("kernel down")
+		}
+		conv := e.start(StartOptions{Text: "Hello"})
+		if conv.Chemotion() != nil {
+			t.Fatalf("%s: Chemotion() must be nil", mode)
+		}
+		conv.Begin()
+		e.col.waitFor(isTurnEnded("done"), 0)
+		for _, name := range toolNames(e.ai.Requests()[0]) {
+			if strings.HasPrefix(name, "chemotion_") {
+				t.Fatalf("%s: tool %s offered", mode, name)
+			}
+		}
+		if strings.Contains(e.requestsText(), "chemotion_` tools") {
+			t.Fatalf("%s: MCP prompt in skill mode", mode)
+		}
+	}
+}
+
+func TestChemotionNotebookTrainingAndReplay(t *testing.T) {
+	e, _ := chemEnv(t, chemCall("chemotion_create_collection", map[string]any{"name": "X"}), fakeai.Turn{Content: "Done."})
+	e.cfg.TrainingData = true
+	conv := e.start(StartOptions{Text: "Make X"})
+	conv.Begin()
+	ev, pos := e.col.waitFor(isCardAdded, 0)
+	conv.cardList()[0].Run(ev.(CardAdded).Card.Code)
+	e.col.waitFor(isTurnEnded("done"), pos)
+
+	saved := history.Load(conv.ID())
+	if saved == nil || len(saved.Cards) != 1 {
+		t.Fatalf("saved = %+v", saved)
+	}
+	ct := saved.Cards[0].ChemotionTool
+	if ct == nil || ct.Name != "create_collection" || ct.Effect != "write" || ct.Arguments["name"] != "X" {
+		t.Fatalf("record = %+v", saved.Cards[0])
+	}
+	raw, err := os.ReadFile(history.Path(conv.ID()))
+	if err != nil || !strings.Contains(string(raw), `"chemotion_tool"`) {
+		t.Fatalf("notebook lacks the tool metadata: %v", err)
+	}
+	view := ViewOf(saved.Cards[0], "")
+	if view.ChemotionTool != "create_collection" || view.Effect != "write" || view.Tag != "chemotion · create_collection" ||
+		!strings.Contains(view.Arguments, `"name":"X"`) {
+		t.Fatalf("replayed view = %+v", view)
+	}
+	record := training.Load(conv.ID())
+	if record == nil || len(record.Events) != 1 {
+		t.Fatalf("training = %+v", record)
+	}
+	for _, event := range record.Events {
+		if event.Tool != "chemotion_create_collection" || event.Target != "chemotion" {
+			t.Fatalf("event = %+v", event)
+		}
+	}
+}
+
+func TestChemotionCatalogIsSharedAndClosedWithTheApp(t *testing.T) {
+	e, cat := chemEnv(t)
+	made := 0
+	e.deps.NewCatalog = func(config.Config, string) CatalogHandle { made++; return cat }
+	e.start(StartOptions{Empty: true})
+	e.start(StartOptions{Empty: true})
+	if made != 1 {
+		t.Fatalf("catalog made %d times", made)
+	}
+	e.app.Close(5_000_000_000)
+	if cat.closed != 1 {
+		t.Fatalf("closed %d", cat.closed)
+	}
+}
+
+func TestDecideAutoByModeAndEffect(t *testing.T) {
+	readOnly := func(ok bool) ReadOnlyFunc {
+		return func(context.Context, string) (bool, string, error) { return ok, "writes", nil }
+	}
+	call := func(effect string) context.Context {
+		return agent.WithChemotionCall(context.Background(), agent.ChemotionCall{Name: "x", Effect: effect})
+	}
+	cases := []struct {
+		mode, effect string
+		readOnly     bool
+		auto, reason string
+	}{
+		{"off", "read", true, "", ""},
+		{"off", "write", false, "", ""},
+		{"off", "destructive", true, "", ""},
+		{"readonly", "read", true, AutoReadOnly, ""},
+		{"readonly", "read", false, "", "writes"},
+		{"readonly", "write", false, "", "writes"},
+		{"readonly", "destructive", true, "", DestructiveReason},
+		{"always", "read", true, AutoAlways, ""},
+		{"always", "write", false, AutoAlways, ""},
+		{"always", "destructive", true, "", DestructiveReason},
+	}
+	for _, c := range cases {
+		auto, reason := DecideAuto(call(c.effect), c.mode, executor.TargetChemotion, "code", false, readOnly(c.readOnly))
+		if auto != c.auto || reason != c.reason {
+			t.Errorf("%s/%s/ro=%v: auto %q reason %q", c.mode, c.effect, c.readOnly, auto, reason)
+		}
+	}
+	// plain code and a destructive effect on another target do not change anything
+	if auto, _ := DecideAuto(context.Background(), "always", executor.TargetChemotion, "c", false, nil); auto != AutoAlways {
+		t.Error("plain code in always")
+	}
+	if auto, _ := DecideAuto(call("destructive"), "always", executor.TargetJupyter, "c", false, nil); auto != AutoAlways {
+		t.Error("the effect only counts for Chemotion code")
+	}
+}
