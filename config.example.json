@@ -23,5 +23,7 @@
   "codex_command": "codex",
   "codex_model": "",
   "developer_mode": false,
-  "github_token": ""
+  "github_token": "",
+  "chemotion_tools": "auto",
+  "chemotion_extended_tools": false
 }

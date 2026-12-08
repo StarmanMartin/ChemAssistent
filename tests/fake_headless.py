@@ -10,7 +10,9 @@ It speaks the protocol of dev/g8/design.md. Environment:
       answer         the final answer (default "echo: <text>")
       subagents      [{id, index, task, state, answer, error}]: `subagent` events
                      (state running, then the given end state) before the calls
-      calls          [{purpose, code, target, read_only, answer, subagent}]: each asks
+      calls          [{purpose, code, target, read_only, answer, subagent, tool, arguments,
+                      effect}]: tool/arguments/effect (G18, a chemotion_ tool call) go into the
+                     `approve` and `execution` events; each asks
                      the wrapper to approve (event `approve`), then sends an
                      `execution` event (ran = approved)
       tool_calls     [{name, arguments, answer}]: extra tool calls that only
@@ -20,6 +22,8 @@ It speaks the protocol of dev/g8/design.md. Environment:
       wait_cancel    blocks until `cancel`, then ends with kind `stopped`
       crash          writes `crash` to stderr and exits with code 3
   FAKE_HEADLESS_START_ERROR  JSON {kind, message}: `start` fails with it
+  FAKE_HEADLESS_CHEMOTION_TOOLS  what new_conversation answers as `chemotion_tools` (default:
+                        "skill" for chemotion_tools "skill", else "mcp"; "none" = null)
   FAKE_HEADLESS_WARNING      text returned as start's version_warning
 """
 import json
@@ -110,13 +114,15 @@ def handle_prompt(message):
         started = time.monotonic()
         send({"event": "approve", "request": request, "conversation": params["conversation"],
               "purpose": call.get("purpose", ""), "code": call["code"], "target": call.get("target", "chemotion"),
-              "read_only": bool(call.get("read_only")), "subagent": call.get("subagent")})
+              "read_only": bool(call.get("read_only")), "subagent": call.get("subagent"),
+              "tool": call.get("tool"), "arguments": call.get("arguments"), "effect": call.get("effect")})
         ok = approvals[request].get(timeout=30)
         answer = (call.get("answer") or "Ran.") if ok else "Not run: code execution was not approved by the caller."
         send({"event": "execution", "conversation": params["conversation"], "target": call.get("target", "chemotion"),
               "purpose": call.get("purpose", ""), "code": call["code"],
               "seconds": round(time.monotonic() - started, 3), "ran": ok, "ok": ok, "answer": answer,
-              "subagent": call.get("subagent")})
+              "subagent": call.get("subagent"),
+              "tool": call.get("tool"), "arguments": call.get("arguments"), "effect": call.get("effect")})
         conversation["messages"] += [
             {"role": "assistant", "content": None, "tool_calls": [{"id": f"c{number}", "type": "function", "function": {
                 "name": "execute_python", "arguments": json.dumps({"purpose": call.get("purpose", ""), "code": call["code"]})}}]},
@@ -168,7 +174,10 @@ def main():
             conversations[ident] = {"messages": [], "usage": [], "model": config.get("ai_model", ""),
                                     "subagents": params.get("subagents"),
                                     "extra_body": params.get("extra_body"), "origin": params.get("report_origin")}
-            send({**reply, "result": {"conversation": ident, "exchange": exchange, "notebook_url": ""}})
+            mode = os.environ.get("FAKE_HEADLESS_CHEMOTION_TOOLS") or (
+                "skill" if (params.get("chemotion_tools") or config.get("chemotion_tools")) == "skill" else "mcp")
+            send({**reply, "result": {"conversation": ident, "exchange": exchange, "notebook_url": "",
+                                      "chemotion_tools": None if mode == "none" else mode}})
         elif method == "prompt":
             threading.Thread(target=handle_prompt, args=(message,), daemon=True).start()
         elif method == "state":

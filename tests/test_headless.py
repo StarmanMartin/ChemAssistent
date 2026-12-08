@@ -516,3 +516,40 @@ def test_approve_without_subagent_parameter_still_works(assistant, fake):
     conv = assistant(approve=lambda purpose, code, target="": seen.append(target) or True).conversations.new_conversation()
     conv.prompt("go")
     assert seen == ["chemotion"]
+
+
+def test_chemotion_tool_options_and_mode(assistant, fake):
+    """G18: chemotion_tools / chemotion_extended_tools are protocol params (left out for None),
+    Conversation.chemotion_tools is what the program answers."""
+    a = assistant()
+    conv = a.conversations.new_conversation()
+    params = fake.received("new_conversation")[-1]["params"]
+    assert "chemotion_tools" not in params and "chemotion_extended_tools" not in params
+    assert conv.chemotion_tools == "mcp"
+    conv = a.conversations.new_conversation(chemotion_tools="skill", chemotion_extended_tools=True)
+    params = fake.received("new_conversation")[-1]["params"]
+    assert (params["chemotion_tools"], params["chemotion_extended_tools"]) == ("skill", True)
+    assert conv.chemotion_tools == "skill"
+    a.conversations.new_conversation(chemotion_extended_tools=False)
+    assert fake.received("new_conversation")[-1]["params"]["chemotion_extended_tools"] is False
+
+
+def test_chemotion_tool_call_reaches_approve_and_on_execution(assistant, fake):
+    call = {"purpose": "make", "code": "x = 1", "tool": "create_collection",
+            "arguments": {"label": "A"}, "effect": "write"}
+    fake.script([{"calls": [call, {"purpose": "plain", "code": "y = 2"}]}])
+    seen, executions = [], []
+
+    def approve(purpose, code, tool=None, arguments=None, effect=None):
+        seen.append((tool, arguments, effect))
+        return True
+
+    conv = assistant(approve=approve, on_execution=executions.append).conversations.new_conversation()
+    conv.prompt("go")
+    assert seen == [("create_collection", {"label": "A"}, "write"), (None, None, None)]
+    assert [(e["tool"], e["arguments"], e["effect"]) for e in executions] == seen
+    # a callback without these names (nor **kwargs) still works
+    seen2 = []
+    fake.script([{"calls": [call]}])
+    assistant(approve=lambda purpose, code: seen2.append(purpose) or True).conversations.new_conversation().prompt("go")
+    assert seen2 == ["make"]

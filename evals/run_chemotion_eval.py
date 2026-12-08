@@ -161,14 +161,28 @@ def validate_seed(task, seed):
                 raise RuntimeError(f"Seeded {spec['kind']} field {field!r} was {observed!r}, expected {expected!r}")
 
 
-def native_run(config, program, model, prompt, timeout, allow_cache):
+def chemotion_tool_calls(messages):
+    """Names (without the chemotion_ prefix) of the chemotion_* tool calls in a transcript, in order."""
+    names = []
+    for message in messages or []:
+        if message.get("role") == "assistant":
+            for call in message.get("tool_calls") or []:
+                name = (call.get("function") or {}).get("name") or ""
+                if name.startswith("chemotion_"):
+                    names.append(name[len("chemotion_"):])
+    return names
+
+
+def native_run(config, program, model, prompt, timeout, allow_cache, tools="auto"):
     with tempfile.TemporaryDirectory(prefix="chemotion-native-") as directory:
         with base.headless.ChemAssistent(dataclasses.replace(config, ai_model=model), program=program,
                                          workspace=directory, check_version=False,
                                          approve=base._approver("all")) as assistant:
             conversation = assistant.conversations.new_conversation(
-                extra_body={} if allow_cache else base.NO_CACHE, subagents=False,
+                extra_body={} if allow_cache else base.NO_CACHE, subagents=False, chemotion_tools=tools,
             )
+            response = {"error": "", "answer": "", "tool_mode": getattr(conversation, "chemotion_tools", "") or None,
+                        "chemotion_tool_calls": []}
             expired = threading.Event()
 
             def cancel():
@@ -180,7 +194,6 @@ def native_run(config, program, model, prompt, timeout, allow_cache):
 
             timer = threading.Timer(timeout, cancel)
             timer.daemon = True
-            response = {"error": "", "answer": ""}
             try:
                 timer.start()
                 response["answer"] = conversation.prompt(prompt)
@@ -195,6 +208,7 @@ def native_run(config, program, model, prompt, timeout, allow_cache):
                 response["requests"] = conversation.usage
                 response["transcript"] = conversation.messages
                 response["tool_calls"], _ = base._tool_stats(response["transcript"])
+                response["chemotion_tool_calls"] = chemotion_tool_calls(response["transcript"])
             except base.headless.HeadlessError as exc:
                 response["error"] = response["error"] or str(exc)
             finally:
@@ -389,9 +403,16 @@ def context_table(meta, records):
 
 def summary(meta, records):
     lines = ["# Chemotion evaluation", "", f"Backend **{meta['backend']}**. Planned attempts **{meta['attempts']}**.",
-             "", "| Model | Category | Pass / graded | Mean quality | Unsupported | Infrastructure errors | "
+             "", "| Model | Category | Tools | Pass / graded | Mean quality | Unsupported | Infrastructure errors | "
              "Median agent s | Input tokens | Output tokens | Reported cost | Estimated cost | Attempts with cost |",
-             "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+             "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+
+    def tools_cell(group):
+        modes = list(dict.fromkeys(r["tool_mode"] for r in group if r.get("tool_mode")))
+        calls = [len(r["chemotion_tool_calls"]) for r in group if "chemotion_tool_calls" in r]
+        if not modes and not calls:
+            return "—"
+        return f"{'/'.join(modes) or meta.get('tools') or '—'} · {statistics.median(calls):g}" if calls else "/".join(modes)
 
     def grouped_money(source):
         values = [r["usage"]["cost"] for r in used if r["usage"]["cost_source"] == source]
@@ -412,7 +433,7 @@ def summary(meta, records):
             used = [r for r in group if "usage" in r]
             cost_available = sum(r["usage"]["cost"] is not None for r in used)
             lines.append(
-                f"| {model} | {category} | {sum(r['status'] == 'pass' for r in graded)}/{len(graded)} | {quality} | "
+                f"| {model} | {category} | {tools_cell(group)} | {sum(r['status'] == 'pass' for r in graded)}/{len(graded)} | {quality} | "
                 f"{sum(r['status'] == 'unsupported' for r in group)} | "
                 f"{sum(r['status'] == 'infrastructure_error' for r in group)} | {latency} | "
                 f"{tokens('input_tokens')} | {tokens('output_tokens')} | {grouped_money('reported')} | "
@@ -439,7 +460,7 @@ def save_outputs(out, metadata, records):
     temporary = out / "results.json.tmp"
     temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     temporary.replace(out / "results.json")
-    fields = ("task", "category", "model", "run", "status", "quality", "collection", "setup_seconds", "agent_seconds",
+    fields = ("task", "category", "model", "run", "tool_mode", "chemotion_tool_calls", "status", "quality", "collection", "setup_seconds", "agent_seconds",
               "model_seconds", "total_seconds", "input_tokens", "output_tokens", "cached_tokens", "reasoning_tokens",
               "requests", "cost", "cost_source", "cleanup", "error", "missing_tools", "pending_actions",
               *(f"ctx_{part}" for part in CONTEXT_PARTS))
@@ -451,6 +472,7 @@ def save_outputs(out, metadata, records):
             writer.writerow({**{key: counts.get(key, row.get(key)) for key in fields},
                              "model_seconds": counts.get("seconds"),
                              "cleanup": json.dumps(row.get("cleanup", {})),
+                             "chemotion_tool_calls": len(row["chemotion_tool_calls"]) if "chemotion_tool_calls" in row else None,
                              "missing_tools": ", ".join(row["missing_tools"]),
                              "pending_actions": ", ".join(row.get("pending_actions", [])),
                              **{f"ctx_{part}": (row.get("context_tokens") or {}).get(part) for part in CONTEXT_PARTS}})
@@ -464,6 +486,9 @@ def parse_args(argv=None):
     parser.add_argument("--runs", type=int, default=1, help="repetitions per task and model")
     parser.add_argument("--only", action="append", choices=[task.id for task in catalog.TASKS])
     parser.add_argument("--list", action="store_true", help="list tasks without contacting services")
+    parser.add_argument("--tools", choices=("auto", "skill", "mcp"), default="auto",
+                        help="headless backend: chemotion_api's MCP tools (mcp; auto = when the release has them) "
+                             "or only execute_python with the skill (skill)")
     parser.add_argument("--timeout", type=int, default=300, help="agent timeout in seconds")
     parser.add_argument("--out", type=Path, help="new directory for evaluation reports")
     parser.add_argument("--jupyter", default="saved", help="saved JupyterLab or a URL using JUPYTER_TOKEN")
@@ -500,6 +525,11 @@ def mcp_requirements(task, tools):
         required.remove("get_element")
         required.update(("list_elements", "get_analyses"))
     return required
+
+
+def output_name(args):
+    """Backend, plus the tool mode for the headless backend: `headless-auto`."""
+    return f"{args.backend}-{args.tools}" if args.backend == "headless" else args.backend
 
 
 def main(argv=None):
@@ -560,7 +590,7 @@ def main(argv=None):
                 raise SystemExit("Set KI_TOOLBOX_API_KEY or save a KI-Toolbox token in ChemAssistant.")
 
             def backend(model, prompt):
-                return native_run(config, program, model, prompt, args.timeout, args.server_cache)
+                return native_run(config, program, model, prompt, args.timeout, args.server_cache, args.tools)
 
         program = base.headless_program(args.headless_bin)
         try:
@@ -574,7 +604,7 @@ def main(argv=None):
             raise SystemExit(f"Cannot reach the fixture ELN through JupyterLab: {exc}{hint}") from None
 
     now = dt.datetime.now(dt.timezone.utc)
-    out = args.out or base.ROOT / "evals" / "results" / f"chemotion-{args.backend}-{now:%Y%m%dT%H%M%S%fZ}"
+    out = args.out or base.ROOT / "evals" / "results" / f"chemotion-{output_name(args)}-{now:%Y%m%dT%H%M%S%fZ}"
     try:
         out.mkdir(parents=True, exist_ok=False)
         records = []
@@ -585,6 +615,7 @@ def main(argv=None):
                     "chemotion_api": fixtures.assistant.release if fixtures else None,
                     "commit": base._git_commit(), "mcp_tools": sorted(tools) if tools is not None else None,
                     "model_ids": model_ids if tools is not None else None,
+                    "tools": args.tools if args.backend == "headless" else None,
                     "server_cache_allowed": args.server_cache if tools is None else None}
         print(f"{metadata['attempts']} planned attempts → {out}", flush=True)
         for repeat in range(1, args.runs + 1):

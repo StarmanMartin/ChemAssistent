@@ -3,6 +3,7 @@
 import csv
 import dataclasses
 import json
+import types
 
 import pytest
 
@@ -309,7 +310,7 @@ def test_default_pricing_is_free_and_estimated(tmp_path):
     row = next(line for line in (tmp_path / "summary.md").read_text(encoding="utf-8").splitlines()
                if line.startswith("| alias.medium-local | All |"))
     cells = [cell.strip() for cell in row.split("|")]
-    assert cells[11] == "0"  # estimated cost, not "—"
+    assert cells[12] == "0"  # estimated cost, not "—"
     unpriced = finished_attempt([{"input_tokens": 40, "output_tokens": 8}])
     assert unpriced["usage"]["cost"] is None and unpriced["usage"]["cost_source"] == "unavailable"
 
@@ -335,3 +336,74 @@ def test_fixture_plain_text_reads_deltas_that_are_not_dicts():
     assert fixture.plain_text({"ops": [{"insert": " Note "}]}) == "Note"
     assert fixture.plain_text(PropertyDict({})) == ""
     assert fixture.plain_text(None) == "" and fixture.plain_text(" x ") == "x"
+
+
+def test_chemotion_tool_calls_are_read_from_the_transcript():
+    messages = [{"role": "user", "content": "x"},
+                {"role": "assistant", "tool_calls": [
+                    {"function": {"name": "chemotion_create_collection", "arguments": "{}"}},
+                    {"function": {"name": "execute_python", "arguments": "{}"}}]},
+                {"role": "tool", "content": "ok"},
+                {"role": "assistant", "tool_calls": [{"function": {"name": "chemotion_get_sample", "arguments": "{}"}}]}]
+    assert runner.chemotion_tool_calls(messages) == ["create_collection", "get_sample"]
+    assert runner.chemotion_tool_calls(None) == []
+
+
+def test_tools_option_and_output_name():
+    assert runner.parse_args([]).tools == "auto"
+    assert runner.parse_args(["--tools", "skill"]).tools == "skill"
+    with pytest.raises(SystemExit):
+        runner.parse_args(["--tools", "other"])
+    assert runner.output_name(runner.parse_args(["--tools", "mcp"])) == "headless-mcp"
+    assert runner.output_name(runner.parse_args(["--backend", "opencode"])) == "opencode"
+
+
+def test_native_run_passes_the_tool_mode_and_records_it(monkeypatch):
+    seen = {}
+
+    class Conversation:
+        chemotion_tools = "mcp"
+        usage = [{"input_tokens": 1, "output_tokens": 1}]
+        messages = [{"role": "assistant", "tool_calls": [{"function": {"name": "chemotion_list_collections"}}]}]
+
+        def prompt(self, text):
+            return "done"
+
+        def close(self):
+            pass
+
+    class Conversations:
+        def new_conversation(self, **kwargs):
+            seen.update(kwargs)
+            return Conversation()
+
+    class Assistant:
+        conversations = Conversations()
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(runner.base.headless, "ChemAssistent", Assistant)
+    config = types.SimpleNamespace(ai_model="")
+    monkeypatch.setattr(runner.dataclasses, "replace", lambda c, **kw: c)
+    response = runner.native_run(config, "prog", "m", "hi", 30, False, "skill")
+    assert seen["chemotion_tools"] == "skill"
+    assert (response["tool_mode"], response["chemotion_tool_calls"]) == ("mcp", ["list_collections"])
+
+
+def test_summary_has_the_tools_column(tmp_path):
+    record = {"task": "t", "category": "c", "model": "m", "run": 1, "status": "pass", "quality": 1.0,
+              "tool_mode": "mcp", "chemotion_tool_calls": ["a", "b", "c"], "missing_tools": [],
+              "agent_seconds": 1.0, "usage": {"cost": None, "cost_source": None}}
+    meta = {"backend": "headless", "models": ["m"], "attempts": 1, "currency": None, "tools": "auto"}
+    runner.save_outputs(tmp_path, meta, [record])
+    rows = [line for line in (tmp_path / "summary.md").read_text(encoding="utf-8").splitlines() if line.startswith("| m |")]
+    assert "| mcp · 3 |" in rows[0]
+    assert json.loads((tmp_path / "results.json").read_text())["meta"]["tools"] == "auto"
+    assert "mcp,3" in (tmp_path / "runs.csv").read_text(encoding="utf-8")

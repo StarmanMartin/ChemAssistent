@@ -167,5 +167,7 @@ func Example() *Map {
 		"use_keyring", true,
 		"chemotion_token", "",
 		"restart_wait", DefaultRestartWait,
+		"chemotion_tools", "auto",
+		"chemotion_extended_tools", false,
 	)
 }

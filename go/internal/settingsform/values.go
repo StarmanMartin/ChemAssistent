@@ -53,6 +53,7 @@ type Values struct {
 	DeveloperMode                       bool
 	GithubToken                         string
 	HistoryAccess, TrainingData         bool
+	ChemotionExtendedTools              bool
 	UseKeyring                          bool
 	// Agent is the chosen agent; AgentValues keeps every agent's url/token/model/command by config key.
 	Agent       string
@@ -86,7 +87,7 @@ func FromData(data *config.Map) *Values {
 		JupyterPassword: data.Str("jupyter_password"), JupyterFolder: data.Str("jupyter_folder"),
 		JupyterVerifyTLS: data.BoolDefault("jupyter_verify_tls", true), DeveloperMode: data.BoolDefault("developer_mode", false),
 		GithubToken: data.Str("github_token"), HistoryAccess: data.BoolDefault("history_access", false),
-		TrainingData: data.BoolDefault("training_data", false), UseKeyring: config.UsesKeyring(data),
+		TrainingData: data.BoolDefault("training_data", false), ChemotionExtendedTools: data.BoolDefault("chemotion_extended_tools", false), UseKeyring: config.UsesKeyring(data),
 		Agent: config.AgentOf(data), AgentValues: map[string]string{}, Numbers: map[string]int{},
 		MCP: config.MCPServers(data),
 	}
@@ -219,6 +220,7 @@ func (v *Values) Apply(data *config.Map) {
 	data.Set("github_token", v.GithubToken)
 	data.Set("history_access", v.HistoryAccess)
 	data.Set("training_data", v.TrainingData)
+	data.Set("chemotion_extended_tools", v.ChemotionExtendedTools)
 	data.Set("use_keyring", v.UseKeyring)
 	list := make([]any, 0, len(v.MCP))
 	for _, s := range v.MCP {

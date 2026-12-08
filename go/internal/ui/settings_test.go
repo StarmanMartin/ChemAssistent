@@ -291,6 +291,7 @@ func TestSettingsSaveKeepsUnknownKeysAndStoresSecretsInTheKeyring(t *testing.T) 
 	e.jupyterToken.SetText("")
 	e.developer.SetActive(true)
 	e.historyAccess.SetActive(true)
+	e.extendedTools.SetActive(true)
 	e.onSave()
 	pumpUntil(t, "the save", func() bool { return strings.HasPrefix(e.Status(), "Saved.") })
 	d := onDisk(t)
@@ -302,7 +303,7 @@ func TestSettingsSaveKeepsUnknownKeysAndStoresSecretsInTheKeyring(t *testing.T) 
 			t.Fatalf("%s missing", key)
 		}
 	}
-	if d.Str("auto_run") != "readonly" || d.Str("hotkey") != "<Super>c" || !d.BoolDefault("developer_mode", false) || !d.BoolDefault("history_access", false) {
+	if d.Str("auto_run") != "readonly" || d.Str("hotkey") != "<Super>c" || !d.BoolDefault("developer_mode", false) || !d.BoolDefault("history_access", false) || !d.BoolDefault("chemotion_extended_tools", false) {
 		t.Fatal("simple fields")
 	}
 	if d.Str("jupyter_url") != "http://localhost:9999" || entryText(e.jupyterToken) != "fromurl" {
