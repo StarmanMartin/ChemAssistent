@@ -1,0 +1,551 @@
+"""Benchmark KIT KI-Toolbox models on synthetic Chemotion ELN tasks."""
+
+import argparse
+import csv
+import dataclasses
+import datetime as dt
+import hashlib
+import json
+import math
+import os
+import secrets
+import shutil
+import statistics
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+if __package__:
+    from . import chemotion_fixture as fixture, chemotion_opencode as opencode, chemotion_tasks as catalog
+    from . import run_eval as base
+else:
+    import chemotion_fixture as fixture
+    import chemotion_opencode as opencode
+    import chemotion_tasks as catalog
+    import run_eval as base
+
+
+MODELS = ("alias.medium-local", "alias.simple-local")
+# The notebook's general result formatter stringifies deeply nested values.
+# Transport fixture state as JSON text to preserve lists, tables, and file hashes.
+KERNEL_SOURCE = (Path(fixture.__file__).read_text(encoding="utf-8")
+                 + "\nresult = __import__('json').dumps(run_fixture(instance, variables))\n")
+INCHI_KEYS = {"CCO": "LFQSCWFLJHTTHZ-UHFFFAOYSA-N", "CC(=O)C": "CSCPPACGZOOCGX-UHFFFAOYSA-N",
+              "O": "XLYOFNOQVPJJNP-UHFFFAOYSA-N"}
+FRESH = {"sample": {"analyses": []}, "research_plan": {"text": [], "tables": [], "body_types": []},
+         "reaction": {"starting_materials": [], "reactants": [], "products": [], "solvents": [],
+                      "purification_solvents": [], "analyses": []}}
+
+
+class Fixtures:
+    def __init__(self, config, program):
+        self.assistant = base.headless.ChemAssistent(config, program=program, check_version=False)
+
+    def call(self, operation, path, **variables):
+        outcome = self.assistant.run_code(KERNEL_SOURCE, {"operation": operation, "path": path, **variables})
+        if not outcome.get("ok"):
+            raise RuntimeError(f"{operation}: {outcome.get('error') or 'fixture kernel failed'}")
+        return json.loads(outcome["result"])
+
+    def close(self):
+        self.assistant.close()
+
+
+def expected_fields(spec, previous=None):
+    """Expand fixture declarations into comparable ELN state."""
+    expected = dict(previous or FRESH[spec["kind"]])
+    for key, value in spec.items():
+        if key == "path":
+            expected["paths"] = [value]
+        elif key == "smiles":
+            expected["inchikey"] = INCHI_KEYS[value]
+        elif key == "analyses":
+            analyses = []
+            for item in value:
+                datasets = []
+                for dataset in item.get("datasets", []):
+                    sha = fixture.fingerprint(dataset["content"].encode("utf-8"))
+                    filename = dataset.get("filename", dataset["name"])
+                    datasets.append({"name": dataset["name"], "description": dataset["description"],
+                                     "files": [[filename, sha]]})
+                analyses.append({"name": item["name"], "description": item["description"],
+                                 "datasets": sorted(datasets, key=lambda data: data["name"])})
+            expected[key] = sorted(analyses, key=lambda data: data["name"])
+        else:
+            expected[key] = value
+    if spec["kind"] == "research_plan" and (previous is None or {"text", "tables"} & spec.keys()):
+        expected["body_types"] = ["richtext"] * len(expected.get("text", [])) + ["table"] * len(expected.get("tables", []))
+    return expected
+
+
+def named_matches(state, spec):
+    return [key for key, element in state["elements"].items()
+            if element["kind"] == spec["kind"] and element["name"] == spec["name"]
+            and spec["path"] in element["paths"]]
+
+
+def same(actual, expected):
+    if isinstance(expected, float):
+        return isinstance(actual, (float, int)) and math.isclose(actual, expected, abs_tol=1e-6)
+    return actual == expected
+
+
+def rubric(task, seed, after, answer):
+    checks = []
+
+    def check(label, actual, expected, *, primary=True):
+        item = {"check": label, "ok": same(actual, expected), "primary": primary}
+        if not item["ok"]:
+            item.update(actual=actual, expected=expected)
+        checks.append(item)
+
+    before = seed["state"]
+    wanted_paths = {task["moved_collections"].get(path, path) for path in before["collections"]}
+    wanted_paths.update(task["new_collections"])
+    for path in task["new_collections"]:
+        check(f"Created collection {path}", path in after["collections"], True)
+    for path, identifier in before["collections"].items():
+        target = task["moved_collections"].get(path, path)
+        check(f"Collection identity at {target or 'run root'}", after["collections"].get(target), identifier,
+              primary=path in task["moved_collections"])
+    check("No extra collections", sorted(set(after["collections"]) - wanted_paths), [], primary=False)
+
+    expected_ids = set(seed["ids"].values())
+    for key, spec in task["new_elements"].items():
+        matches = named_matches(after, spec)
+        check(f"Created one {spec['kind']} named {spec['name']}", len(matches), 1)
+        if len(matches) == 1:
+            expected_ids.add(matches[0])
+        current = after["elements"].get(matches[0], {}) if len(matches) == 1 else {}
+        for field, value in expected_fields(spec).items():
+            if field not in ("name", "kind", "paths"):
+                check(f"{key} {field}", current.get(field), value)
+
+    for key, identifier in seed["ids"].items():
+        original = before["elements"][identifier]
+        current = after["elements"].get(identifier, {})
+        changes = task["edits"].get(key, {})
+        spec = {"kind": original["kind"], **changes}
+        want = expected_fields(spec, original)
+        if "path" not in changes:
+            want["paths"] = [task["moved_collections"].get(path, path) for path in original["paths"]]
+        explicit_fields = set(changes) - {"path", "smiles"}
+        for field in sorted((want.keys() - original.keys()) | explicit_fields):
+            check(f"{key} {field}", current.get(field), want[field])
+        for field in ("paths", "inchikey", "body_types"):
+            if field in want and not same(want[field], original.get(field)):
+                check(f"{key} {field}", current.get(field), want[field])
+        changed_fields = {field for field in original if not same(want[field], original[field])}
+        unchanged = {field: value for field, value in original.items() if field not in changed_fields}
+        observed = {field: current.get(field) for field in unchanged}
+        check(f"{key} retained original identity and untouched fields", observed, unchanged, primary=False)
+
+    check("No extra elements", sorted(set(after["elements"]) - expected_ids), [], primary=False)
+    checks.extend(item | {"primary": True} for item in base.answer_checks({"answer_regex": task["answers"]}, answer))
+    return checks
+
+
+def validate_seed(task, seed):
+    if set(seed["state"]["collections"]) != {"", *task["collections"]}:
+        raise RuntimeError("Seeded collection paths did not persist")
+    if set(seed["ids"]) != task["elements"].keys() or set(seed["ids"].values()) != seed["state"]["elements"].keys():
+        raise RuntimeError("Seeded elements did not persist")
+    for key, spec in task["elements"].items():
+        actual = seed["state"]["elements"][seed["ids"][key]]
+        for field, expected in expected_fields(spec).items():
+            observed = actual.get(field)
+            if not same(observed, expected):
+                raise RuntimeError(f"Seeded {spec['kind']} field {field!r} was {observed!r}, expected {expected!r}")
+
+
+def native_run(config, program, model, prompt, timeout, allow_cache):
+    with tempfile.TemporaryDirectory(prefix="chemotion-native-") as directory:
+        with base.headless.ChemAssistent(dataclasses.replace(config, ai_model=model), program=program,
+                                         workspace=directory, check_version=False,
+                                         approve=base._approver("all")) as assistant:
+            conversation = assistant.conversations.new_conversation(
+                extra_body={} if allow_cache else base.NO_CACHE, subagents=False,
+            )
+            expired = threading.Event()
+
+            def cancel():
+                expired.set()
+                try:
+                    conversation.cancel()
+                except base.headless.HeadlessError:
+                    pass
+
+            timer = threading.Timer(timeout, cancel)
+            timer.daemon = True
+            response = {"error": "", "answer": ""}
+            try:
+                timer.start()
+                response["answer"] = conversation.prompt(prompt)
+            except (base.headless.HeadlessError, base.headless.AgentError) as exc:
+                response["error"] = str(exc)
+            finally:
+                timer.cancel()
+            response["timed_out"] = expired.is_set()
+            if response["timed_out"]:
+                response["error"] = f"ChemAssistant timed out after {timeout} seconds"
+            try:
+                response["requests"] = conversation.usage
+                response["transcript"] = conversation.messages
+                response["tool_calls"], _ = base._tool_stats(response["transcript"])
+            except base.headless.HeadlessError as exc:
+                response["error"] = response["error"] or str(exc)
+            finally:
+                conversation.close()
+            return response
+
+
+def usage(requests, rates=None):
+    totals = {}
+    for key in ("input_tokens", "output_tokens", "cached_tokens", "reasoning_tokens", "seconds", "cost"):
+        values = [entry.get(key) for entry in requests]
+        totals[key] = sum(values) if values and all(isinstance(value, (int, float)) for value in values) else None
+    source = "reported" if totals["cost"] is not None else "unavailable"
+    if totals["cost"] is None and rates and all(totals[key] is not None for key in ("input_tokens", "output_tokens")):
+        totals["cost"] = (totals["input_tokens"] * rates["input_per_million"]
+                          + totals["output_tokens"] * rates["output_per_million"]) / 1_000_000
+        source = "estimated"
+    return totals | {"cost_source": source, "requests": len(requests)}
+
+
+def run_attempt(fixtures, task, model, repeat, backend, args, rates, missing):
+    record = {"task": task.id, "category": task.category, "model": model, "run": repeat, "status": "unsupported",
+              "quality": None, "checks": [], "error": "", "missing_tools": sorted(missing)}
+    if missing:
+        return record
+
+    tag = secrets.token_hex(6)
+    path = f"/ChemAssistant Eval {tag}"
+    context = {"collection": path, "code": f"QC{secrets.token_hex(3).upper()}"}
+    task_spec = catalog.render(dataclasses.asdict(task), context)
+    record["collection"] = path
+    record["prompt"] = f"Work only within the Chemotion collection {path} and its descendants. {task_spec['prompt']}"
+    identifier = None
+    seed = None
+    after = None
+    started = time.monotonic()
+    stage = "setup"
+    owned = set()
+    fixture_args = {"read_files": any("datasets" in analysis
+                                     for item in task_spec["elements"].values()
+                                     for analysis in item.get("analyses", []))}
+    cleanup_candidates = list(task_spec["new_elements"].values())
+    try:
+        identifier = fixtures.call("create", path)
+        record["collection_id"] = identifier
+        fixture_args["collection_id"] = identifier
+        if args.verify_fixture:
+            args.verify_fixture(path, identifier)
+            args.verify_fixture = None
+        seed = fixtures.call("seed", path, **fixture_args, collections=task_spec["collections"],
+                             elements=task_spec["elements"])
+        owned.update(seed["ids"].values())
+        validate_seed(task_spec, seed)
+        record["setup_seconds"] = round(time.monotonic() - started, 3)
+
+        stage = "agent"
+        agent_started = time.monotonic()
+        try:
+            response = backend(model, record["prompt"])
+        finally:
+            record["agent_seconds"] = round(time.monotonic() - agent_started, 3)
+        requests = response.pop("requests", [])
+        record.update(response)
+        record["usage"] = usage(requests, rates)
+        record["requests"] = requests
+        if args.no_transcripts:
+            record.pop("transcript", None)
+
+        if record.get("pending_actions"):
+            record["status"] = "pending_approval"
+            return record
+
+        stage = "verification"
+        after = fixtures.call("snapshot", path, **fixture_args)
+        record["checks"] = rubric(task_spec, seed, after, record.get("answer", ""))
+        record["timed_out"] = bool(record.get("timed_out"))
+        if record["error"]:
+            record["status"] = "timeout" if record["timed_out"] else "agent_error"
+            record["quality"] = 0.0
+        else:
+            checks = record["checks"]
+            primary = [check for check in checks if check["primary"]]
+            record["quality"] = sum(check["ok"] for check in primary) / len(primary)
+            record["status"] = "pass" if all(check["ok"] for check in checks) else "fail"
+    except Exception as exc:
+        agent_error = stage == "agent" and not isinstance(exc, opencode.BackendUnavailable)
+        record["status"] = "agent_error" if agent_error else "infrastructure_error"
+        record["quality"] = 0.0 if agent_error else None
+        record["error"] = f"{stage}: {exc}"
+    finally:
+        if identifier is not None and record["status"] == "pending_approval":
+            record["cleanup"] = {"kept": True, "pending_approval": True}
+        elif identifier is not None and not args.keep:
+            try:
+                if seed is None:
+                    cleanup_candidates.extend(task_spec["elements"].values())
+                if after is None:
+                    after = fixtures.call("snapshot", path, **(fixture_args | {"read_files": False}))
+                if stage != "setup":
+                    # During cleanup recognize requested records even if the agent used the wrong child.
+                    for spec in cleanup_candidates:
+                        owned.update(key for key, item in after["elements"].items()
+                                     if item["kind"] == spec["kind"] and item["name"] == spec["name"])
+                elif seed is None:
+                    for spec in cleanup_candidates:
+                        owned.update(named_matches(after, spec))
+                record["cleanup"] = fixtures.call("cleanup", path, **fixture_args, owned_ids=sorted(owned))
+            except Exception as exc:
+                record["cleanup"] = {"removed": False, "error": str(exc)}
+        elif identifier is not None:
+            record["cleanup"] = {"kept": True}
+        record["total_seconds"] = round(time.monotonic() - started, 3)
+    return record
+
+
+def currency_or_rates(path):
+    if path is None:
+        return None, {}
+    prices = json.loads(path.read_text(encoding="utf-8"))
+    currency = prices["currency"]
+    if not isinstance(currency, str) or not currency.strip():
+        raise ValueError("Pricing currency must be a nonempty string")
+    rates = prices["models"]
+    if not isinstance(rates, dict) or not all(isinstance(rate, dict) for rate in rates.values()):
+        raise ValueError("Pricing models must be an object containing per-model rates")
+    for model, rate in rates.items():
+        for key in ("input_per_million", "output_per_million"):
+            value = rate[key]
+            if not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+                raise ValueError(f"{model} {key} must be a finite nonnegative number")
+    return currency, rates
+
+
+def summary(meta, records):
+    lines = ["# Chemotion evaluation", "", f"Backend **{meta['backend']}**. Planned attempts **{meta['attempts']}**.",
+             "", "| Model | Category | Pass / graded | Mean quality | Unsupported | Infrastructure errors | "
+             "Median agent s | Input tokens | Output tokens | Reported cost | Estimated cost | Attempts with cost |",
+             "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+
+    def grouped_money(source):
+        values = [r["usage"]["cost"] for r in used if r["usage"]["cost_source"] == source]
+        return format(sum(values), ".8g") if values else "—"
+
+    def tokens(key):
+        values = [r["usage"][key] for r in used if r["usage"].get(key) is not None]
+        return f"{sum(values):,} ({len(values)}/{len(timed)})" if values else "—"
+
+    for model in meta["models"]:
+        model_records = [r for r in records if r["model"] == model]
+        for category in ["All", *dict.fromkeys(r["category"] for r in model_records)]:
+            group = model_records if category == "All" else [r for r in model_records if r["category"] == category]
+            graded = [r for r in group if r["quality"] is not None]
+            quality = f"{statistics.mean(r['quality'] for r in graded):.1%}" if graded else "—"
+            timed = [r["agent_seconds"] for r in group if "agent_seconds" in r]
+            latency = f"{statistics.median(timed):.2f}" if timed else "—"
+            used = [r for r in group if "usage" in r]
+            cost_available = sum(r["usage"]["cost"] is not None for r in used)
+            lines.append(
+                f"| {model} | {category} | {sum(r['status'] == 'pass' for r in graded)}/{len(graded)} | {quality} | "
+                f"{sum(r['status'] == 'unsupported' for r in group)} | "
+                f"{sum(r['status'] == 'infrastructure_error' for r in group)} | {latency} | "
+                f"{tokens('input_tokens')} | {tokens('output_tokens')} | {grouped_money('reported')} | "
+                f"{grouped_money('estimated')} | {cost_available}/{len(timed)} |"
+            )
+    pending = [r for r in records if r["status"] == "pending_approval"]
+    if pending:
+        lines.extend(["", "Awaiting Chemotion approval", ""])
+        for record in pending:
+            actions = ", ".join(record["pending_actions"])
+            lines.append(f"- {record['model']} · {record['task']} · {record['collection']} · action {actions}")
+    cleanup = [r["collection"] for r in records if (r.get("cleanup") or {}).get("removed") is False]
+    if cleanup:
+        lines.extend(["", "Collections requiring cleanup review", "", *(f"- {path}" for path in cleanup)])
+    lines.extend(["", "Token totals show attempts with recorded usage in parentheses.",
+                  f"Estimated cost currency is {meta['currency'] or 'unset'}. Reported costs use the source's currency.",
+                  "Per-attempt setup, agent, model and total times are in runs.csv.", ""])
+    return "\n".join(lines)
+
+
+def save_outputs(out, metadata, records):
+    data = {"meta": metadata, "runs": records}
+    temporary = out / "results.json.tmp"
+    temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(out / "results.json")
+    fields = ("task", "category", "model", "run", "status", "quality", "collection", "setup_seconds", "agent_seconds",
+              "model_seconds", "total_seconds", "input_tokens", "output_tokens", "cached_tokens", "reasoning_tokens",
+              "requests", "cost", "cost_source", "cleanup", "error", "missing_tools", "pending_actions")
+    with (out / "runs.csv").open("w", newline="", encoding="utf-8") as file:
+        writer = csv.DictWriter(file, fieldnames=fields)
+        writer.writeheader()
+        for row in records:
+            counts = row.get("usage", {})
+            writer.writerow({**{key: counts.get(key, row.get(key)) for key in fields},
+                             "model_seconds": counts.get("seconds"),
+                             "cleanup": json.dumps(row.get("cleanup", {})),
+                             "missing_tools": ", ".join(row["missing_tools"]),
+                             "pending_actions": ", ".join(row.get("pending_actions", []))})
+    (out / "summary.md").write_text(summary(metadata, records), encoding="utf-8")
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--backend", choices=("headless", "opencode"), default="headless")
+    parser.add_argument("--model", choices=MODELS, action="append", help="repeat to select both, the default")
+    parser.add_argument("--runs", type=int, default=1, help="repetitions per task and model")
+    parser.add_argument("--only", action="append", choices=[task.id for task in catalog.TASKS])
+    parser.add_argument("--list", action="store_true", help="list tasks without contacting services")
+    parser.add_argument("--timeout", type=int, default=300, help="agent timeout in seconds")
+    parser.add_argument("--out", type=Path, help="new directory for evaluation reports")
+    parser.add_argument("--jupyter", default="saved", help="saved JupyterLab or a URL using JUPYTER_TOKEN")
+    parser.add_argument("--headless-bin", help="path to the ChemAssistant headless binary")
+    parser.add_argument("--saved-chemotion", action="store_true", help="use the saved ELN instead of the local test config")
+    parser.add_argument("--ai-url", help="override KI-Toolbox API URL for headless mode")
+    parser.add_argument("--server-cache", action="store_true", help="allow the KI-Toolbox response cache in headless mode")
+    parser.add_argument("--keep", action="store_true", help="keep the test collections")
+    parser.add_argument("--no-transcripts", action="store_true")
+    parser.add_argument("--pricing", type=Path, help="JSON file of optional fallback prices per million tokens")
+    parser.add_argument("--opencode", default="opencode", help="OpenCode CLI path")
+    parser.add_argument("--opencode-config", type=Path,
+                        default=Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "opencode/opencode.json")
+    parser.add_argument("--opencode-provider", default="ki-toolbox")
+    parser.add_argument("--mcp", default="chemotion", help="name of the remote MCP entry in OpenCode")
+    parser.add_argument("--probe-mcp", action="store_true", help="show the remote MCP tools without ELN writes or model calls")
+    args = parser.parse_args(argv)
+    if args.runs < 1 or args.timeout < 1:
+        parser.error("--runs and --timeout must be positive")
+    args.model = tuple(dict.fromkeys(args.model or MODELS))
+    args.no_chemotion = False
+    args.verify_fixture = None
+    return args
+
+
+def mcp_requirements(task, tools):
+    required = set(task.capabilities)
+    if "create_sample" in required and "create_sample" not in tools and "create_samples" in tools:
+        required.remove("create_sample")
+        required.add("create_samples")
+    if task.id == "analysis-read-names" and "get_element" not in tools:
+        required.remove("get_element")
+        required.update(("list_elements", "get_analyses"))
+    return required
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    tasks = [task for task in catalog.TASKS if not args.only or task.id in args.only]
+    if args.list:
+        for task in tasks:
+            print(f"{task.category:15} {task.id}")
+        print(f"{len(tasks)} tasks")
+        return 0
+    tools = None
+    eln = None
+    try:
+        if args.backend == "opencode" or args.probe_mcp:
+            args.opencode_config = args.opencode_config.expanduser().resolve()
+            opencode_config, mcp = opencode.load_config(args.opencode_config, args.mcp)
+            tools = opencode.server_tools(mcp)
+            requirements = {task.id: mcp_requirements(task, tools) for task in tasks}
+            if args.probe_mcp:
+                print("\n".join(sorted(tools)))
+                print(f"{sum(required <= tools for required in requirements.values())}/{len(tasks)} tasks supported")
+                return 0
+            eln = opencode.native_eln(mcp, os.environ.get("CHEMOTION_EVAL_API_TOKEN"))
+            cli = shutil.which(args.opencode)
+            if not cli:
+                raise ValueError(f"OpenCode executable not found: {args.opencode}")
+            cli = str(Path(cli).resolve())
+            model_ids = opencode.model_ids(opencode_config, args.opencode_provider, args.model)
+            args.verify_fixture = lambda path, identifier: opencode.server_tools(mcp, fixture=(path, identifier))
+            needed = set().union(*requirements.values())
+            support = {"get_chemotion_guide", "server_info", "list_collections", "list_elements", "get_element",
+                       "search_samples", "search_reactions", "get_collection", "get_sample"}
+            permitted = tools & (needed | support)
+
+            def backend(model, prompt):
+                if eln is not None:
+                    prompt += " If the ELN requires approval, submit the requested change once and report that it is pending."
+                return opencode.run_opencode(cli, model_ids[model], prompt, args.timeout, opencode_config,
+                                             args.opencode_config, args.mcp, permitted)
+        currency, rates = currency_or_rates(args.pricing)
+    except (OSError, KeyError, ValueError, RuntimeError) as exc:
+        raise SystemExit(f"Evaluation configuration: {exc}") from None
+
+    runnable = tools is None or any(required <= tools for required in requirements.values())
+    fixtures = None
+    if runnable:
+        args.no_chemotion = eln is not None
+        config = base.build_config(args)
+        if eln is not None:
+            config = dataclasses.replace(config, **eln)
+        endpoint = args.ai_url or base.KI_TOOLBOX_URL
+        key = os.environ.get("KI_TOOLBOX_API_KEY") or (
+            config.ai_token if config.ai_url.rstrip("/") == endpoint.rstrip("/") else ""
+        )
+        config = dataclasses.replace(config, agent="api", ai_url=endpoint, ai_token=key)
+        if args.backend == "headless":
+            if not config.ai_token:
+                raise SystemExit("Set KI_TOOLBOX_API_KEY or save a KI-Toolbox token in ChemAssistant.")
+
+            def backend(model, prompt):
+                return native_run(config, program, model, prompt, args.timeout, args.server_cache)
+
+        program = base.headless_program(args.headless_bin)
+        try:
+            fixtures = Fixtures(config, program)
+            fixtures.call("ping", "")
+        except Exception as exc:
+            if fixtures is not None:
+                fixtures.close()
+            hint = (" Set CHEMOTION_EVAL_API_TOKEN to a REST API token for the same ELN and MCP account."
+                    if eln is not None and "Login to Chemotion failed" in str(exc) else "")
+            raise SystemExit(f"Cannot reach the fixture ELN through JupyterLab: {exc}{hint}") from None
+
+    now = dt.datetime.now(dt.timezone.utc)
+    out = args.out or base.ROOT / "evals" / "results" / f"chemotion-{args.backend}-{now:%Y%m%dT%H%M%S%fZ}"
+    try:
+        out.mkdir(parents=True, exist_ok=False)
+        records = []
+        metadata = {"models": args.model, "backend": args.backend, "started": now.isoformat(),
+                    "tasks": [task.id for task in tasks], "currency": currency, "rates": rates,
+                    "attempts": len(tasks) * len(args.model) * args.runs, "timeout": args.timeout,
+                    "catalog_sha256": hashlib.sha256(Path(catalog.__file__).read_bytes()).hexdigest(),
+                    "chemotion_api": fixtures.assistant.release if fixtures else None,
+                    "commit": base._git_commit(), "mcp_tools": sorted(tools) if tools is not None else None,
+                    "model_ids": model_ids if tools is not None else None,
+                    "server_cache_allowed": args.server_cache if tools is None else None}
+        print(f"{metadata['attempts']} planned attempts → {out}", flush=True)
+        for repeat in range(1, args.runs + 1):
+            for index, task in enumerate(tasks):
+                order = args.model if (repeat + index) % 2 else tuple(reversed(args.model))
+                missing = requirements[task.id] - tools if tools is not None else set()
+                for model in order:
+                    record = run_attempt(fixtures, task, model, repeat, backend, args, rates.get(model), missing)
+                    records.append(record)
+                    save_outputs(out, metadata, records)
+                    print(f"[{len(records)}/{metadata['attempts']}] {model} {task.id} → {record['status']}", flush=True)
+                    if record["status"] == "infrastructure_error" and args.verify_fixture is not None:
+                        # Keep a mismatch from causing another model call or a stream of identical mistakes.
+                        print(record["error"], flush=True)
+                        return 2
+    except KeyboardInterrupt:
+        print("Interrupted. Completed attempts were saved.")
+        return 130
+    finally:
+        if fixtures is not None:
+            fixtures.close()
+    print(f"Reports in {out}")
+    if not any(record["quality"] is not None for record in records):
+        return 2
+    return int(any(record["status"] not in ("pass", "unsupported")
+                   or (record.get("cleanup") or {}).get("removed") is False for record in records))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

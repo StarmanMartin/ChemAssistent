@@ -609,6 +609,10 @@ ignored. A mismatch the program cannot resolve is issued as a
 
 ### Evals
 
+The [Chemotion workflow benchmark](evals/README.md#chemotion-workflow-benchmark)
+compares the two KIT local model aliases on 56 ELN tasks through ChemAssistant
+headless or the configured OpenCode MCP.
+
 `evals/run_eval.py` (see `evals/README.md`) runs a set of tasks against one or more models
 through this wrapper and the headless program, against a Chemotion test instance and a
 JupyterLab, and writes `results.json`, `runs.csv` and `summary.md`:
