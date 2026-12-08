@@ -643,3 +643,108 @@ func PythonTooOld(tag, kernelPython, pipError string) string {
 		"`%%LOCALAPPDATA%%\\ChemAssistentGo\\chem-assistent-console.exe jupyter-container start`; needs Docker "+
 		"or Podman; it sets the JupyterLab URL and token in the settings).", tag, m[1], have, m[1])
 }
+
+// --- the MCP tool catalog (chemotion_api >= 402.1.0) ---------------------------
+
+// ErrNoCatalog: the release has no chemotion_api.mcp.catalog (before v402.1.0).
+var ErrNoCatalog = errors.New("this chemotion_api release has no MCP catalog")
+
+// ToolError is the catalog refusing a call: unknown tool or arguments that do not match the schema.
+type ToolError struct{ Msg string }
+
+func (e *ToolError) Error() string { return e.Msg }
+
+// MCPTool is one tool of the catalog (minimum and extended ones alike).
+type MCPTool struct {
+	Name, Description string
+	InputSchema       map[string]any
+	Effect            string // "read" | "write" | "destructive"
+	Extended          bool
+}
+
+// MCPTools lists every tool of the release's catalog, sorted by name. ErrNoCatalog when the release
+// has none. No login.
+func (r *Runtime) MCPTools(ctx context.Context) ([]MCPTool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var m map[string]any
+	_, err := r.retry(func() (err error) {
+		if err = r.prepare(ctx); err != nil {
+			return err
+		}
+		if err = r.define(ctx, "mcpcatalog.py"); err != nil {
+			return err
+		}
+		m, err = r.callMap(ctx, setupLimit, "_ca_mcp_tools")
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !isOK(m) {
+		return nil, catalogFailure(m)
+	}
+	raw, _ := json.Marshal(m["tools"])
+	var list []struct {
+		Name        string         `json:"name"`
+		Description string         `json:"description"`
+		InputSchema map[string]any `json:"input_schema"`
+		Effect      string         `json:"effect"`
+		Extended    bool           `json:"extended"`
+	}
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, fmt.Errorf("the kernel's tool list was not understood: %w", err)
+	}
+	tools := make([]MCPTool, len(list))
+	for i, t := range list {
+		tools[i] = MCPTool{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema, Effect: t.Effect, Extended: t.Extended}
+	}
+	return tools, nil
+}
+
+// MCPRender renders one tool call into Python source. extended says whether the extended tools are on
+// (an extended tool is unknown while they are off). A *ToolError for an unknown tool or invalid
+// arguments, ErrNoCatalog for a release without catalog. No login, nothing is executed.
+func (r *Runtime) MCPRender(ctx context.Context, name string, args map[string]any, extended bool) (string, error) {
+	payload, err := json.Marshal(map[string]any{"name": name, "arguments": args})
+	if err != nil {
+		return "", err
+	}
+	ext := 0
+	if extended {
+		ext = 1
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var m map[string]any
+	_, err = r.retry(func() (err error) {
+		if err = r.prepare(ctx); err != nil {
+			return err
+		}
+		if err = r.define(ctx, "mcpcatalog.py"); err != nil {
+			return err
+		}
+		m, err = r.callMap(ctx, helperLimit, "_ca_mcp_render", base64Std(payload), ext)
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	if !isOK(m) {
+		return "", catalogFailure(m)
+	}
+	return str(m, "source"), nil
+}
+
+func catalogFailure(m map[string]any) error {
+	if no, _ := m["no_catalog"].(bool); no {
+		return ErrNoCatalog
+	}
+	if te, _ := m["tool_error"].(bool); te {
+		return &ToolError{Msg: str(m, "error")}
+	}
+	if s := str(m, "error"); s != "" {
+		return errors.New(s)
+	}
+	return errors.New("the kernel's catalog answer was not understood")
+}

@@ -82,12 +82,12 @@ func jsonReply(v any) Reply {
 // "define:<file>" for a py/ file's source, or "".
 func fn(code string) string {
 	for _, name := range []string{"_ca_provision", "_ca_setup", "_ca_login", "_ca_run", "_ca_readonly",
-		"_ca_codecheck", "_ca_apiref"} {
+		"_ca_codecheck", "_ca_apiref", "_ca_mcp_tools", "_ca_mcp_render"} {
 		if strings.Contains(code, "_ca_last = "+name+"(") {
 			return name
 		}
 	}
-	for _, file := range []string{"preamble.py", "provision.py", "readonly.py", "codecheck.py", "apiref.py"} {
+	for _, file := range []string{"preamble.py", "provision.py", "readonly.py", "codecheck.py", "apiref.py", "mcpcatalog.py"} {
 		if code == PySource(file) {
 			return "define:" + file
 		}
