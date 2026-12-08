@@ -1,5 +1,6 @@
 """Regression tests for the Chemotion task catalog, rubric and usage adapters."""
 
+import csv
 import dataclasses
 import json
 
@@ -224,3 +225,96 @@ def test_attempt_executes_and_writes_usage_report(tmp_path):
     assert json.loads((tmp_path / "results.json").read_text())["runs"][0]["usage"]["cost"] == 0.0003
     assert "40 (1/1)" in (tmp_path / "summary.md").read_text(encoding="utf-8")
     assert "0.0003" in (tmp_path / "runs.csv").read_text(encoding="utf-8")
+
+
+def ctx(system, tools, user, assistant, tool_results, images=0):
+    return {"system": system, "tools": tools, "user": user, "assistant": assistant,
+            "tool_results": tool_results, "images": images}
+
+
+def test_context_breakdown_estimates_tokens_by_character_share():
+    requests = [
+        {"input_tokens": 1000, "context": ctx(300, 500, 100, 0, 100)},
+        {"input_tokens": 2000, "context": ctx(300, 500, 100, 200, 900)},
+        {"input_tokens": 50},  # no context: skipped
+    ]
+    result = runner.context_breakdown(requests)
+    assert result["context"] == {"system": 600, "tools": 1000, "user": 200, "assistant": 200, "tool_results": 1000}
+    # both requests have as many chars as input tokens, so tokens equal chars (request 1: 1000 chars, request 2: 2000)
+    assert result["context_tokens"] == {"system": 300 + 300, "tools": 500 + 500, "user": 100 + 100,
+                                        "assistant": 0 + 200, "tool_results": 100 + 900}
+    assert result["system_tools_tokens_first"] == 800
+
+
+def test_context_breakdown_scales_to_input_tokens():
+    result = runner.context_breakdown([{"input_tokens": 100, "context": ctx(10, 30, 10, 0, 0)}])
+    assert result["context_tokens"] == {"system": 20, "tools": 60, "user": 20, "assistant": 0, "tool_results": 0}
+    assert result["system_tools_tokens_first"] == 80
+
+
+def test_context_breakdown_missing_or_unusable_context():
+    assert runner.context_breakdown([]) is None
+    assert runner.context_breakdown([{"input_tokens": 5}, {"input_tokens": 6, "context": None}]) is None
+    # chars known but no input_tokens: characters are kept, estimates stay zero and first is unknown
+    result = runner.context_breakdown([{"context": ctx(1, 1, 1, 1, 1)}])
+    assert result["context"]["system"] == 1 and result["system_tools_tokens_first"] is None
+    assert sum(result["context_tokens"].values()) == 0
+
+
+def finished_attempt(requests, rates=None):
+    task = next(item for item in catalog.TASKS if item.id == "collection-create-one")
+
+    class Fixtures:
+        def call(self, operation, path, **values):
+            return {"create": 1, "seed": {"ids": {}, "state": {"collections": {"": 1}, "elements": {}}},
+                    "snapshot": {"collections": {"": 1, "Incoming": 2}, "elements": {}},
+                    "cleanup": {"removed": True}}[operation]
+
+    def backend(model, prompt):
+        return {"error": "", "answer": "Created", "requests": requests, "transcript": []}
+
+    args = runner.parse_args(["--no-transcripts"])
+    return runner.run_attempt(Fixtures(), task, runner.MODELS[0], 1, backend, args, rates, set())
+
+
+def test_attempt_records_context_only_when_present(tmp_path):
+    with_context = finished_attempt([{"input_tokens": 100, "output_tokens": 5, "context": ctx(10, 30, 10, 0, 0)}])
+    assert with_context["context_tokens"]["tools"] == 60
+    assert with_context["system_tools_tokens_first"] == 80
+    without = finished_attempt([{"input_tokens": 100, "output_tokens": 5}])
+    assert "context" not in without and "context_tokens" not in without
+
+    meta = {"backend": "headless", "models": [runner.MODELS[0]], "attempts": 2, "currency": None}
+    runner.save_outputs(tmp_path, meta, [with_context, without])
+    text = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert "Where input tokens go (estimated)" in text
+    assert "| alias.medium-local | All | 1 | 20 (20%) | 60 (60%) | 20 (20%) | 0 (0%) | 0 (0%) | 80 |" in text
+    rows = list(csv.DictReader((tmp_path / "runs.csv").open(encoding="utf-8")))
+    assert list(rows[0])[-5:] == ["ctx_system", "ctx_tools", "ctx_user", "ctx_assistant", "ctx_tool_results"]
+    assert [rows[0][k] for k in ("ctx_system", "ctx_tools", "ctx_user")] == ["20", "60", "20"]
+    assert rows[1]["ctx_system"] == ""
+
+    runner.save_outputs(tmp_path, meta, [without])
+    assert "Where input tokens go" not in (tmp_path / "summary.md").read_text(encoding="utf-8")
+
+
+def test_default_pricing_is_free_and_estimated(tmp_path):
+    currency, rates = runner.currency_or_rates(runner.DEFAULT_PRICING)
+    assert currency == "EUR"
+    assert set(rates) == set(runner.MODELS)
+    result = finished_attempt([{"input_tokens": 40, "output_tokens": 8}], rates[runner.MODELS[0]])
+    assert result["usage"]["cost"] == 0 and result["usage"]["cost_source"] == "estimated"
+    meta = {"backend": "headless", "models": [runner.MODELS[0]], "attempts": 1, "currency": currency}
+    runner.save_outputs(tmp_path, meta, [result])
+    row = next(line for line in (tmp_path / "summary.md").read_text(encoding="utf-8").splitlines()
+               if line.startswith("| alias.medium-local | All |"))
+    cells = [cell.strip() for cell in row.split("|")]
+    assert cells[11] == "0"  # estimated cost, not "—"
+    unpriced = finished_attempt([{"input_tokens": 40, "output_tokens": 8}])
+    assert unpriced["usage"]["cost"] is None and unpriced["usage"]["cost_source"] == "unavailable"
+
+
+def test_pricing_options():
+    assert runner.parse_args([]).pricing is None and not runner.parse_args([]).no_pricing
+    assert runner.parse_args(["--no-pricing"]).no_pricing
+    assert runner.parse_args(["--pricing", "x.json"]).pricing.name == "x.json"

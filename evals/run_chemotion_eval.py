@@ -27,6 +27,8 @@ else:
 
 
 MODELS = ("alias.medium-local", "alias.simple-local")
+DEFAULT_PRICING = Path(__file__).with_name("pricing-kit-local.json")
+CONTEXT_PARTS = ("system", "tools", "user", "assistant", "tool_results")
 # The notebook's general result formatter stringifies deeply nested values.
 # Transport fixture state as JSON text to preserve lists, tables, and file hashes.
 KERNEL_SOURCE = (Path(fixture.__file__).read_text(encoding="utf-8")
@@ -213,6 +215,40 @@ def usage(requests, rates=None):
     return totals | {"cost_source": source, "requests": len(requests)}
 
 
+def context_breakdown(requests):
+    """Per-part characters and estimated input tokens of an attempt, or None without a breakdown.
+
+    A request's input tokens are split by the share of each part's characters (the tokenizer is
+    unknown, so this is an estimate); requests without context or input_tokens are skipped."""
+    chars = dict.fromkeys(CONTEXT_PARTS, 0)
+    tokens = dict.fromkeys(CONTEXT_PARTS, 0.0)
+    first = None
+    found = False
+    for entry in requests:
+        context = entry.get("context")
+        if not isinstance(context, dict):
+            continue
+        counts = {part: context.get(part) for part in CONTEXT_PARTS}
+        if not all(isinstance(value, (int, float)) and not isinstance(value, bool) for value in counts.values()):
+            continue
+        found = True
+        for part, value in counts.items():
+            chars[part] += value
+        total = sum(counts.values())
+        input_tokens = entry.get("input_tokens")
+        if total <= 0 or not isinstance(input_tokens, (int, float)):
+            continue
+        share = {part: input_tokens * value / total for part, value in counts.items()}
+        for part, value in share.items():
+            tokens[part] += value
+        if first is None:
+            first = round(share["system"] + share["tools"])
+    if not found:
+        return None
+    return {"context": chars, "context_tokens": {part: round(value) for part, value in tokens.items()},
+            "system_tools_tokens_first": first}
+
+
 def run_attempt(fixtures, task, model, repeat, backend, args, rates, missing):
     record = {"task": task.id, "category": task.category, "model": model, "run": repeat, "status": "unsupported",
               "quality": None, "checks": [], "error": "", "missing_tools": sorted(missing)}
@@ -258,6 +294,9 @@ def run_attempt(fixtures, task, model, repeat, backend, args, rates, missing):
         record.update(response)
         record["usage"] = usage(requests, rates)
         record["requests"] = requests
+        breakdown = context_breakdown(requests)
+        if breakdown:
+            record.update(breakdown)
         if args.no_transcripts:
             record.pop("transcript", None)
 
@@ -326,6 +365,28 @@ def currency_or_rates(path):
     return currency, rates
 
 
+def context_table(meta, records):
+    """The "Where input tokens go" table; empty when no attempt has a breakdown."""
+    rows = []
+    for model in meta["models"]:
+        group = [r for r in records if r["model"] == model and r.get("context_tokens")]
+        if not group:
+            continue
+        medians = {part: statistics.median(r["context_tokens"][part] for r in group) for part in CONTEXT_PARTS}
+        total = sum(medians.values())
+        cells = [f"{medians[part]:,.0f} ({medians[part] / total:.0%})" if total else f"{medians[part]:,.0f}"
+                 for part in CONTEXT_PARTS]
+        first = [r["system_tools_tokens_first"] for r in group if r.get("system_tools_tokens_first") is not None]
+        fixed = f"{statistics.median(first):,.0f}" if first else "—"
+        rows.append(f"| {model} | All | {len(group)} | " + " | ".join(cells) + f" | {fixed} |")
+    if not rows:
+        return []
+    return ["", "## Where input tokens go (estimated)", "",
+            "Median per attempt, input tokens split by the characters of each part of every request (share of the total in parentheses).",
+            "", "| Model | Category | Attempts | System | Tools | User | Assistant | Tool results | System+tools, first request |",
+            "|---|---|---:|---:|---:|---:|---:|---:|---:|", *rows]
+
+
 def summary(meta, records):
     lines = ["# Chemotion evaluation", "", f"Backend **{meta['backend']}**. Planned attempts **{meta['attempts']}**.",
              "", "| Model | Category | Pass / graded | Mean quality | Unsupported | Infrastructure errors | "
@@ -357,6 +418,7 @@ def summary(meta, records):
                 f"{tokens('input_tokens')} | {tokens('output_tokens')} | {grouped_money('reported')} | "
                 f"{grouped_money('estimated')} | {cost_available}/{len(timed)} |"
             )
+    lines.extend(context_table(meta, records))
     pending = [r for r in records if r["status"] == "pending_approval"]
     if pending:
         lines.extend(["", "Awaiting Chemotion approval", ""])
@@ -379,7 +441,8 @@ def save_outputs(out, metadata, records):
     temporary.replace(out / "results.json")
     fields = ("task", "category", "model", "run", "status", "quality", "collection", "setup_seconds", "agent_seconds",
               "model_seconds", "total_seconds", "input_tokens", "output_tokens", "cached_tokens", "reasoning_tokens",
-              "requests", "cost", "cost_source", "cleanup", "error", "missing_tools", "pending_actions")
+              "requests", "cost", "cost_source", "cleanup", "error", "missing_tools", "pending_actions",
+              *(f"ctx_{part}" for part in CONTEXT_PARTS))
     with (out / "runs.csv").open("w", newline="", encoding="utf-8") as file:
         writer = csv.DictWriter(file, fieldnames=fields)
         writer.writeheader()
@@ -389,7 +452,8 @@ def save_outputs(out, metadata, records):
                              "model_seconds": counts.get("seconds"),
                              "cleanup": json.dumps(row.get("cleanup", {})),
                              "missing_tools": ", ".join(row["missing_tools"]),
-                             "pending_actions": ", ".join(row.get("pending_actions", []))})
+                             "pending_actions": ", ".join(row.get("pending_actions", [])),
+                             **{f"ctx_{part}": (row.get("context_tokens") or {}).get(part) for part in CONTEXT_PARTS}})
     (out / "summary.md").write_text(summary(metadata, records), encoding="utf-8")
 
 
@@ -409,7 +473,9 @@ def parse_args(argv=None):
     parser.add_argument("--server-cache", action="store_true", help="allow the KI-Toolbox response cache in headless mode")
     parser.add_argument("--keep", action="store_true", help="keep the test collections")
     parser.add_argument("--no-transcripts", action="store_true")
-    parser.add_argument("--pricing", type=Path, help="JSON file of optional fallback prices per million tokens")
+    parser.add_argument("--pricing", type=Path, help="JSON file of fallback prices per million tokens "
+                        "(default: evals/pricing-kit-local.json, KIT local aliases cost 0)")
+    parser.add_argument("--no-pricing", action="store_true", help="no price estimate: cost stays unavailable")
     parser.add_argument("--opencode", default="opencode", help="OpenCode CLI path")
     parser.add_argument("--opencode-config", type=Path,
                         default=Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "opencode/opencode.json")
@@ -473,7 +539,7 @@ def main(argv=None):
                     prompt += " If the ELN requires approval, submit the requested change once and report that it is pending."
                 return opencode.run_opencode(cli, model_ids[model], prompt, args.timeout, opencode_config,
                                              args.opencode_config, args.mcp, permitted)
-        currency, rates = currency_or_rates(args.pricing)
+        currency, rates = currency_or_rates(None if args.no_pricing else args.pricing or DEFAULT_PRICING)
     except (OSError, KeyError, ValueError, RuntimeError) as exc:
         raise SystemExit(f"Evaluation configuration: {exc}") from None
 

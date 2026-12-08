@@ -74,6 +74,15 @@ Reports are written under `evals/results/chemotion-<backend>-…` after each att
   reports agent wall time through the runner. Its JSON stream leaves model-only time blank.
 - `results.json` includes the checks, their evidence, per-request telemetry, transcripts and
   cleanup status. Use `--no-transcripts` to omit event and message histories.
+- Where the input tokens go: the headless program gives every request the character counts of its
+  parts (`context`: system prompt, tool definitions, user, assistant, tool results; images as a
+  count). Per attempt `results.json` has `context` (characters summed over the requests),
+  `context_tokens` (estimate: each request's `input_tokens` split by the share of each part's
+  characters, summed) and `system_tools_tokens_first` (the fixed system+tools overhead of the first
+  request). `summary.md` shows the medians per model in "Where input tokens go (estimated)", and
+  `runs.csv` the estimated tokens in `ctx_system` … `ctx_tool_results`. The split is an estimate
+  (one tokenizer rate for all parts). OpenCode runs and older programs report no `context`; the
+  table and columns are then empty or omitted.
 
 Quality is the fraction of task criteria met. A strict pass also requires checks such as keeping
 the identity of renamed or moved records and leaving unrelated fixtures intact. Read tasks check
@@ -83,11 +92,13 @@ Agent errors and timeouts receive zero quality. Use a dedicated test account bec
 backends can write to the ELN under that account's permissions.
 
 Costs are reported from available provider or OpenCode telemetry. An OpenCode zero may mean that
-the model has no configured price and is treated as unknown. Missing cost can be estimated with
-`--pricing path/to/rates.json` using verified per-million-token rates from your KIT plan. The file
-schema is `{"currency":"EUR","models":{"alias.medium-local":{"input_per_million":0,"output_per_million":0}}}`.
-The zeros illustrate the schema and should be replaced with actual rates, or left at zero when
-that is the verified price. Include the same fields for `alias.simple-local` if needed. Estimates
+the model has no configured price and is treated as unknown. Missing cost is estimated from
+per-million-token rates: by default [pricing-kit-local.json](pricing-kit-local.json), where the KIT
+local aliases `alias.medium-local` and `alias.simple-local` cost 0 (owner decision T42; the
+summary then shows an estimated cost of `0`, not `—`). `--pricing path/to/rates.json` replaces it
+with your own verified rates, `--no-pricing` leaves the cost unavailable. The file schema is
+`{"currency":"EUR","models":{"alias.medium-local":{"input_per_million":0,"output_per_million":0}}}`
+(an extra `note` key is ignored). Estimates
 use one input rate for all input tokens, including cached tokens. Reported costs and estimates
 have separate totals in the summary.
 
