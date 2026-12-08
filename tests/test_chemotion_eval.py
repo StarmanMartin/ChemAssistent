@@ -1,0 +1,337 @@
+"""Regression tests for the Chemotion task catalog, rubric and usage adapters."""
+
+import csv
+import dataclasses
+import json
+
+import pytest
+
+from evals import chemotion_opencode as opencode
+from evals import chemotion_tasks as catalog
+from evals import run_chemotion_eval as runner
+
+
+def task_spec(identifier):
+    task = next(task for task in catalog.TASKS if task.id == identifier)
+    return catalog.render(dataclasses.asdict(task), {"code": "TEST42", "collection": "/Sandbox"})
+
+
+def seed_state(task):
+    collections = {path: numeric_id for numeric_id, path in enumerate(["", *task["collections"]], start=1)}
+    ids = {key: f"{spec['kind']}:{index}" for index, (key, spec) in enumerate(task["elements"].items(), start=1)}
+    elements = {ids[key]: runner.expected_fields(spec) | {"id": index}
+                for index, (key, spec) in enumerate(task["elements"].items(), start=1)}
+    return {"ids": ids, "state": {"collections": collections, "elements": elements}}
+
+
+GOOD_READS = {
+    "collection-read-tree": "TEST42",
+    "sample-read-label": "TEST42",
+    "sample-read-location": "Fridge 7 / Shelf TEST42",
+    "sample-read-formula": "C₃H₆O",
+    "reaction-read-status": "Analyses Pending",
+    "reaction-read-observation": "Clear solution, TEST42.",
+    "reaction-read-completed": "Trial TEST42",
+    "plan-read-text": "TEST42",
+    "plan-read-table": "TEST42",
+    "analysis-read-names": "HPLC TEST42 and Mass check TEST42",
+    "analysis-read-description": "TEST42",
+    "analysis-read-file-name": "trace-TEST42.csv",
+    "analysis-chromatogram-peak": "12 mAU at 2 min",
+    "analysis-calibration": "Slope = 10.0, intercept = 5.0",
+    "analysis-replicate-stats": "Mean: 100. Sample SD: 4",
+    "analysis-qc-threshold": "QC-TEST42, 117",
+}
+
+
+@pytest.mark.parametrize("task", catalog.TASKS, ids=lambda task: task.id)
+def test_catalog_cases_grade_success_and_noop(task):
+    spec = task_spec(task.id)
+    seed = seed_state(spec)
+    runner.validate_seed(spec, seed)
+    before = seed["state"]
+    collections = {spec["moved_collections"].get(path, path): key for path, key in before["collections"].items()}
+    collections.update({path: 100 + i for i, path in enumerate(spec["new_collections"])})
+    elements = {}
+    for key, identifier in seed["ids"].items():
+        original = before["elements"][identifier]
+        changes = spec["edits"].get(key, {})
+        modified = runner.expected_fields({"kind": original["kind"], **changes}, previous=original)
+        if "path" not in changes:
+            modified["paths"] = [spec["moved_collections"].get(path, path) for path in original["paths"]]
+        elements[identifier] = modified
+    for i, new in enumerate(spec["new_elements"].values(), start=100):
+        elements[f"{new['kind']}:{i}"] = runner.expected_fields(new) | {"id": i}
+    correct = runner.rubric(spec, seed, {"collections": collections, "elements": elements}, GOOD_READS.get(task.id, "Done"))
+    assert any(item["primary"] for item in correct)
+    assert all(item["ok"] for item in correct), [item for item in correct if not item["ok"]]
+    noop = runner.rubric(spec, seed, before, "Done")
+    assert any(not item["ok"] for item in noop if item["primary"])
+
+
+def test_preserve_collection_and_element_identity():
+    spec = task_spec("collection-move-populated")
+    seed = seed_state(spec)
+    after = {"collections": {"": 1, "Intake": 2, "Archive": 4, "Archive/Batch": 40},
+             "elements": {"sample:99": before_sample(seed) | {"id": 99, "paths": ["Archive/Batch"]}}}
+    failed = [check["check"] for check in runner.rubric(spec, seed, after, "") if not check["ok"]]
+    assert "Collection identity at Archive/Batch" in failed
+    assert "s retained original identity and untouched fields" in failed
+    assert "No extra elements" in failed
+
+
+def before_sample(seed):
+    return seed["state"]["elements"]["sample:1"]
+
+
+def test_dataset_rename_checks_original_attachment():
+    spec = task_spec("analysis-rename-dataset")
+    seed = seed_state(spec)
+    expected = runner.expected_fields({"kind": "sample", **spec["edits"]["s"]})
+    data = expected["analyses"][0]["datasets"][0]
+    assert data["name"] == "Reviewed trace.csv"
+    assert data["files"][0][0] == "trace.csv"
+    data["files"][0][1] = "incorrect digest"
+    after = {"collections": {"": 1}, "elements": {"sample:1": before_sample(seed) | {"analyses": expected["analyses"]}}}
+    assert [item["check"] for item in runner.rubric(spec, seed, after, "") if not item["ok"]] == ["s analyses"]
+
+
+def test_opencode_event_usage_and_missing_cost():
+    stdout = "\n".join(map(json.dumps, [
+        {"type": "tool_use", "part": {"tool": "chemotion_get_element"}},
+        {"type": "text", "part": {"text": "Found it"}},
+        {"type": "step_finish", "part": {"cost": 0, "tokens": {
+            "input": 40, "output": 8, "reasoning": 2, "cache": {"read": 20, "write": 10}}}},
+    ]))
+    response = opencode.event_result(stdout)
+    assert response["answer"] == "Found it"
+    assert response["tool_calls"] == {"chemotion_get_element": 1}
+    totals = runner.usage(response["requests"])
+    assert (totals["input_tokens"], totals["output_tokens"], totals["cached_tokens"]) == (70, 10, 20)
+    assert totals["cost"] is None
+    rates = {"input_per_million": 2, "output_per_million": 4}
+    assert runner.usage(response["requests"], rates)["cost"] == pytest.approx(0.00018)
+    missing = runner.usage(response["requests"] + [{"cost": 0.1}], rates)
+    assert missing["input_tokens"] is None
+    assert missing["cost"] is None
+    assert runner.usage([{"cost": 0}])["cost_source"] == "reported"
+
+
+def test_opencode_model_id_mapping():
+    providers = {"ki-toolbox": {"models": {"medium-local": {"modelID": "alias.medium-local"},
+                                          "simple-local": {"modelID": "alias.simple-local"}}}}
+    models = opencode.model_ids({"providers": providers}, "ki-toolbox", runner.MODELS)
+    assert models == {"alias.medium-local": "ki-toolbox/medium-local",
+                      "alias.simple-local": "ki-toolbox/simple-local"}
+
+
+def test_opencode_pending_write_is_detected_from_mcp_output():
+    pending = {"status": "pending_approval", "action_id": 42}
+    event = {"type": "tool_use", "part": {"tool": "chemotion_create_collection",
+             "state": {"status": "completed", "output": json.dumps(pending),
+                       "metadata": {"content": [{"text": json.dumps(pending)}]}}}}
+    result = opencode.event_result(json.dumps(event))
+    assert result["pending_actions"] == ["42"]
+    assert opencode.event_result('{"type":"text","part":{"text":"Action 999 is pending"}}')["pending_actions"] == []
+
+
+def test_native_mcp_uses_its_own_eln_and_tool_names(monkeypatch):
+    monkeypatch.setenv("TEST_ELN_BEARER", "fixture-token")
+    connection = opencode.native_eln({"url": "https://eln.example.test/proxy/api/v1/mcp",
+                                     "headers": {"authorization": "Bearer {env:TEST_ELN_BEARER}"}})
+    assert connection["url"] == "https://eln.example.test/proxy"
+    assert connection["chemotion_token"] == "fixture-token"
+    assert opencode.native_eln({"url": "https://eln.example.test/api/v1/mcp"},
+                              api_token="rest-token")["chemotion_token"] == "rest-token"
+    assert opencode.native_eln({"url": "https://adapter.example.test/mcp"}) is None
+    available = {"create_collection", "create_samples", "list_collections", "list_elements", "get_analyses"}
+    tasks = {task.id: task for task in catalog.TASKS}
+    assert runner.mcp_requirements(tasks["sample-create-ethanol"], available) == {"create_samples"}
+    assert runner.mcp_requirements(tasks["analysis-read-names"], available) == {"list_elements", "get_analyses"}
+    assert opencode.fixture_visible({"own": [{"id": 5, "label": "Benchmark"}]}, "/Benchmark", 5)
+    assert not opencode.fixture_visible({"own": [{"id": 4, "label": "Benchmark"}]}, "/Benchmark", 5)
+
+
+def test_opencode_recovers_final_usage_from_session(monkeypatch):
+    def messages(_executable, _connection, path, _directory, _env):
+        assert path == "/api/session/ses_1/message?limit=200"
+        return {"data": [
+            {"type": "idle"},
+            {"type": "assistant", "tokens": {"input": 50, "output": 8, "reasoning": 2, "cache": {"read": 20}}},
+            {"type": "assistant", "tokens": {"input": 20, "output": 5}},
+            {"type": "user"},
+        ]}
+
+    monkeypatch.setattr(opencode, "api_json", messages)
+    usage = opencode.session_usage("opencode", ["--server", "local"], ".", {}, [{"sessionID": "ses_1"}])
+    assert [step["input_tokens"] for step in usage] == [20, 70]
+    assert [step["output_tokens"] for step in usage] == [5, 10]
+
+
+def test_only_supported_opencode_tasks_reach_fixtures():
+    record = runner.run_attempt(None, catalog.TASKS[0], runner.MODELS[0], 1, None, None, None, {"create_collection"})
+    assert record["status"] == "unsupported"
+    assert record["quality"] is None
+    assert record["missing_tools"] == ["create_collection"]
+
+
+def test_nested_fixture_result_round_trips_as_json():
+    state = {"elements": {"sample:1": {"analyses": [{"name": "HPLC", "datasets": []}]}}}
+    fixtures = runner.Fixtures.__new__(runner.Fixtures)
+
+    class Assistant:
+        def run_code(self, code, variables):
+            namespace = {"run_fixture": lambda *_: state, "instance": None, "variables": variables}
+            exec(code.splitlines()[-1], namespace)
+            return {"ok": True, "result": namespace["result"]}
+
+    fixtures.assistant = Assistant()
+    assert fixtures.call("snapshot", "/Sandbox") == state
+
+
+def test_attempt_executes_and_writes_usage_report(tmp_path):
+    task = next(item for item in catalog.TASKS if item.id == "collection-create-one")
+    called = []
+
+    class Fixtures:
+        def call(self, operation, path, **values):
+            called.append(operation)
+            assert path.startswith("/ChemAssistant Eval ")
+            if operation == "create":
+                return 1
+            assert values["collection_id"] == 1
+            if operation == "seed":
+                return {"ids": {}, "state": {"collections": {"": 1}, "elements": {}}}
+            if operation == "snapshot":
+                return {"collections": {"": 1, "Incoming": 2}, "elements": {}}
+            assert operation == "cleanup"
+            return {"removed": True}
+
+    def backend(model, prompt):
+        assert model == "alias.medium-local"
+        assert "/ChemAssistant Eval " in prompt and "Incoming" in prompt
+        return {"error": "", "answer": "Created", "requests": [
+            {"input_tokens": 40, "output_tokens": 8, "seconds": 1.2, "cost": 0.0003}
+        ], "transcript": [{"role": "assistant", "content": "Created"}]}
+
+    args = runner.parse_args(["--no-transcripts"])
+    result = runner.run_attempt(Fixtures(), task, runner.MODELS[0], 1, backend, args, None, set())
+    assert result["status"] == "pass"
+    assert result["quality"] == 1.0
+    assert called == ["create", "seed", "snapshot", "cleanup"]
+    assert "transcript" not in result
+    meta = {"backend": "headless", "models": [runner.MODELS[0]], "attempts": 1, "currency": None}
+    runner.save_outputs(tmp_path, meta, [result])
+    assert json.loads((tmp_path / "results.json").read_text())["runs"][0]["usage"]["cost"] == 0.0003
+    assert "40 (1/1)" in (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert "0.0003" in (tmp_path / "runs.csv").read_text(encoding="utf-8")
+
+
+def ctx(system, tools, user, assistant, tool_results, images=0):
+    return {"system": system, "tools": tools, "user": user, "assistant": assistant,
+            "tool_results": tool_results, "images": images}
+
+
+def test_context_breakdown_estimates_tokens_by_character_share():
+    requests = [
+        {"input_tokens": 1000, "context": ctx(300, 500, 100, 0, 100)},
+        {"input_tokens": 2000, "context": ctx(300, 500, 100, 200, 900)},
+        {"input_tokens": 50},  # no context: skipped
+    ]
+    result = runner.context_breakdown(requests)
+    assert result["context"] == {"system": 600, "tools": 1000, "user": 200, "assistant": 200, "tool_results": 1000}
+    # both requests have as many chars as input tokens, so tokens equal chars (request 1: 1000 chars, request 2: 2000)
+    assert result["context_tokens"] == {"system": 300 + 300, "tools": 500 + 500, "user": 100 + 100,
+                                        "assistant": 0 + 200, "tool_results": 100 + 900}
+    assert result["system_tools_tokens_first"] == 800
+
+
+def test_context_breakdown_scales_to_input_tokens():
+    result = runner.context_breakdown([{"input_tokens": 100, "context": ctx(10, 30, 10, 0, 0)}])
+    assert result["context_tokens"] == {"system": 20, "tools": 60, "user": 20, "assistant": 0, "tool_results": 0}
+    assert result["system_tools_tokens_first"] == 80
+
+
+def test_context_breakdown_missing_or_unusable_context():
+    assert runner.context_breakdown([]) is None
+    assert runner.context_breakdown([{"input_tokens": 5}, {"input_tokens": 6, "context": None}]) is None
+    # chars known but no input_tokens: characters are kept, estimates stay zero and first is unknown
+    result = runner.context_breakdown([{"context": ctx(1, 1, 1, 1, 1)}])
+    assert result["context"]["system"] == 1 and result["system_tools_tokens_first"] is None
+    assert sum(result["context_tokens"].values()) == 0
+
+
+def finished_attempt(requests, rates=None):
+    task = next(item for item in catalog.TASKS if item.id == "collection-create-one")
+
+    class Fixtures:
+        def call(self, operation, path, **values):
+            return {"create": 1, "seed": {"ids": {}, "state": {"collections": {"": 1}, "elements": {}}},
+                    "snapshot": {"collections": {"": 1, "Incoming": 2}, "elements": {}},
+                    "cleanup": {"removed": True}}[operation]
+
+    def backend(model, prompt):
+        return {"error": "", "answer": "Created", "requests": requests, "transcript": []}
+
+    args = runner.parse_args(["--no-transcripts"])
+    return runner.run_attempt(Fixtures(), task, runner.MODELS[0], 1, backend, args, rates, set())
+
+
+def test_attempt_records_context_only_when_present(tmp_path):
+    with_context = finished_attempt([{"input_tokens": 100, "output_tokens": 5, "context": ctx(10, 30, 10, 0, 0)}])
+    assert with_context["context_tokens"]["tools"] == 60
+    assert with_context["system_tools_tokens_first"] == 80
+    without = finished_attempt([{"input_tokens": 100, "output_tokens": 5}])
+    assert "context" not in without and "context_tokens" not in without
+
+    meta = {"backend": "headless", "models": [runner.MODELS[0]], "attempts": 2, "currency": None}
+    runner.save_outputs(tmp_path, meta, [with_context, without])
+    text = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert "Where input tokens go (estimated)" in text
+    assert "| alias.medium-local | All | 1 | 20 (20%) | 60 (60%) | 20 (20%) | 0 (0%) | 0 (0%) | 80 |" in text
+    rows = list(csv.DictReader((tmp_path / "runs.csv").open(encoding="utf-8")))
+    assert list(rows[0])[-5:] == ["ctx_system", "ctx_tools", "ctx_user", "ctx_assistant", "ctx_tool_results"]
+    assert [rows[0][k] for k in ("ctx_system", "ctx_tools", "ctx_user")] == ["20", "60", "20"]
+    assert rows[1]["ctx_system"] == ""
+
+    runner.save_outputs(tmp_path, meta, [without])
+    assert "Where input tokens go" not in (tmp_path / "summary.md").read_text(encoding="utf-8")
+
+
+def test_default_pricing_is_free_and_estimated(tmp_path):
+    currency, rates = runner.currency_or_rates(runner.DEFAULT_PRICING)
+    assert currency == "EUR"
+    assert set(rates) == set(runner.MODELS)
+    result = finished_attempt([{"input_tokens": 40, "output_tokens": 8}], rates[runner.MODELS[0]])
+    assert result["usage"]["cost"] == 0 and result["usage"]["cost_source"] == "estimated"
+    meta = {"backend": "headless", "models": [runner.MODELS[0]], "attempts": 1, "currency": currency}
+    runner.save_outputs(tmp_path, meta, [result])
+    row = next(line for line in (tmp_path / "summary.md").read_text(encoding="utf-8").splitlines()
+               if line.startswith("| alias.medium-local | All |"))
+    cells = [cell.strip() for cell in row.split("|")]
+    assert cells[11] == "0"  # estimated cost, not "—"
+    unpriced = finished_attempt([{"input_tokens": 40, "output_tokens": 8}])
+    assert unpriced["usage"]["cost"] is None and unpriced["usage"]["cost_source"] == "unavailable"
+
+
+def test_pricing_options():
+    assert runner.parse_args([]).pricing is None and not runner.parse_args([]).no_pricing
+    assert runner.parse_args(["--no-pricing"]).no_pricing
+    assert runner.parse_args(["--pricing", "x.json"]).pricing.name == "x.json"
+
+
+def test_fixture_plain_text_reads_deltas_that_are_not_dicts():
+    from evals import chemotion_fixture as fixture
+
+    class PropertyDict:  # chemotion_api's wrapper: has get(), is no dict, has no strip()
+        def __init__(self, data):
+            self.data = data
+
+        def get(self, key, default=None):
+            return self.data.get(key, default)
+
+    delta = PropertyDict({"ops": [PropertyDict({"insert": "Clear solution\n"}), PropertyDict({"insert": {"image": "x"}})]})
+    assert fixture.plain_text(delta) == "Clear solution"
+    assert fixture.plain_text({"ops": [{"insert": " Note "}]}) == "Note"
+    assert fixture.plain_text(PropertyDict({})) == ""
+    assert fixture.plain_text(None) == "" and fixture.plain_text(" x ") == "x"

@@ -1,0 +1,8 @@
+{
+  "currency": "EUR",
+  "models": {
+    "alias.medium-local": {"input_per_million": 0, "output_per_million": 0},
+    "alias.simple-local": {"input_per_million": 0, "output_per_million": 0}
+  },
+  "note": "KIT local aliases are free (owner decision T42)"
+}

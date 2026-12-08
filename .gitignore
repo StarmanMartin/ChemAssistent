@@ -18,3 +18,4 @@ dev/
 # Go binaries built in the module folder
 /go/chem-assistent
 /go/chem-assistent-headless
+/evals/.env

@@ -414,6 +414,7 @@ func (c *Client) Complete(ctx context.Context, req Request, onEvent func(kind st
 	}
 	result := &Result{Message: message, Usage: usage}
 	result.Entry = NewUsageEntry(req.Model, time.Since(started).Seconds(), usage)
+	result.Entry["context"] = ContextBreakdown(req)
 
 	if streamErr != nil && !IsStopped(streamErr) {
 		return nil, streamErr

@@ -1,5 +1,109 @@
 # Evals
 
+## Chemotion workflow benchmark
+
+[run_chemotion_eval.py](run_chemotion_eval.py) runs 56 synthetic ELN tasks against KIT KI-Toolbox's
+`alias.medium-local` and `alias.simple-local`. The catalog covers 12 collection tasks, 12 sample
+tasks, 11 reaction tasks, 10 research plan tasks and 11 analysis data tasks. It includes nested
+collection creation and moves, record creation and edits, research plan tables, dataset metadata,
+and calculations from CSV attachments stored in Chemotion.
+
+```sh
+# Inspect the catalog offline.
+python3 evals/run_chemotion_eval.py --list
+
+# Test both models on one write and one analysis task.
+python3 evals/run_chemotion_eval.py --only collection-rename --only analysis-chromatogram-peak
+
+# Run all 56 tasks with both models (112 attempts).
+python3 evals/run_chemotion_eval.py
+```
+
+The default headless backend uses the app's saved JupyterLab for Chemotion code. Set `--jupyter URL`
+and `JUPYTER_TOKEN` to select another kernel server. Give the KIT token through the app settings or
+`KI_TOOLBOX_API_KEY`. The runner builds the headless program with Go unless you set
+`--headless-bin` or `CHEMASSISTENT_HEADLESS`. It reads the local test ELN login from
+`CHEMOTION_TEST_CONFIG` or the sibling `chemotionapi/tests/config.json`. Use `--saved-chemotion`
+when the app is configured for a dedicated test ELN and user. This suite writes to that ELN.
+Each attempt gets a separate top-level evaluation collection and a fresh conversation. The runner
+cleans up known test records and empty collections after verification. Unexpected records are
+preserved for review and reported with the collection path. `--keep` retains all fixtures.
+Use `--runs 3` for repeated trials and `--model alias.medium-local` to run a single model.
+
+### OpenCode with the configured Chemotion MCP
+
+```sh
+# Discover supported tasks without modifying the ELN or calling a model.
+python3 evals/run_chemotion_eval.py --probe-mcp
+
+# Run supported tasks against a native Chemotion MCP configured for your test ELN.
+python3 evals/run_chemotion_eval.py --backend opencode
+```
+
+OpenCode mode was tested with OpenCode v2. It reads the enabled remote `chemotion` MCP and the `ki-toolbox` provider from
+`~/.config/opencode/opencode.json`. Use `--opencode-config`, `--mcp`, or
+`--opencode-provider` for different names or locations. It uses the two provider mappings
+that send the requested KIT aliases. If the provider references `KI_TOOLBOX_API_KEY`, export it
+before running. When the MCP URL ends in `/api/v1/mcp`, the verifier uses that same ELN. If the
+configured Bearer token is limited to MCP, set `CHEMOTION_EVAL_API_TOKEN` to a REST API token
+for the same ELN account. The model still uses the configured MCP token and its approval policy.
+For a separate MCP adapter, use `--saved-chemotion` when the saved ELN matches the adapter's
+target. Before the first model call, the MCP must see the fixture collection with the
+same ID as the verifier. The OpenCode process runs in an empty working directory with an MCP
+tool allowlist. The deterministic verifier still uses the ChemAssistant JupyterLab connection.
+
+The MCP's live tool list determines which tasks can run. Editions that expose reads plus
+`create_collection` and `create_sample` can run those workflows. Tasks that require extra tools
+for editing, moving, reaction and plan creation, or reading dataset files are recorded as
+`unsupported` when the required tools are absent. They are excluded from the quality comparison.
+Use the headless backend for all 56 workflows.
+
+When Chemotion holds a requested write for approval, the report includes its action ID and
+marks the attempt `pending_approval`. The test collection stays available for the proposed
+write. Pending attempts are excluded from graded results.
+
+### Measurements
+
+Reports are written under `evals/results/chemotion-<backend>-…` after each attempt. Use
+`--out PATH` for a new output directory.
+
+- `summary.md` compares strict pass rate, mean task quality, median agent latency, token totals,
+  costs and measurement coverage by model and category.
+- `runs.csv` records setup, agent and total wall time. It also records summed model request time
+  when the backend exposes it, input and output tokens, cost and per-attempt status. OpenCode
+  reports agent wall time through the runner. Its JSON stream leaves model-only time blank.
+- `results.json` includes the checks, their evidence, per-request telemetry, transcripts and
+  cleanup status. Use `--no-transcripts` to omit event and message histories.
+- Where the input tokens go: the headless program gives every request the character counts of its
+  parts (`context`: system prompt, tool definitions, user, assistant, tool results; images as a
+  count). Per attempt `results.json` has `context` (characters summed over the requests),
+  `context_tokens` (estimate: each request's `input_tokens` split by the share of each part's
+  characters, summed) and `system_tools_tokens_first` (the fixed system+tools overhead of the first
+  request). `summary.md` shows the medians per model in "Where input tokens go (estimated)", and
+  `runs.csv` the estimated tokens in `ctx_system` … `ctx_tool_results`. The split is an estimate
+  (one tokenizer rate for all parts). OpenCode runs and older programs report no `context`; the
+  table and columns are then empty or omitted.
+
+Quality is the fraction of task criteria met. A strict pass also requires checks such as keeping
+the identity of renamed or moved records and leaving unrelated fixtures intact. Read tasks check
+the returned answer. Write tasks reload the ELN, and dataset-preservation checks compare file
+hashes. Unsupported tasks and setup or verifier errors are reported outside the graded attempts.
+Agent errors and timeouts receive zero quality. Use a dedicated test account because both
+backends can write to the ELN under that account's permissions.
+
+Costs are reported from available provider or OpenCode telemetry. An OpenCode zero may mean that
+the model has no configured price and is treated as unknown. Missing cost is estimated from
+per-million-token rates: by default [pricing-kit-local.json](pricing-kit-local.json), where the KIT
+local aliases `alias.medium-local` and `alias.simple-local` cost 0 (owner decision T42; the
+summary then shows an estimated cost of `0`, not `—`). `--pricing path/to/rates.json` replaces it
+with your own verified rates, `--no-pricing` leaves the cost unavailable. The file schema is
+`{"currency":"EUR","models":{"alias.medium-local":{"input_per_million":0,"output_per_million":0}}}`
+(an extra `note` key is ignored). Estimates
+use one input rate for all input tokens, including cached tokens. Reported costs and estimates
+have separate totals in the summary.
+
+## General-purpose headless evals
+
 `run_eval.py` runs every task of a task file with one or more models, each
 task `--runs` times, through the headless Go program `chem-assistent-headless`
 (the app's agent, tools and system prompt, no window) via the `chemassistent`
