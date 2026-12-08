@@ -158,7 +158,8 @@ def main():
                 send({**reply, "error": json.loads(error)})
             else:
                 send({**reply, "result": {"version": "fake-0.0", "release": params.get("api_tag") or "v401.1.1",
-                                          "version_warning": os.environ.get("FAKE_HEADLESS_WARNING", "")}})
+                                          "version_warning": os.environ.get("FAKE_HEADLESS_WARNING", ""),
+                                          "chemotion_tools": None}})
         elif method == "new_conversation":
             ident = uuid.uuid4().hex
             exchange = os.path.join(started["exchange_dir"], ident) if started.get("exchange_dir") else ""

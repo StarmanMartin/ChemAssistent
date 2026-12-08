@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/StarmanMartin/ChemAssistent/go/internal/chemmcp"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/config"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/executor"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/fakeai"
@@ -148,6 +149,9 @@ type harness struct {
 	eln       string
 	tags      []string
 	runnerFn  func(r *fakeRunner)
+	// withCatalog: Install puts the catalog marker (docs/mcp/min_tools.json) into the workspace; catalog serves it.
+	withCatalog bool
+	catalog     *fakeCatalog
 }
 
 func newHarness(t *testing.T, turns ...fakeai.Turn) *harness {
@@ -171,6 +175,10 @@ func newHarness(t *testing.T, turns ...fakeai.Turn) *harness {
 			must(os.MkdirAll(filepath.Join(o.Workspace, "chemotionapi", "skills"), 0o755))
 			must(os.WriteFile(filepath.Join(o.Workspace, "CHEMOTION_API.md"), []byte("# API\n"), 0o644))
 			must(os.WriteFile(filepath.Join(o.Workspace, "chemotionapi.tag"), []byte(o.Tag+"\n"), 0o644))
+			if h.withCatalog {
+				must(os.MkdirAll(filepath.Join(o.Workspace, "chemotionapi", "docs", "mcp"), 0o755))
+				must(os.WriteFile(filepath.Join(o.Workspace, chemmcp.Marker), []byte("[]"), 0o644))
+			}
 			return true, "ok"
 		},
 		NewRunner: func(cfg config.Config, info executor.ConversationInfo, opts executor.Options) (Runner, error) {
@@ -183,6 +191,13 @@ func newHarness(t *testing.T, turns ...fakeai.Turn) *harness {
 			return r, nil
 		},
 		NewChecker: func(cfg config.Config) Checker { return nopChecker{} },
+		NewCatalog: func(cfg config.Config, tag string) chemmcp.Source {
+			if h.catalog == nil {
+				h.catalog = &fakeCatalog{}
+			}
+			h.catalog.tags = append(h.catalog.tags, tag)
+			return h.catalog
+		},
 	}
 	pr, pw := io.Pipe()
 	outR, outW := io.Pipe()
@@ -210,6 +225,25 @@ func must(err error) {
 		panic(err)
 	}
 }
+
+// fakeCatalog is a chemmcp.Source with 2 minimum tools and 1 extended one.
+type fakeCatalog struct {
+	tags   []string
+	lists  int
+	closed int
+}
+
+func (f *fakeCatalog) ListTools(ctx context.Context) ([]chemmcp.Tool, error) {
+	f.lists++
+	return []chemmcp.Tool{{Name: "get_sample", Effect: "read"}, {Name: "update_sample", Effect: "write"},
+		{Name: "admin_users", Effect: "destructive", Extended: true}}, nil
+}
+
+func (f *fakeCatalog) RenderTool(ctx context.Context, name string, args map[string]any, extended bool) (string, error) {
+	return "result = None\n", nil
+}
+
+func (f *fakeCatalog) Close(ctx context.Context) error { f.closed++; return nil }
 
 type nopChecker struct{}
 
