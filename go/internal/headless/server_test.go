@@ -223,6 +223,17 @@ func TestPromptWithApprovalRoundTrip(t *testing.T) {
 	if string(s["usage"]) == "null" {
 		t.Errorf("usage must be a list: %s", s["usage"])
 	}
+	var entries []map[string]any
+	_ = json.Unmarshal(s["usage"], &entries)
+	for _, e := range entries {
+		ctx, _ := e["context"].(map[string]any)
+		if ctx == nil || ctx["system"].(float64) <= 0 || ctx["tools"].(float64) <= 0 {
+			t.Errorf("usage entry without a context breakdown: %v", e)
+		}
+	}
+	if len(entries) == 0 {
+		t.Error("no usage entries")
+	}
 	// run request recorded
 	if rq := h.runners[0].requests; len(rq) != 1 || rq[0].Target != "chemotion" {
 		t.Fatalf("runner requests: %+v", rq)
