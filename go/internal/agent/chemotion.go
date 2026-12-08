@@ -60,8 +60,22 @@ func (a *Agent) chemotionToolDefs() []tools.Tool {
 
 // dispatchChemotion answers a chemotion_<tool> call; ok is false when name is not a visible tool.
 func (a *Agent) dispatchChemotion(ctx context.Context, name string, arguments map[string]any, raw string) (string, bool) {
-	cat := a.opts.Chemotion
-	if cat == nil || !strings.HasPrefix(name, tools.ChemotionPrefix) {
+	answer, ok := CallChemotion(ctx, a.opts.Chemotion, ExecutorFunc(a.execute), name, arguments, raw)
+	if !ok {
+		return "", false
+	}
+	if strings.HasPrefix(answer, "Error: ") {
+		return answer, true // a refused render: nothing ran
+	}
+	return a.noteRun(answer), true
+}
+
+// CallChemotion is one chemotion_<tool> call: render it with cat, then run the code through ex as an
+// execute_python call (target "chemotion", tool = name, the call on the context). ok is false when
+// name is not one of cat's visible tools. A render error is the answer "Error: …" and nothing runs.
+// The agent and the CLI bridge (mcp-bridge, through the app) both use it.
+func CallChemotion(ctx context.Context, cat ChemotionTools, ex Executor, name string, arguments map[string]any, raw string) (string, bool) {
+	if cat == nil || ex == nil || !strings.HasPrefix(name, tools.ChemotionPrefix) {
 		return "", false
 	}
 	short := strings.TrimPrefix(name, tools.ChemotionPrefix)
@@ -80,9 +94,11 @@ func (a *Agent) dispatchChemotion(ctx context.Context, name string, arguments ma
 	if err != nil {
 		return "Error: " + err.Error(), true
 	}
+	if raw == "" {
+		raw = "{}"
+	}
 	call := ChemotionCall{Name: short, Arguments: arguments, Raw: raw, Effect: tool.Effect}
-	answer := a.execute(WithChemotionCall(ctx, call), tools.ToolSummary(name, arguments), code, "chemotion", name)
-	return a.noteRun(answer), true
+	return ex.Execute(WithChemotionCall(ctx, call), tools.ToolSummary(name, arguments), code, "chemotion", name), true
 }
 
 // noteRun is the failed-run bookkeeping of execute_python and the chemotion_ tools: a failed run is
