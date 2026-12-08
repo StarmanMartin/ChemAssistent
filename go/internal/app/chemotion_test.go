@@ -272,7 +272,9 @@ func TestChemotionNotebookTrainingAndReplay(t *testing.T) {
 	}
 }
 
-func TestChemotionCatalogIsSharedAndClosedWithTheApp(t *testing.T) {
+// The catalog kernel is shared by every program on the JupyterLab: the App makes it once and never
+// shuts it down (closing it broke other programs' calls; G17 review finding, kept in G18).
+func TestChemotionCatalogIsSharedAndNotClosedWithTheApp(t *testing.T) {
 	e, cat := chemEnv(t)
 	made := 0
 	e.deps.NewCatalog = func(config.Config, string) CatalogHandle { made++; return cat }
@@ -282,7 +284,7 @@ func TestChemotionCatalogIsSharedAndClosedWithTheApp(t *testing.T) {
 		t.Fatalf("catalog made %d times", made)
 	}
 	e.app.Close(5_000_000_000)
-	if cat.closed != 1 {
+	if cat.closed != 0 {
 		t.Fatalf("closed %d", cat.closed)
 	}
 }

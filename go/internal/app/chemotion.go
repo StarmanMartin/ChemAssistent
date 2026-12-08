@@ -40,14 +40,9 @@ func (a *App) catalogFor(cfg config.Config, tag string) CatalogHandle {
 	if a.catalog != nil && a.catalogKey == key {
 		return a.catalog
 	}
-	if a.catalog != nil {
-		old := a.catalog
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			_ = old.Close(ctx)
-		}()
-	}
+	// The old catalog kernel is not closed: its notebook (chemotion-tools.ipynb) is shared by every
+	// program on the JupyterLab (headless runs, evals), and closing it would break their calls. It is
+	// only dropped here; JupyterLab's culling or the next user of the notebook takes care of it.
 	if a.deps.NewCatalog != nil {
 		a.catalog = a.deps.NewCatalog(cfg, tag)
 	} else {
@@ -66,15 +61,12 @@ func boolKey(b bool) string {
 	return "0"
 }
 
-// closeCatalog shuts the catalog kernel down (the app's end).
+// closeCatalog forgets the catalog at the app's end without shutting its kernel down (shared, see
+// catalogFor).
 func (a *App) closeCatalog(ctx context.Context) {
 	a.mu.Lock()
-	cat := a.catalog
 	a.catalog = nil
 	a.mu.Unlock()
-	if cat != nil {
-		_ = cat.Close(ctx)
-	}
 }
 
 // chemotionFor is the conversation's Chemotion tools; nil = skill mode.
