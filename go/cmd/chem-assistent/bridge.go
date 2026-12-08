@@ -178,14 +178,16 @@ func (b *bridge) appTools(ctx context.Context) []*sdk.Tool {
 	}
 	var data struct {
 		Tools []map[string]any `json:"tools"`
+		// G18: the conversation's chemotion_ tools (prefixed names, already MCP tool objects).
+		Chemotion []map[string]any `json:"chemotion_tools"`
 	}
 	if json.Unmarshal(answer, &data) != nil {
 		return nil
 	}
 	var list []*sdk.Tool
-	for _, item := range data.Tools {
+	for _, item := range append(append([]map[string]any{}, data.Tools...), data.Chemotion...) {
 		name, _ := item["name"].(string)
-		if !strings.HasPrefix(name, tools.MCPToolPrefix) {
+		if !strings.HasPrefix(name, tools.MCPToolPrefix) && !strings.HasPrefix(name, tools.ChemotionPrefix) {
 			continue
 		}
 		description, _ := item["description"].(string)
@@ -245,6 +247,8 @@ func (b *bridge) call(ctx context.Context, name string, raw json.RawMessage) *sd
 		return textResult(answer.Text, false)
 	case strings.Contains(name, "__"): // an MCP server's tool; built-in names have no "__"
 		return b.execute(ctx, tools.MCPToolCall(tools.MCPToolPrefix+name, string(raw), args))
+	case strings.HasPrefix(name, tools.ChemotionPrefix): // G18: the app renders it and shows the card
+		return b.execute(ctx, tools.Execution{Code: string(raw), Target: "chemotion", Tool: name})
 	case b.s.MCPAdmin && name == "list_mcp_servers":
 		answer, err := b.ask(ctx, ipc.Request{Type: ipc.TypeMCPList})
 		if err != nil {

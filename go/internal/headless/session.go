@@ -39,6 +39,35 @@ type session struct {
 	mu      sync.Mutex // guards checker and codeRun
 	checker Checker
 	codeRun *codeRunner
+
+	catMu    sync.Mutex // guards the catalog fields (listed once per session)
+	catDone  bool
+	catSrc   chemmcp.Source
+	catTools []chemmcp.Tool
+	catErr   error
+}
+
+// catalog is the release's MCP catalog (source and all tools), listed once per session; nil tools
+// when the release has none. The source is the shared catalog kernel: never closed per conversation.
+func (se *session) catalog(ctx context.Context) (chemmcp.Source, []chemmcp.Tool, error) {
+	se.catMu.Lock()
+	defer se.catMu.Unlock()
+	if se.catDone {
+		return se.catSrc, se.catTools, se.catErr
+	}
+	if !chemmcp.Available(se.workspace) {
+		se.catDone = true
+		return nil, nil, nil
+	}
+	src := se.deps.NewCatalog(se.cfg, se.tag)
+	lctx, cancel := context.WithTimeout(ctx, catalogLimit)
+	defer cancel()
+	tools, err := chemmcp.Tools(lctx, se.workspace, apiversions.InstalledTag(se.workspace), src)
+	if err != nil {
+		return nil, nil, err // not remembered: a later conversation tries again
+	}
+	se.catDone, se.catSrc, se.catTools = true, src, tools
+	return src, tools, nil
 }
 
 // realRunner is executor.Executor as a Runner.
