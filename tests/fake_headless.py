@@ -11,7 +11,8 @@ It speaks the protocol of dev/g8/design.md. Environment:
       subagents      [{id, index, task, state, answer, error}]: `subagent` events
                      (state running, then the given end state) before the calls
       calls          [{purpose, code, target, read_only, answer, subagent, tool, arguments,
-                      effect}]: tool/arguments/effect (G18, a chemotion_ tool call) go into the
+                      effect}]: tool/arguments/effect (G18, a chemotion_ tool call; G19: operation_via =
+                      the run_*_operation wrapper, `tool` then the operation) go into the
                      `approve` and `execution` events; each asks
                      the wrapper to approve (event `approve`), then sends an
                      `execution` event (ran = approved)
@@ -115,14 +116,14 @@ def handle_prompt(message):
         send({"event": "approve", "request": request, "conversation": params["conversation"],
               "purpose": call.get("purpose", ""), "code": call["code"], "target": call.get("target", "chemotion"),
               "read_only": bool(call.get("read_only")), "subagent": call.get("subagent"),
-              "tool": call.get("tool"), "arguments": call.get("arguments"), "effect": call.get("effect")})
+              "tool": call.get("tool"), "arguments": call.get("arguments"), "effect": call.get("effect"), "operation_via": call.get("operation_via")})
         ok = approvals[request].get(timeout=30)
         answer = (call.get("answer") or "Ran.") if ok else "Not run: code execution was not approved by the caller."
         send({"event": "execution", "conversation": params["conversation"], "target": call.get("target", "chemotion"),
               "purpose": call.get("purpose", ""), "code": call["code"],
               "seconds": round(time.monotonic() - started, 3), "ran": ok, "ok": ok, "answer": answer,
               "subagent": call.get("subagent"),
-              "tool": call.get("tool"), "arguments": call.get("arguments"), "effect": call.get("effect")})
+              "tool": call.get("tool"), "arguments": call.get("arguments"), "effect": call.get("effect"), "operation_via": call.get("operation_via")})
         conversation["messages"] += [
             {"role": "assistant", "content": None, "tool_calls": [{"id": f"c{number}", "type": "function", "function": {
                 "name": "execute_python", "arguments": json.dumps({"purpose": call.get("purpose", ""), "code": call["code"]})}}]},

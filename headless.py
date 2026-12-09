@@ -163,7 +163,8 @@ def _raise(error: dict):
 def _event_arguments(function: Callable, event: dict) -> dict:
     """The keyword arguments of an approval event that `function` takes by
     name (`target`, `read_only`, `subagent`, and for a
-    chemotion_ tool call `tool`, `arguments`, `effect`) or through **kwargs."""
+    chemotion_ tool call `tool`, `arguments`, `effect`, `operation_via`) or through
+    **kwargs."""
     try:
         parameters = inspect.signature(function).parameters
     except (TypeError, ValueError):
@@ -175,7 +176,10 @@ def _event_arguments(function: Callable, event: dict) -> dict:
               # G18: a chemotion_<tool> call: the tool's name (without prefix), its arguments (dict)
               # and its effect (read|write|destructive); None for plain execute_python
               "tool": event.get("tool") or None, "arguments": event.get("arguments"),
-              "effect": event.get("effect") or None}
+              "effect": event.get("effect") or None,
+              # G19: for run_read_operation/run_write_operation `tool` is the delegated operation and
+              # this is the wrapper's name (without prefix); None otherwise
+              "operation_via": event.get("operation_via") or None}
     return {name: value for name, value in values.items() if extra or name in parameters}
 
 
@@ -513,7 +517,9 @@ class Conversations:
         code, ...)` and `on_execution` may also take `tool=`, `arguments=` and
         `effect=` (as well as `target=`, `read_only=`, `subagent=`): for a
         chemotion_<tool> call the tool name (without prefix), its arguments
-        and "read"/"write"/"destructive"; None for plain execute_python."""
+        and "read"/"write"/"destructive"; None for plain execute_python.
+        For `run_read_operation`/`run_write_operation` `tool` is the
+        delegated operation and `operation_via=` the wrapper's name."""
         return Conversation(self._assistant, extra_body or {}, report_origin, on_execution,
                             subagents=subagents, on_subagent=on_subagent,
                             chemotion_tools=chemotion_tools, chemotion_extended_tools=chemotion_extended_tools)

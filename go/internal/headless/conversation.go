@@ -162,6 +162,7 @@ func (s *Server) newConversation(ctx context.Context, raw json.RawMessage) (any,
 	}
 	if chem != nil {
 		opts.Chemotion = chem // the agent derives the tool list and prompt flags from it
+		opts.HistoryTurns = executor.HistoryTurnsToolMode
 	}
 	toolMode := "skill"
 	if chem != nil {
@@ -236,10 +237,10 @@ func subagentField(ctx context.Context) any {
 
 // chemotionFields are the tool, arguments and effect members of approve and execution events: the
 // chemotion_ call on ctx (name without prefix), else all null.
-func chemotionFields(ctx context.Context) (name, args, effect any) {
+func chemotionFields(ctx context.Context) (name, args, effect, via any) {
 	call, ok := agent.ChemotionCallFrom(ctx)
 	if !ok {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	var a any
 	if call.Arguments != nil {
@@ -247,7 +248,10 @@ func chemotionFields(ctx context.Context) (name, args, effect any) {
 	} else {
 		a = map[string]any{}
 	}
-	return call.Name, a, call.Effect
+	if call.Operation != "" { // G19: run_*_operation: the operation is the tool, the wrapper is operation_via
+		return call.Operation, a, call.Effect, call.Name
+	}
+	return call.Name, a, call.Effect, nil
 }
 
 // cancel ends the running prompt (and rejects the code waiting for approval).
@@ -337,7 +341,7 @@ func toolCalls(m agent.Message) []any {
 // to the wrapper (the evals' list of executions).
 func (c *conversation) Execute(ctx context.Context, purpose, code, target, tool string) string {
 	started := time.Now()
-	toolName, toolArgs, effect := chemotionFields(ctx)
+	toolName, toolArgs, effect, via := chemotionFields(ctx)
 	req := executor.Request{Purpose: purpose, Code: code, Target: target, Tool: tool}
 	ran, ok := false, false
 	var answer string
@@ -358,7 +362,7 @@ func (c *conversation) Execute(ctx context.Context, purpose, code, target, tool 
 	}
 	c.srv.w.event("execution", map[string]any{"conversation": c.id, "target": target, "purpose": purpose, "code": code,
 		"seconds": time.Since(started).Seconds(), "ran": ran, "ok": ok, "answer": answer,
-		"subagent": subagentField(ctx), "tool": toolName, "arguments": toolArgs, "effect": effect})
+		"subagent": subagentField(ctx), "tool": toolName, "arguments": toolArgs, "effect": effect, "operation_via": via})
 	return answer
 }
 
@@ -370,7 +374,7 @@ func HeadlessAnswer(req executor.Request, res executor.Result) string {
 // approve sends the approve event and waits for the wrapper's answer, a cancel or the end of the input.
 func (c *conversation) approve(ctx context.Context, req executor.Request) bool {
 	s := c.srv
-	toolName, toolArgs, effect := chemotionFields(ctx)
+	toolName, toolArgs, effect, via := chemotionFields(ctx)
 	readOnly := false
 	// A chemotion_ tool the catalog marks as changing data is never read-only, whatever the heuristic says.
 	e, _ := effect.(string)
@@ -401,7 +405,7 @@ func (c *conversation) approve(ctx context.Context, req executor.Request) bool {
 	}()
 	s.w.event("approve", map[string]any{"request": id, "conversation": c.id, "purpose": req.Purpose, "code": req.Code,
 		"target": req.Target, "read_only": readOnly, "subagent": subagentField(ctx),
-		"tool": toolName, "arguments": toolArgs, "effect": effect})
+		"tool": toolName, "arguments": toolArgs, "effect": effect, "operation_via": via})
 	select {
 	case ok := <-answers:
 		return ok

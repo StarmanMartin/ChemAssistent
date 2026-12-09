@@ -401,11 +401,95 @@ def context_table(meta, records):
             "|---|---|---:|---:|---:|---:|---:|---:|---:|", *rows]
 
 
+def input_token_values(records):
+    return [r["usage"]["input_tokens"] for r in records
+            if "usage" in r and r["usage"].get("input_tokens") is not None]
+
+
+def median_input(records):
+    """Median input tokens of one attempt (a task run), "—" without usage."""
+    values = input_token_values(records)
+    return f"{statistics.median(values):,.0f}" if values else "—"
+
+
+def model_stats(records):
+    """Per model: pass rate over the graded attempts, median input tokens per attempt, median agent seconds."""
+    stats = {}
+    for model in dict.fromkeys(r["model"] for r in records):
+        group = [r for r in records if r["model"] == model]
+        graded = [r for r in group if r.get("quality") is not None]
+        tokens = input_token_values(group)
+        seconds = [r["agent_seconds"] for r in group if r.get("agent_seconds") is not None]
+        stats[model] = {
+            "attempts": len(group), "graded": len(graded),
+            "pass_rate": sum(r["status"] == "pass" for r in graded) / len(graded) if graded else None,
+            "median_input_tokens": statistics.median(tokens) if tokens else None,
+            "median_agent_seconds": statistics.median(seconds) if seconds else None}
+    return stats
+
+
+def load_results(path):
+    """The records of an earlier result folder (or its results.json)."""
+    path = Path(path)
+    file = path / "results.json" if path.is_dir() else path
+    return json.loads(file.read_text(encoding="utf-8"))["runs"]
+
+
+def relative(new, old, digits=1):
+    if new is None or old in (None, 0):
+        return "—"
+    return f"{(new - old) / old:+.{digits}%}"
+
+
+def compare_report(current, earlier):
+    """Markdown table: per model the pass rate, median input tokens and median agent seconds of every
+    earlier result folder and of the current records, and the current one's change against each.
+
+    `current` is (label, records), `earlier` a list of (label, records)."""
+    lines = ["| Model | Run | Attempts | Pass rate | Median input tokens | Median agent s | "
+             "Change in pass rate | Change in input tokens | Change in agent s |",
+             "|---|---|---:|---:|---:|---:|---:|---:|---:|"]
+
+    def cells(stat):
+        rate = f"{stat['pass_rate']:.1%}" if stat["pass_rate"] is not None else "—"
+        tokens = f"{stat['median_input_tokens']:,.0f}" if stat["median_input_tokens"] is not None else "—"
+        agent = f"{stat['median_agent_seconds']:.2f}" if stat["median_agent_seconds"] is not None else "—"
+        return rate, tokens, agent
+
+    new_stats = model_stats(current[1])
+    old_stats = [(label, model_stats(records)) for label, records in earlier]
+    models = list(dict.fromkeys([*new_stats, *(m for _, stats in old_stats for m in stats)]))
+    for model in models:
+        for label, stats in old_stats:
+            if model in stats:
+                rate, tokens, agent = cells(stats[model])
+                lines.append(f"| {model} | {label} | {stats[model]['attempts']} | {rate} | {tokens} | {agent} | | | |")
+        if model in new_stats:
+            new = new_stats[model]
+            rate, tokens, agent = cells(new)
+            lines.append(f"| {model} | **{current[0]}** | {new['attempts']} | {rate} | {tokens} | {agent} | | | |")
+            for label, stats in old_stats:
+                old = stats.get(model)
+                if old is None:
+                    continue
+                points = (f"{(new['pass_rate'] - old['pass_rate']) * 100:+.1f} points"
+                          if new["pass_rate"] is not None and old["pass_rate"] is not None else "—")
+                lines.append(f"| {model} | vs {label} | | | | | {points} | "
+                             f"{relative(new['median_input_tokens'], old['median_input_tokens'])} | "
+                             f"{relative(new['median_agent_seconds'], old['median_agent_seconds'])} |")
+    return "\n".join(lines)
+
+
+def print_comparison(label, records, folders):
+    earlier = [(Path(folder).name or str(folder), load_results(folder)) for folder in folders]
+    print("\n" + compare_report((label, records), earlier) + "\n", flush=True)
+
+
 def summary(meta, records):
     lines = ["# Chemotion evaluation", "", f"Backend **{meta['backend']}**. Planned attempts **{meta['attempts']}**.",
              "", "| Model | Category | Tools | Pass / graded | Mean quality | Unsupported | Infrastructure errors | "
-             "Median agent s | Input tokens | Output tokens | Reported cost | Estimated cost | Attempts with cost |",
-             "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+             "Median agent s | Input tokens | Median input tokens per task | Output tokens | Reported cost | Estimated cost | Attempts with cost |",
+             "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
 
     def tools_cell(group):
         modes = list(dict.fromkeys(r["tool_mode"] for r in group if r.get("tool_mode")))
@@ -436,7 +520,7 @@ def summary(meta, records):
                 f"| {model} | {category} | {tools_cell(group)} | {sum(r['status'] == 'pass' for r in graded)}/{len(graded)} | {quality} | "
                 f"{sum(r['status'] == 'unsupported' for r in group)} | "
                 f"{sum(r['status'] == 'infrastructure_error' for r in group)} | {latency} | "
-                f"{tokens('input_tokens')} | {tokens('output_tokens')} | {grouped_money('reported')} | "
+                f"{tokens('input_tokens')} | {median_input(group)} | {tokens('output_tokens')} | {grouped_money('reported')} | "
                 f"{grouped_money('estimated')} | {cost_available}/{len(timed)} |"
             )
     lines.extend(context_table(meta, records))
@@ -506,10 +590,17 @@ def parse_args(argv=None):
                         default=Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "opencode/opencode.json")
     parser.add_argument("--opencode-provider", default="ki-toolbox")
     parser.add_argument("--mcp", default="chemotion", help="name of the remote MCP entry in OpenCode")
+    parser.add_argument("--compare", type=Path, action="append", metavar="DIR",
+                        help="earlier result folder (repeat for more): print per model the pass rate, median input "
+                             "tokens and median agent seconds against this run when it ends")
+    parser.add_argument("--results", type=Path, metavar="DIR",
+                        help="with --compare: compare this existing result folder, run nothing")
     parser.add_argument("--probe-mcp", action="store_true", help="show the remote MCP tools without ELN writes or model calls")
     args = parser.parse_args(argv)
     if args.runs < 1 or args.timeout < 1:
         parser.error("--runs and --timeout must be positive")
+    if args.results and not args.compare:
+        parser.error("--results needs --compare")
     args.model = tuple(dict.fromkeys(args.model or MODELS))
     args.no_chemotion = False
     args.verify_fixture = None
@@ -535,6 +626,9 @@ def output_name(args):
 def main(argv=None):
     args = parse_args(argv)
     tasks = [task for task in catalog.TASKS if not args.only or task.id in args.only]
+    if args.results:
+        print_comparison(args.results.name, load_results(args.results), args.compare)
+        return 0
     if args.list:
         for task in tasks:
             print(f"{task.category:15} {task.id}")
@@ -638,6 +732,8 @@ def main(argv=None):
         if fixtures is not None:
             fixtures.close()
     print(f"Reports in {out}")
+    if args.compare:
+        print_comparison(out.name, records, args.compare)
     if not any(record["quality"] is not None for record in records):
         return 2
     return int(any(record["status"] not in ("pass", "unsupported")
