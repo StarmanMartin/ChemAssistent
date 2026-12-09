@@ -248,7 +248,11 @@ func (b *bridge) call(ctx context.Context, name string, raw json.RawMessage) *sd
 	case strings.Contains(name, "__"): // an MCP server's tool; built-in names have no "__"
 		return b.execute(ctx, tools.MCPToolCall(tools.MCPToolPrefix+name, string(raw), args))
 	case strings.HasPrefix(name, tools.ChemotionPrefix): // G18: the app renders it and shows the card
-		return b.execute(ctx, tools.Execution{Code: string(raw), Target: "chemotion", Tool: name})
+		result := b.execute(ctx, tools.Execution{Code: string(raw), Target: "chemotion", Tool: name})
+		if text, ok := result.Content[0].(*sdk.TextContent); ok && strings.HasPrefix(text.Text, "Error: ") {
+			result.IsError = true // a refused render (unknown tool, invalid arguments): nothing ran
+		}
+		return result
 	case b.s.MCPAdmin && name == "list_mcp_servers":
 		answer, err := b.ask(ctx, ipc.Request{Type: ipc.TypeMCPList})
 		if err != nil {

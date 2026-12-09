@@ -109,7 +109,7 @@ func (s *Server) chemotionMode(ctx context.Context, sess *session, p newConversa
 // MaxSubagents is how many subagents run at once in a headless conversation.
 const MaxSubagents = 3
 
-func (s *Server) newConversation(raw json.RawMessage) (any, *failure) {
+func (s *Server) newConversation(ctx context.Context, raw json.RawMessage) (any, *failure) {
 	sess, f := s.session()
 	if f != nil {
 		return nil, f
@@ -124,7 +124,7 @@ func (s *Server) newConversation(raw json.RawMessage) (any, *failure) {
 	if stopped {
 		return nil, fail(KindProtocol, "the program is shutting down")
 	}
-	chem, f := s.chemotionMode(context.Background(), sess, p)
+	chem, f := s.chemotionMode(ctx, sess, p)
 	if f != nil {
 		return nil, f
 	}
@@ -372,7 +372,10 @@ func (c *conversation) approve(ctx context.Context, req executor.Request) bool {
 	s := c.srv
 	toolName, toolArgs, effect := chemotionFields(ctx)
 	readOnly := false
-	if req.Target == executor.TargetChemotion || req.Target == executor.TargetJupyter {
+	// A chemotion_ tool the catalog marks as changing data is never read-only, whatever the heuristic says.
+	e, _ := effect.(string)
+	changes := e == chemmcp.EffectWrite || e == chemmcp.EffectDestructive
+	if !changes && (req.Target == executor.TargetChemotion || req.Target == executor.TargetJupyter) {
 		rctx, cancel := context.WithTimeout(ctx, readOnlyTimeout)
 		ro, _, err := c.runner.ReadOnly(rctx, req.Code)
 		cancel()

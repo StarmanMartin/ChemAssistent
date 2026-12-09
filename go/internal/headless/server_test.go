@@ -781,6 +781,8 @@ func TestChemotionMCPConversation(t *testing.T) {
 		fakeai.Turn{ToolCalls: []fakeai.Call{{Name: "chemotion_admin_users", Arguments: map[string]any{}}}},
 		fakeai.Turn{Content: "done"})
 	h.withCatalog = true
+	// the heuristic would call the rendered code read-only; the catalog's "write" effect wins
+	h.runnerFn = func(r *fakeRunner) { r.readOnly = func(string) (bool, error) { return true, nil } }
 	h.mustOK(h.start(nil, nil))
 	r := h.mustOK(h.newChemConversation(map[string]any{"chemotion_tools": "mcp"}))
 	if strOf(r["chemotion_tools"]) != "mcp" {
@@ -801,7 +803,7 @@ func TestChemotionMCPConversation(t *testing.T) {
 	var args map[string]any
 	ap.into("arguments", &args)
 	if ap.str("tool") != "update_sample" || ap.str("effect") != "write" || args["id"] != float64(5) ||
-		ap.str("target") != "chemotion" || ap.str("code") != "result = None\n" {
+		ap.str("target") != "chemotion" || ap.str("code") != "result = None\n" || ap.boolean("read_only") {
 		t.Fatalf("approve: %v", ap.raw)
 	}
 	ex := h.eventsOf("execution")

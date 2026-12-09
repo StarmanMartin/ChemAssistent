@@ -334,7 +334,7 @@ func (s *Server) dispatch(ctx context.Context, r request) (any, *failure) {
 	case "start":
 		return s.start(ctx, r.Params)
 	case "new_conversation":
-		return s.newConversation(r.Params)
+		return s.newConversation(ctx, r.Params)
 	case "prompt":
 		return s.prompt(r.Params)
 	case "state":

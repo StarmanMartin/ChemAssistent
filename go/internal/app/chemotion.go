@@ -22,6 +22,15 @@ import (
 // install the release on the server).
 var ChemotionListTimeout = 2 * time.Minute
 
+// ChemotionWait is how long making a conversation (on the UI thread) waits for the catalog's listing;
+// a listing that takes longer goes on in the background and that conversation uses the skill. The
+// cache file (chemmcp.Tools) makes later listings instant.
+var ChemotionWait = 2 * time.Second
+
+// ChemotionRetry is how long a failed listing is remembered, so a broken catalog is not listed again
+// for every new tab.
+var ChemotionRetry = 5 * time.Minute
+
 // CatalogHandle is the App's catalog kernel (*executor.Catalog).
 type CatalogHandle interface {
 	Source() chemmcp.Source
@@ -51,6 +60,9 @@ func (a *App) catalogFor(cfg config.Config, tag string) CatalogHandle {
 			kernel.Options{Tag: tag, RestartWait: wait})
 	}
 	a.catalogKey = key
+	a.catalogFailed = time.Time{}
+	a.catalogListing = nil
+	a.catalogTools = nil
 	return a.catalog
 }
 
@@ -76,11 +88,8 @@ func (a *App) chemotionFor(cfg config.Config, hasRunner bool) agent.ChemotionToo
 	}
 	tag := a.installedTag()
 	src := a.catalogFor(cfg, tag).Source()
-	ctx, cancel := context.WithTimeout(a.ctx, ChemotionListTimeout)
-	defer cancel()
-	all, err := chemmcp.Tools(ctx, a.deps.Workspace, tag, src)
-	if err != nil {
-		a.log.Warn("Could not list the Chemotion tools; this conversation uses the skill", "error", err)
+	all := a.listCatalog(tag, src)
+	if all == nil {
 		return nil
 	}
 	visible := chemmcp.Visible(all, cfg.ChemotionExtendedTools)
@@ -107,3 +116,54 @@ func (c *chemotionCatalog) Render(ctx context.Context, name string, args map[str
 
 // Chemotion is the conversation's chemotion_ tools; nil in skill mode.
 func (c *Conversation) Chemotion() agent.ChemotionTools { return c.chem }
+
+// listCatalog is the catalog's tools, nil while they are not known: it starts the listing in the
+// background (one at a time, bounded by ChemotionListTimeout, a failure remembered for ChemotionRetry)
+// and waits at most ChemotionWait for it, so a slow or hanging catalog kernel never blocks the UI.
+func (a *App) listCatalog(tag string, src chemmcp.Source) []chemmcp.Tool {
+	a.mu.Lock()
+	if a.catalogTools != nil {
+		tools := a.catalogTools
+		a.mu.Unlock()
+		return tools
+	}
+	if !a.catalogFailed.IsZero() && time.Since(a.catalogFailed) < ChemotionRetry {
+		a.mu.Unlock()
+		return nil // skill mode until ChemotionRetry has passed
+	}
+	done := a.catalogListing
+	if done == nil {
+		done = make(chan struct{})
+		a.catalogListing = done
+		key := a.catalogKey
+		go func() {
+			defer close(done)
+			ctx, cancel := context.WithTimeout(a.ctx, ChemotionListTimeout)
+			defer cancel()
+			tools, err := chemmcp.Tools(ctx, a.deps.Workspace, tag, src)
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			if a.catalogKey != key {
+				return // the settings or the release changed meanwhile
+			}
+			a.catalogListing = nil
+			if err != nil {
+				a.catalogFailed = time.Now()
+				a.log.Warn("Could not list the Chemotion tools; conversations use the skill", "error", err)
+				return
+			}
+			a.catalogFailed = time.Time{}
+			a.catalogTools = tools
+		}()
+	}
+	a.mu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(ChemotionWait):
+		a.log.Info("The Chemotion tools are still being listed; this conversation uses the skill")
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.catalogTools
+}

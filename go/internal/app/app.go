@@ -12,6 +12,7 @@ import (
 
 	"github.com/StarmanMartin/ChemAssistent/go/internal/agent"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/apiversions"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/chemmcp"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/config"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/executor"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/history"
@@ -140,7 +141,13 @@ type App struct {
 	checkerKey string
 	catalog    CatalogHandle // G18: the Chemotion tool catalog (chemotion.go)
 	catalogKey string
-	tagsClient *apiversions.Client
+	// catalogFailed: when the catalog of catalogKey last failed to list (zero = not failed); see
+	// ChemotionRetry.
+	catalogFailed time.Time
+	// catalogListing: the running listing of catalogKey's tools (nil = none); catalogTools its result.
+	catalogListing chan struct{}
+	catalogTools   []chemmcp.Tool
+	tagsClient     *apiversions.Client
 	// the model list: nil models = loading or failed
 	models      []string
 	modelsErr   string

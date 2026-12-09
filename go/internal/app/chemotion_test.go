@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/StarmanMartin/ChemAssistent/go/internal/agent"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/chemmcp"
@@ -21,6 +22,7 @@ import (
 
 // fakeCatalog is the App's catalog kernel: a fixed list, renders to a comment line + code.
 type fakeCatalog struct {
+	gate    chan struct{} // when set, ListTools waits for it (a slow catalog kernel)
 	mu      sync.Mutex
 	listed  int
 	closed  int
@@ -37,6 +39,9 @@ func (f *fakeCatalog) Close(context.Context) error {
 	return nil
 }
 func (f *fakeCatalog) ListTools(context.Context) ([]chemmcp.Tool, error) {
+	if f.gate != nil {
+		<-f.gate
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.listed++
@@ -235,6 +240,26 @@ func TestChemotionSkillModeIsUnchanged(t *testing.T) {
 	}
 }
 
+func TestChemotionFailedListingIsRemembered(t *testing.T) {
+	e, cat := chemEnv(t, fakeai.Turn{Content: "Hi."})
+	cat.listErr = errors.New("kernel down")
+	if conv := e.start(StartOptions{Text: "Hello"}); conv.Chemotion() != nil {
+		t.Fatal("Chemotion() must be nil after a failed listing")
+	}
+	// The next conversation does not wait for the broken catalog again (the UI thread lists).
+	if e.app.chemotionFor(e.cfg, true) != nil || cat.listed != 1 {
+		t.Fatalf("listed %d times, want 1", cat.listed)
+	}
+	// After ChemotionRetry it is tried again.
+	old := ChemotionRetry
+	ChemotionRetry = 0
+	t.Cleanup(func() { ChemotionRetry = old })
+	cat.listErr = nil
+	if e.app.chemotionFor(e.cfg, true) == nil || cat.listed != 2 {
+		t.Fatalf("listed %d times after the retry time, want 2", cat.listed)
+	}
+}
+
 func TestChemotionNotebookTrainingAndReplay(t *testing.T) {
 	e, _ := chemEnv(t, chemCall("chemotion_create_collection", map[string]any{"name": "X"}), fakeai.Turn{Content: "Done."})
 	e.cfg.TrainingData = true
@@ -306,7 +331,8 @@ func TestDecideAutoByModeAndEffect(t *testing.T) {
 		{"off", "destructive", true, "", ""},
 		{"readonly", "read", true, AutoReadOnly, ""},
 		{"readonly", "read", false, "", "writes"},
-		{"readonly", "write", false, "", "writes"},
+		{"readonly", "write", false, "", WriteReason},
+		{"readonly", "write", true, "", WriteReason}, // the catalog's effect wins over the heuristic
 		{"readonly", "destructive", true, "", DestructiveReason},
 		{"always", "read", true, AutoAlways, ""},
 		{"always", "write", false, AutoAlways, ""},
@@ -324,5 +350,32 @@ func TestDecideAutoByModeAndEffect(t *testing.T) {
 	}
 	if auto, _ := DecideAuto(call("destructive"), "always", executor.TargetJupyter, "c", false, nil); auto != AutoAlways {
 		t.Error("the effect only counts for Chemotion code")
+	}
+}
+
+// A slow catalog listing never blocks making a conversation (the UI thread) longer than ChemotionWait:
+// that conversation uses the skill, the listing goes on in the background, later ones get the tools.
+func TestChemotionSlowListingDoesNotBlock(t *testing.T) {
+	e, cat := chemEnv(t)
+	cat.gate = make(chan struct{})
+	old := ChemotionWait
+	ChemotionWait = 50 * time.Millisecond
+	t.Cleanup(func() { ChemotionWait = old })
+	start := time.Now()
+	if conv := e.start(StartOptions{Empty: true}); conv.Chemotion() != nil {
+		t.Fatal("tools offered before the listing finished")
+	}
+	if e.app.chemotionFor(e.cfg, true) != nil || time.Since(start) > 5*time.Second {
+		t.Fatal("second conversation blocked or got tools early")
+	}
+	close(cat.gate)
+	ChemotionWait = 10 * time.Second
+	if e.app.chemotionFor(e.cfg, true) == nil {
+		t.Fatal("no tools after the listing finished")
+	}
+	cat.mu.Lock()
+	defer cat.mu.Unlock()
+	if cat.listed != 1 {
+		t.Fatalf("listed %d times, want 1 (one listing at a time)", cat.listed)
 	}
 }

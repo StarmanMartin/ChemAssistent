@@ -427,6 +427,9 @@ func (c *Card) Finished() bool {
 // DestructiveReason is why a destructive chemotion_ tool call is not run automatically (T44).
 const DestructiveReason = "deletions and transfers are always confirmed"
 
+// WriteReason is why a chemotion_ tool that changes data is not run automatically in read-only mode.
+const WriteReason = "this Chemotion tool changes data"
+
 // ReadOnlyFunc says whether code only reads (executor.Checker); an error means "not read-only".
 type ReadOnlyFunc func(ctx context.Context, code string) (bool, string, error)
 
@@ -444,6 +447,9 @@ func DecideAuto(ctx context.Context, mode, target, code string, mcpReadOnly bool
 		if mode != "off" {
 			reason = DestructiveReason
 		}
+	case effect == chemmcp.EffectWrite && mode == "readonly":
+		// The catalog says the tool changes data: the read-only heuristic must not overrule it.
+		reason = WriteReason
 	case target == executor.TargetMCPAdd || target == executor.TargetMCPRemove:
 		if mode != "off" {
 			reason = "MCP servers are only added or removed with your confirmation"
