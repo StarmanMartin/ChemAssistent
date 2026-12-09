@@ -310,7 +310,7 @@ def test_default_pricing_is_free_and_estimated(tmp_path):
     row = next(line for line in (tmp_path / "summary.md").read_text(encoding="utf-8").splitlines()
                if line.startswith("| alias.medium-local | All |"))
     cells = [cell.strip() for cell in row.split("|")]
-    assert cells[12] == "0"  # estimated cost, not "—"
+    assert cells[13] == "0"  # estimated cost, not "—" (index 13 since the median-input-tokens column)
     unpriced = finished_attempt([{"input_tokens": 40, "output_tokens": 8}])
     assert unpriced["usage"]["cost"] is None and unpriced["usage"]["cost_source"] == "unavailable"
 
@@ -407,3 +407,46 @@ def test_summary_has_the_tools_column(tmp_path):
     assert "| mcp · 3 |" in rows[0]
     assert json.loads((tmp_path / "results.json").read_text())["meta"]["tools"] == "auto"
     assert "mcp,3" in (tmp_path / "runs.csv").read_text(encoding="utf-8")
+
+
+def _record(model, status, tokens, seconds, quality=None):
+    return {"task": "t", "category": "c", "model": model, "run": 1, "status": status,
+            "quality": (1.0 if status == "pass" else 0.0) if quality is None else quality,
+            "missing_tools": [], "agent_seconds": seconds,
+            "usage": {"input_tokens": tokens, "cost": None, "cost_source": None}}
+
+
+def test_summary_has_median_input_tokens_per_task(tmp_path):
+    records = [_record("m", "pass", 1000, 1.0), _record("m", "pass", 3000, 2.0), _record("m", "fail", 200000, 3.0)]
+    meta = {"backend": "headless", "models": ["m"], "attempts": 3, "currency": None, "tools": "auto"}
+    text = runner.summary(meta, records)
+    assert "Median input tokens per task" in text
+    row = next(line for line in text.splitlines() if line.startswith("| m | All |"))
+    assert "| 3,000 |" in row
+
+
+def test_model_stats_and_compare_report():
+    old = [_record("m", "pass", 500000, 10.0), _record("m", "fail", 540000, 12.0)]
+    new = [_record("m", "pass", 100000, 5.0), _record("m", "pass", 120000, 7.0)]
+    stats = runner.model_stats(old)["m"]
+    assert (stats["pass_rate"], stats["median_input_tokens"], stats["median_agent_seconds"]) == (0.5, 520000, 11.0)
+    report = runner.compare_report(("new", new), [("old", old)])
+    assert "| m | old | 2 | 50.0% | 520,000 | 11.00 |" in report
+    assert "| m | **new** | 2 | 100.0% | 110,000 | 6.00 |" in report
+    assert "| m | vs old |" in report and "+50.0 points" in report and "-78.8%" in report and "-45.5%" in report
+    # a model only in the new run, and one without usage
+    assert "| other | **new**" in runner.compare_report(("new", new + [_record("other", "pass", 1, 1.0)]), [("old", old)])
+    assert runner.relative(None, 5) == "—" and runner.relative(5, 0) == "—"
+
+
+def test_compare_reads_result_folders(tmp_path, capsys):
+    for name, tokens in (("old", 400000), ("now", 100000)):
+        folder = tmp_path / name
+        folder.mkdir()
+        runner.save_outputs(folder, {"backend": "headless", "models": ["m"], "attempts": 1, "currency": None, "tools": "auto"},
+                            [_record("m", "pass", tokens, 4.0)])
+    assert runner.main(["--compare", str(tmp_path / "old"), "--results", str(tmp_path / "now")]) == 0
+    out = capsys.readouterr().out
+    assert "| m | old | 1 | 100.0% | 400,000 |" in out and "-75.0%" in out
+    with pytest.raises(SystemExit):
+        runner.parse_args(["--results", str(tmp_path)])

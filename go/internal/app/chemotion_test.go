@@ -379,3 +379,31 @@ func TestChemotionSlowListingDoesNotBlock(t *testing.T) {
 		t.Fatalf("listed %d times, want 1 (one listing at a time)", cat.listed)
 	}
 }
+
+// G19: run_*_operation cards are tagged with the delegated operation; the history cut is on in tool mode only.
+func TestChemotionOperationCardTag(t *testing.T) {
+	e, _ := chemEnv(t, fakeai.Turn{Content: "Hi."})
+	conv := e.start(StartOptions{Text: "Hello"})
+	call := agent.ChemotionCall{Name: "run_read_operation", Operation: "get_sample", Effect: "read",
+		Arguments: map[string]any{"operation": "get_sample"}, Raw: `{"operation":"get_sample"}`}
+	ctx := agent.WithChemotionCall(context.Background(), call)
+	done := make(chan string, 1)
+	go func() { done <- conv.Execute(ctx, "look", "result = 1\n", "chemotion", "chemotion_run_read_operation") }()
+	ev, _ := e.col.waitFor(isCardAdded, 0)
+	view := ev.(CardAdded).Card
+	if view.ChemotionTool != "get_sample" || view.Tag != "chemotion · get_sample" || view.Tool != "chemotion_run_read_operation" ||
+		view.Effect != "read" {
+		t.Fatalf("view = %+v", view)
+	}
+	conv.cardList()[0].Reject("no")
+	<-done
+	if got := ChemotionLabel(agent.ChemotionCall{Name: "get_sample"}); got != "get_sample" {
+		t.Fatalf("label %q", got)
+	}
+}
+
+func TestHistoryTurnsByMode(t *testing.T) {
+	if historyTurns(true) != 2 || historyTurns(false) != 0 {
+		t.Fatalf("tool mode %d, skill mode %d", historyTurns(true), historyTurns(false))
+	}
+}

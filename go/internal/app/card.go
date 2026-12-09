@@ -189,7 +189,7 @@ func (c *Card) view() CardView {
 	}
 	chemTool, effect, arguments := "", "", ""
 	if c.chem != nil {
-		chemTool, effect, arguments = c.chem.Name, c.chem.Effect, c.chem.Raw
+		chemTool, effect, arguments = ChemotionLabel(*c.chem), c.chem.Effect, c.chem.Raw
 		tag = ChemotionTag(chemTool)
 	}
 	language := "python"
@@ -208,6 +208,15 @@ func (c *Card) view() CardView {
 		Subagent: c.subagent, RunLabel: info.RunLabel, RunTooltip: info.RunTooltip, Noun: info.Noun, State: c.state, Status: c.status,
 		Editable: c.state == StateWaiting && c.auto == "", Actions: c.state == StateWaiting && c.auto == "",
 		Running: c.running, Result: c.result}
+}
+
+// ChemotionLabel is what a chemotion_ call is called for the user: the delegated operation of
+// run_read_operation/run_write_operation (G19), else the tool's name (without prefix).
+func ChemotionLabel(call agent.ChemotionCall) string {
+	if call.Operation != "" {
+		return call.Operation
+	}
+	return call.Name
 }
 
 // ChemotionTag is the card header's tag of a chemotion_ tool call.

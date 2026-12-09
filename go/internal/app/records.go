@@ -113,7 +113,7 @@ func (c *Card) record() notebook.Card {
 		Tool: view.Tool, Target: c.req.Target, Tag: view.Tag, Language: view.Language, Time: view.Time, Auto: c.auto,
 		AutoReason: c.reason, Status: c.status, Decision: c.decision, DurationS: c.duration, OK: c.ok, Code: c.req.Code}
 	if c.chem != nil {
-		rec.ChemotionTool = &notebook.ChemotionToolRecord{Name: c.chem.Name, Arguments: c.chem.Arguments, Effect: c.chem.Effect}
+		rec.ChemotionTool = &notebook.ChemotionToolRecord{Name: ChemotionLabel(*c.chem), Arguments: c.chem.Arguments, Effect: c.chem.Effect}
 	}
 	if c.ran != "" {
 		rec.Code = c.ran

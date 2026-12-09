@@ -553,3 +553,19 @@ def test_chemotion_tool_call_reaches_approve_and_on_execution(assistant, fake):
     fake.script([{"calls": [call]}])
     assistant(approve=lambda purpose, code: seen2.append(purpose) or True).conversations.new_conversation().prompt("go")
     assert seen2 == ["make"]
+
+
+def test_operation_call_reaches_approve_with_operation_via(assistant, fake):
+    call = {"purpose": "x", "code": "x = 1", "tool": "get_sample", "arguments": {"operation": "get_sample"},
+            "effect": "read", "operation_via": "run_read_operation"}
+    fake.script([{"calls": [call, {"purpose": "plain", "code": "y = 2"}]}])
+    seen, executions = [], []
+
+    def approve(purpose, code, tool=None, operation_via=None):
+        seen.append((tool, operation_via))
+        return True
+
+    conv = assistant(approve=approve, on_execution=executions.append).conversations.new_conversation()
+    conv.prompt("go")
+    assert seen == [("get_sample", "run_read_operation"), (None, None)]
+    assert [(e["tool"], e["operation_via"]) for e in executions] == seen
