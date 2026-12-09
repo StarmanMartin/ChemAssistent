@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 
 	"github.com/StarmanMartin/ChemAssistent/go/internal/paths"
@@ -161,4 +162,69 @@ func Counts(tools []Tool) (minimum, extended int) {
 		}
 	}
 	return
+}
+
+// CoreTools (G19, owner D1) are the catalog tools every conversation gets; the rest of the catalog
+// is found with find_operation and grows into the tool list on demand. Order = order in the request.
+var CoreTools = []string{
+	"get_collection", "list_collections", "list_elements", "search_elements", "get_sample",
+	"create_collection", "update_collection", "get_analyses", "organize", "get_reaction",
+	"get_research_plan", "find_operation", "run_read_operation", "run_write_operation",
+}
+
+// IsCore reports whether name is one of CoreTools.
+func IsCore(name string) bool {
+	for _, n := range CoreTools {
+		if n == name {
+			return true
+		}
+	}
+	return false
+}
+
+// Names of the delegating tools: their effect is the effect of the operation in the arguments.
+const (
+	RunReadOperation  = "run_read_operation"
+	RunWriteOperation = "run_write_operation"
+)
+
+// EffectOf is the effect of calling name with args. For run_read_operation/run_write_operation it is
+// the effect of the operation named in args["operation"]; an unknown operation counts as read for
+// run_read_operation and destructive for run_write_operation (the renderer refuses it anyway). Any
+// other unknown tool is destructive.
+func EffectOf(tools []Tool, name string, args map[string]any) string {
+	if name == RunReadOperation || name == RunWriteOperation {
+		op, _ := args["operation"].(string)
+		if t, ok := Find(tools, op); ok && t.Effect != "" {
+			return t.Effect
+		}
+		if name == RunReadOperation {
+			return EffectRead
+		}
+		return EffectDestructive
+	}
+	if t, ok := Find(tools, name); ok && t.Effect != "" {
+		return t.Effect
+	}
+	return EffectDestructive
+}
+
+var nameValue = regexp.MustCompile(`"name"\s*:\s*"([^"\\]+)"`)
+
+// FoundNames are the names of the visible tools a find_operation answer lists (`"name": "<x>"`, JSON
+// indented or compact), in order of appearance, each once.
+func FoundNames(answer string, visible []Tool) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, m := range nameValue.FindAllStringSubmatch(answer, -1) {
+		n := m[1]
+		if seen[n] {
+			continue
+		}
+		if _, ok := Find(visible, n); ok {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	return out
 }

@@ -1,6 +1,7 @@
 package prompts
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -95,13 +96,10 @@ func TestChemotionMCPPromptSection(t *testing.T) {
 		rest := base[k+len("It runs Python code with the `chemotion_api` package"):]
 		version = rest[:strings.Index(rest, ". A")]
 	}
-	want := "How you work with Chemotion:\n" +
-		"- Read and change Chemotion data with the `chemotion_` tools: each call shows the user the\n" +
-		"  chemotion_api code it runs (a logged-in `instance` is predefined: never log in, never ask for\n" +
-		"  credentials, never use `requests` against the server directly) and returns its `result`.\n" +
-		"  Find ids with the read tools before changing anything; a tool that deletes needs `confirm: true`.\n" +
-		"- Only when no `chemotion_` tool fits, write the code yourself with `execute_python` (package\n" +
-		"  `chemotion_api`" + version + "); read `CHEMOTION_API.md` first and never guess method names.\n"
+	want := "How you work with Chemotion:\n" + strings.Replace(ChemotionMCPBullets, "{api_version}", version, 1)
+	if !strings.Contains(want, "chemotion_find_operation") {
+		t.Fatal("no find_operation bullet")
+	}
 	// {skills}{running} sit between the bullets and "Prefer small read-only steps".
 	if !strings.HasPrefix(got[i:j], want) {
 		t.Fatalf("section:\n%s", got[i:j])
@@ -109,8 +107,62 @@ func TestChemotionMCPPromptSection(t *testing.T) {
 	if strings.Contains(got, "{api_version}") || strings.Contains(got, "The only way to read or change") {
 		t.Error("placeholder or old bullet left")
 	}
-	// Everything after the two bullets is unchanged.
-	if !strings.HasSuffix(got, base[strings.Index(base, "- Prefer small read-only steps"):]) {
+	// G19: the code-environment/element-loading bullets are shortened; the rest after them is as in skill mode.
+	if strings.Contains(got, "Elements are loaded through collections") || !strings.Contains(got, ChemotionMCPSandbox) {
+		t.Error("sandbox bullets")
+	}
+	if !strings.HasSuffix(got, base[strings.Index(base, "\n\nAnswer in the language"):]) &&
+		!strings.HasSuffix(got, base[strings.Index(base, DesktopAnswers)-2:]) {
 		t.Error("tail differs")
 	}
+}
+
+// The release's skills are code-writing guides: not listed in MCP mode; the app's own skills stay.
+func TestChemotionMCPPromptSizes(t *testing.T) {
+	setLessons(t, "", false)
+	ws := t.TempDir()
+	rel := filepath.Join(ws, SourceDir, "skills", "chemotion-api")
+	if err := os.MkdirAll(rel, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rel, "SKILL.md"), []byte("---\nname: chemotion-api\ndescription: write chemotion_api code\n---\n"+strings.Repeat("x", 50)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	own := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(own, "jupyter-calculations"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(own, "jupyter-calculations", "SKILL.md"), []byte("---\ndescription: calculations\n---\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	o := Options{Workspace: ws, Jupyter: true, Exchange: t.TempDir(), SkillsDir: own}
+	skill := SystemPrompt(o)
+	o.ChemotionMCP = true
+	mcp := SystemPrompt(o)
+	// Today's (G18) MCP prompt: the old two bullets, the old skill list and tail.
+	oldBullets := "- Read and change Chemotion data with the `chemotion_` tools: each call shows the user the\n" +
+		"  chemotion_api code it runs (a logged-in `instance` is predefined: never log in, never ask for\n" +
+		"  credentials, never use `requests` against the server directly) and returns its `result`.\n" +
+		"  Find ids with the read tools before changing anything; a tool that deletes needs `confirm: true`.\n" +
+		"- Only when no `chemotion_` tool fits, write the code yourself with `execute_python` (package\n" +
+		"  `chemotion_api`{api_version}); read `CHEMOTION_API.md` first and never guess method names.\n"
+	g18 := strings.NewReplacer("{intro}", DesktopIntro, "{api_version}", "", "{skills}", SkillLines(ws, own),
+		"{running}", DesktopRunning, "{answers}", DesktopAnswers).Replace(
+		SystemPromptTemplate[:strings.Index(SystemPromptTemplate, "- The only way")] + oldBullets +
+			SystemPromptTemplate[strings.Index(SystemPromptTemplate, "{skills}{running}"):])
+	t.Logf("system prompt chars: skill mode %d, MCP mode %d (G18 MCP mode: its Chemotion part alone %d)", len(skill), len(mcp), len(g18))
+	if strings.Contains(mcp, "chemotionapi/skills/chemotion-api") || !strings.Contains(mcp, "jupyter-calculations") {
+		t.Error("skill lines in MCP mode")
+	}
+	if len(mcp) >= len(skill) {
+		t.Errorf("MCP prompt %d not shorter than skill prompt %d", len(mcp), len(skill))
+	}
+	// Compare the Chemotion part only (the shared remainder is identical): G18's bullets+skills+tail vs. now.
+	part := func(p string) string {
+		return p[strings.Index(p, "How you work with Chemotion:"):strings.Index(p, DesktopAnswers)]
+	}
+	if len(part(mcp)) > len(part(g18)) {
+		t.Errorf("MCP Chemotion part %d longer than G18's %d", len(part(mcp)), len(part(g18)))
+	}
+	t.Logf("Chemotion part: MCP now %d, G18 %d", len(part(mcp)), len(part(g18)))
 }

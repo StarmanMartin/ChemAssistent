@@ -235,3 +235,62 @@ func ImagesMessage(items []PendingImage) Message {
 	}
 	return Message{"role": "user", "content": parts}
 }
+
+// CutNote ends a tool result that CutOldToolResults shortened.
+const CutNote = "(shortened; the full output is in the conversation notebook)"
+
+// CutKeepChars is how much of an old tool result stays (G19, D2).
+const CutKeepChars = 300
+
+// isUserTurn: a message the user typed (not the images view_page sends back as a user message).
+func isUserTurn(m Message) bool {
+	return m["role"] == "user" && !strings.HasPrefix(MessageText(m["content"]), ImagesNote)
+}
+
+// CutOldToolResults (G19, D2) returns msgs with the text of every tool result older than the last
+// `turns` user turns cut to its first `keep` characters plus CutNote. A tool message keeps its role
+// and tool_call_id, so the call/answer pairing stays intact; a result that is not longer than keep,
+// and one already cut, stays as is. turns <= 0 returns msgs itself. msgs and the messages in it are
+// never modified: a cut message is a copy.
+func CutOldToolResults(msgs []Message, turns, keep int) []Message {
+	if turns <= 0 {
+		return msgs
+	}
+	boundary, seen := -1, 0 // index of the oldest user turn that stays complete
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if isUserTurn(msgs[i]) {
+			if seen++; seen == turns {
+				boundary = i
+				break
+			}
+		}
+	}
+	if boundary < 0 {
+		return msgs
+	}
+	var out []Message
+	for i := 0; i < boundary; i++ {
+		m := msgs[i]
+		text, ok := m["content"].(string)
+		if m["role"] != "tool" || !ok || strings.HasSuffix(text, CutNote) {
+			continue
+		}
+		runes := []rune(text)
+		if len(runes) <= keep {
+			continue
+		}
+		if out == nil {
+			out = append([]Message(nil), msgs...)
+		}
+		copied := make(Message, len(m))
+		for k, v := range m {
+			copied[k] = v
+		}
+		copied["content"] = string(runes[:keep]) + "\n" + CutNote
+		out[i] = copied
+	}
+	if out == nil {
+		return msgs
+	}
+	return out
+}

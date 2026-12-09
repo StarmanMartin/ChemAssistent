@@ -342,14 +342,15 @@ func (a *Agent) ToolDefinitions() []tools.Tool {
 
 func (a *Agent) currentTools() []tools.Tool {
 	list := append([]tools.Tool(nil), a.tools...)
-	list = append(list, a.chemotionToolDefs()...)
+	list = append(list, a.chemotionCoreDefs()...)
 	if a.opts.MCP != nil {
 		list = append(list, a.opts.MCP.OpenAITools()...)
 		if a.mcpAdmin {
 			list = append(list, tools.MCPAdminTools()...)
 		}
 	}
-	return list
+	// G19: the tools the conversation has grown go last, so the list only ever grows at its end.
+	return append(list, a.chemotionGrownDefs()...)
 }
 
 func resolvePath(p string) string {
@@ -644,7 +645,11 @@ func (a *Agent) imagesRefused(err error) bool {
 }
 
 func (a *Agent) request() Request {
-	return Request{Model: a.model, Messages: RequestMessages(a.messages), Tools: a.currentTools(), ExtraBody: a.opts.ExtraBody}
+	msgs := RequestMessages(a.messages)
+	if a.opts.HistoryTurns > 0 { // G19: only the request is cut, a.messages stay complete
+		msgs = CutOldToolResults(msgs, a.opts.HistoryTurns, CutKeepChars)
+	}
+	return Request{Model: a.model, Messages: msgs, Tools: a.currentTools(), ExtraBody: a.opts.ExtraBody}
 }
 
 // complete is one streamed chat completion; it appends the assistant message

@@ -11,8 +11,15 @@ const ChemotionMCPBullets = "- Read and change Chemotion data with the `chemotio
 	"  chemotion_api code it runs (a logged-in `instance` is predefined: never log in, never ask for\n" +
 	"  credentials, never use `requests` against the server directly) and returns its `result`.\n" +
 	"  Find ids with the read tools before changing anything; a tool that deletes needs `confirm: true`.\n" +
-	"- Only when no `chemotion_` tool fits, write the code yourself with `execute_python` (package\n" +
-	"  `chemotion_api`{api_version}); read `CHEMOTION_API.md` first and never guess method names.\n"
+	"- `chemotion_find_operation` finds any other ELN operation by what it does; a tool it returns can be\n" +
+	"  called directly afterwards.\n" +
+	"- Only when no `chemotion_` tool fits: `execute_python` (package `chemotion_api`{api_version});\n" +
+	"  read `CHEMOTION_API.md` first, never guess method names.\n"
+
+// ChemotionMCPSandbox replaces the "execute_python runs in the app's own Python environment" and
+// "Elements are loaded through collections" bullets in that mode (G19).
+const ChemotionMCPSandbox = "- `execute_python` has only chemotion_api, its dependencies and the standard library: never install\n" +
+	"  packages or start other programs, even if the auto-run settings would let it run.\n"
 
 // SystemPromptTemplate is workspace.SYSTEM_PROMPT after its f-string: {intro}, {api_version}, {skills}, {running}, {answers}.
 const SystemPromptTemplate = "You are ChemAssistent, an assistant for the Chemotion electronic lab notebook (ELN).\n" +
