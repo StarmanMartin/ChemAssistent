@@ -254,7 +254,7 @@ func TestLiveChemotionToolCreateCollection(t *testing.T) {
 	if p.str(ap, "tool") != "create_collection" || p.str(ap, "effect") != "write" || args.Label != label || p.str(ap, "target") != "chemotion" {
 		t.Fatalf("approve event: %v", ap)
 	}
-	if ans := p.str(execs[0], "answer"); !strings.Contains(ans, "The code ran successfully.") || p.str(execs[0], "tool") != "create_collection" {
+	if ans := p.str(execs[0], "answer"); !strings.HasPrefix(ans, `result = {"id":`) /* G19 compact answer */ || p.str(execs[0], "tool") != "create_collection" {
 		t.Fatalf("execution: %v", execs[0])
 	}
 	found := p.ok(p.call("run_code", map[string]any{"code": "result = instance.get_root_collection().get_collection(variables['path']).label",
