@@ -757,3 +757,137 @@ func TestStartReportsChemotionTools(t *testing.T) {
 		t.Fatalf("cached chemotion_tools: %s, catalog %+v", r["chemotion_tools"], h2.catalog)
 	}
 }
+
+// newChemConversation starts with a catalog and opens one conversation with the given params.
+func (h *harness) newChemConversation(params map[string]any) message {
+	h.t.Helper()
+	return h.call("new_conversation", params, nil)
+}
+
+func sentTools(h *harness) []string {
+	var names []string
+	reqs := h.ai.Requests()
+	list, _ := reqs[0]["tools"].([]any)
+	for _, t := range list {
+		fn, _ := t.(map[string]any)["function"].(map[string]any)
+		names = append(names, fn["name"].(string))
+	}
+	return names
+}
+
+func TestChemotionMCPConversation(t *testing.T) {
+	h := newHarness(t,
+		fakeai.Turn{ToolCalls: []fakeai.Call{{Name: "chemotion_update_sample", Arguments: map[string]any{"id": 5}}}},
+		fakeai.Turn{ToolCalls: []fakeai.Call{{Name: "chemotion_admin_users", Arguments: map[string]any{}}}},
+		fakeai.Turn{Content: "done"})
+	h.withCatalog = true
+	// the heuristic would call the rendered code read-only; the catalog's "write" effect wins
+	h.runnerFn = func(r *fakeRunner) { r.readOnly = func(string) (bool, error) { return true, nil } }
+	h.mustOK(h.start(nil, nil))
+	r := h.mustOK(h.newChemConversation(map[string]any{"chemotion_tools": "mcp"}))
+	if strOf(r["chemotion_tools"]) != "mcp" {
+		t.Fatalf("result: %v", r)
+	}
+	var id string
+	_ = json.Unmarshal(r["conversation"], &id)
+	a := h.mustOK(h.call("prompt", map[string]any{"conversation": id, "text": "go"}, func(message) bool { return true }))
+	if strOf(a["answer"]) != "done" {
+		t.Fatalf("answer %s", a["answer"])
+	}
+	// the extended tool is hidden: no card, no approve for it, and the model is told
+	approves := h.eventsOf("approve")
+	if len(approves) != 1 {
+		t.Fatalf("approves: %+v", approves)
+	}
+	ap := approves[0]
+	var args map[string]any
+	ap.into("arguments", &args)
+	if ap.str("tool") != "update_sample" || ap.str("effect") != "write" || args["id"] != float64(5) ||
+		ap.str("target") != "chemotion" || ap.str("code") != "result = None\n" || ap.boolean("read_only") {
+		t.Fatalf("approve: %v", ap.raw)
+	}
+	ex := h.eventsOf("execution")
+	if len(ex) != 1 || ex[0].str("tool") != "update_sample" || ex[0].str("effect") != "write" {
+		t.Fatalf("execution: %+v", ex)
+	}
+	names := sentTools(h)
+	joined := strings.Join(names, ",")
+	if !strings.Contains(joined, "chemotion_get_sample") || !strings.Contains(joined, "chemotion_update_sample") ||
+		strings.Contains(joined, "chemotion_admin_users") || !strings.Contains(joined, "execute_python") {
+		t.Fatalf("tools: %s", joined)
+	}
+	reqs := h.ai.Requests()
+	msgs, _ := reqs[2]["messages"].([]any)
+	last, _ := msgs[len(msgs)-1].(map[string]any)
+	if !strings.HasPrefix(fmt.Sprint(last["content"]), "There is no tool chemotion_admin_users") {
+		t.Fatalf("hidden tool answer: %v", last)
+	}
+	if sys := fmt.Sprint(msgs[0].(map[string]any)["content"]); !strings.Contains(sys, "`chemotion_` tools") {
+		t.Fatalf("system prompt lacks the MCP bullets")
+	}
+	if h.catalog.closed != 0 {
+		t.Fatal("shared catalog closed")
+	}
+}
+
+func TestChemotionExtendedTools(t *testing.T) {
+	h := newHarness(t,
+		fakeai.Turn{ToolCalls: []fakeai.Call{{Name: "chemotion_admin_users", Arguments: map[string]any{}}}},
+		fakeai.Turn{Content: "ok"})
+	h.withCatalog = true
+	h.mustOK(h.start(nil, nil))
+	r := h.mustOK(h.newChemConversation(map[string]any{"chemotion_extended_tools": true}))
+	var id string
+	_ = json.Unmarshal(r["conversation"], &id)
+	if strOf(r["chemotion_tools"]) != "mcp" { // auto + catalog
+		t.Fatalf("result: %v", r)
+	}
+	h.mustOK(h.call("prompt", map[string]any{"conversation": id, "text": "go"}, func(message) bool { return true }))
+	ap := h.eventsOf("approve")
+	if len(ap) != 1 || ap[0].str("tool") != "admin_users" || ap[0].str("effect") != "destructive" {
+		t.Fatalf("approve: %+v", ap)
+	}
+	if !strings.Contains(strings.Join(sentTools(h), ","), "chemotion_admin_users") {
+		t.Fatalf("extended tool missing: %v", sentTools(h))
+	}
+}
+
+func TestChemotionMCPWithoutCatalog(t *testing.T) {
+	h := newHarness(t)
+	h.mustOK(h.start(nil, nil))
+	m := h.newChemConversation(map[string]any{"chemotion_tools": "mcp"})
+	if m.errKind() != KindConfig || !strings.Contains(m.errMessage(), "no MCP tool catalog") {
+		t.Fatalf("mcp without catalog: %v", m.raw)
+	}
+	// auto falls back to the skill
+	r := h.mustOK(h.newChemConversation(nil))
+	if strOf(r["chemotion_tools"]) != "skill" {
+		t.Fatalf("auto without catalog: %v", r)
+	}
+	if m := h.newChemConversation(map[string]any{"chemotion_tools": "bogus"}); m.errKind() != KindProtocol {
+		t.Fatalf("bogus mode: %v", m.raw)
+	}
+}
+
+func TestChemotionSkillModeUnchanged(t *testing.T) {
+	h := newHarness(t, exec("result = instance.get_root_collection()"), fakeai.Turn{Content: "ok"})
+	h.withCatalog = true
+	h.mustOK(h.start(map[string]any{"chemotion_tools": "skill"}, nil)) // from the config
+	r := h.mustOK(h.newChemConversation(nil))
+	if strOf(r["chemotion_tools"]) != "skill" {
+		t.Fatalf("result: %v", r)
+	}
+	var id string
+	_ = json.Unmarshal(r["conversation"], &id)
+	h.mustOK(h.call("prompt", map[string]any{"conversation": id, "text": "go"}, func(message) bool { return true }))
+	if strings.Contains(strings.Join(sentTools(h), ","), "chemotion_") {
+		t.Fatalf("tools: %v", sentTools(h))
+	}
+	ap := h.eventsOf("approve")
+	if len(ap) != 1 || string(ap[0].raw["tool"]) != "null" || string(ap[0].raw["arguments"]) != "null" || string(ap[0].raw["effect"]) != "null" {
+		t.Fatalf("plain approve fields: %v", ap[0].raw)
+	}
+	if ex := h.eventsOf("execution"); string(ex[0].raw["tool"]) != "null" {
+		t.Fatalf("execution: %v", ex[0].raw)
+	}
+}

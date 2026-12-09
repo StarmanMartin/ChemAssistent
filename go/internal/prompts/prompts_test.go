@@ -79,3 +79,38 @@ func TestSubagentPrompts(t *testing.T) {
 		t.Error("child prompt shares the main prompt's start")
 	}
 }
+
+func TestChemotionMCPPromptSection(t *testing.T) {
+	setLessons(t, "", false)
+	base := SystemPrompt(opts(false))
+	o := opts(false)
+	o.ChemotionMCP = true
+	got := SystemPrompt(o)
+	i, j := strings.Index(got, "How you work with Chemotion:\n"), strings.Index(got, "- Prefer small read-only steps")
+	if i < 0 || j < i {
+		t.Fatal("section not found")
+	}
+	version := ""
+	if k := strings.Index(base, "It runs Python code with the `chemotion_api` package"); k >= 0 {
+		rest := base[k+len("It runs Python code with the `chemotion_api` package"):]
+		version = rest[:strings.Index(rest, ". A")]
+	}
+	want := "How you work with Chemotion:\n" +
+		"- Read and change Chemotion data with the `chemotion_` tools: each call shows the user the\n" +
+		"  chemotion_api code it runs (a logged-in `instance` is predefined: never log in, never ask for\n" +
+		"  credentials, never use `requests` against the server directly) and returns its `result`.\n" +
+		"  Find ids with the read tools before changing anything; a tool that deletes needs `confirm: true`.\n" +
+		"- Only when no `chemotion_` tool fits, write the code yourself with `execute_python` (package\n" +
+		"  `chemotion_api`" + version + "); read `CHEMOTION_API.md` first and never guess method names.\n"
+	// {skills}{running} sit between the bullets and "Prefer small read-only steps".
+	if !strings.HasPrefix(got[i:j], want) {
+		t.Fatalf("section:\n%s", got[i:j])
+	}
+	if strings.Contains(got, "{api_version}") || strings.Contains(got, "The only way to read or change") {
+		t.Error("placeholder or old bullet left")
+	}
+	// Everything after the two bullets is unchanged.
+	if !strings.HasSuffix(got, base[strings.Index(base, "- Prefer small read-only steps"):]) {
+		t.Error("tail differs")
+	}
+}

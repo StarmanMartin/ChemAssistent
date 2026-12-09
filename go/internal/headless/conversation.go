@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/StarmanMartin/ChemAssistent/go/internal/agent"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/chemmcp"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/executor"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/issues"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/prompts"
@@ -51,12 +52,64 @@ type newConversationParams struct {
 	ReportOrigin string         `json:"report_origin"`
 	// Subagents (G14): the model may use delegate_task; default true. false = no subagents.
 	Subagents *bool `json:"subagents"`
+	// ChemotionTools (G18): "auto" | "skill" | "mcp"; null = the config's chemotion_tools.
+	ChemotionTools *string `json:"chemotion_tools"`
+	// ChemotionExtendedTools: also the extended tools; null = the config's setting.
+	ChemotionExtendedTools *bool `json:"chemotion_extended_tools"`
+}
+
+// chemotionCatalog is agent.ChemotionTools over the shared catalog: the visible tools, rendered
+// through chemmcp.Render (which refuses hidden ones).
+type chemotionCatalog struct {
+	src      chemmcp.Source
+	all      []chemmcp.Tool
+	extended bool
+}
+
+func (c chemotionCatalog) Tools() []chemmcp.Tool { return chemmcp.Visible(c.all, c.extended) }
+
+func (c chemotionCatalog) Render(ctx context.Context, name string, args map[string]any) (string, error) {
+	return chemmcp.Render(ctx, c.src, c.all, name, args, c.extended)
+}
+
+// chemotionMode resolves the conversation's tool mode: the catalog adapter in MCP mode, else nil.
+func (s *Server) chemotionMode(ctx context.Context, sess *session, p newConversationParams) (agent.ChemotionTools, *failure) {
+	mode := sess.cfg.ChemotionTools
+	if p.ChemotionTools != nil {
+		mode = *p.ChemotionTools
+	}
+	switch mode {
+	case "skill":
+		return nil, nil
+	case "auto", "mcp", "":
+	default:
+		return nil, fail(KindProtocol, fmt.Sprintf("chemotion_tools must be auto, skill or mcp, not %q", mode))
+	}
+	src, all, err := sess.catalog(ctx)
+	if err != nil || len(all) == 0 {
+		if mode == "mcp" {
+			why := "chemotion_api " + sess.tag + " has no MCP tool catalog"
+			if err != nil {
+				why = "the MCP tool catalog of chemotion_api " + sess.tag + " cannot be listed: " + err.Error()
+			}
+			return nil, fail(KindConfig, "chemotion_tools \"mcp\" is not possible: "+why+" (use \"auto\" or \"skill\")")
+		}
+		if err != nil {
+			s.log.Warn("chemotion_api MCP catalog", "error", err)
+		}
+		return nil, nil
+	}
+	extended := sess.cfg.ChemotionExtendedTools
+	if p.ChemotionExtendedTools != nil {
+		extended = *p.ChemotionExtendedTools
+	}
+	return chemotionCatalog{src: src, all: all, extended: extended}, nil
 }
 
 // MaxSubagents is how many subagents run at once in a headless conversation.
 const MaxSubagents = 3
 
-func (s *Server) newConversation(raw json.RawMessage) (any, *failure) {
+func (s *Server) newConversation(ctx context.Context, raw json.RawMessage) (any, *failure) {
 	sess, f := s.session()
 	if f != nil {
 		return nil, f
@@ -70,6 +123,10 @@ func (s *Server) newConversation(raw json.RawMessage) (any, *failure) {
 	s.mu.Unlock()
 	if stopped {
 		return nil, fail(KindProtocol, "the program is shutting down")
+	}
+	chem, f := s.chemotionMode(ctx, sess, p)
+	if f != nil {
+		return nil, f
 	}
 	id := newID()
 	exchange := filepath.Join(sess.exchangeDir, id)
@@ -94,7 +151,7 @@ func (s *Server) newConversation(raw json.RawMessage) (any, *failure) {
 	}
 	subagents := p.Subagents == nil || *p.Subagents
 	promptOptions := prompts.Options{Workspace: sess.workspace, Jupyter: sess.jupyter, Exchange: agentExchange,
-		SkillsDir: skills, Developer: cfg.DeveloperMode, Headless: true}
+		SkillsDir: skills, Developer: cfg.DeveloperMode, Headless: true, ChemotionMCP: chem != nil}
 	childOptions := promptOptions
 	promptOptions.Subagents = subagents
 	prompt := prompts.SystemPrompt(promptOptions)
@@ -102,6 +159,13 @@ func (s *Server) newConversation(raw json.RawMessage) (any, *failure) {
 		URL: cfg.AIURL, Token: cfg.AIToken, Model: cfg.AIModel, SystemPrompt: prompt, Execute: c,
 		OnEvent: c.onEvent, Exchange: agentExchange, Headless: true, Workspace: sess.workspace, SkillsDir: skills,
 		Developer: cfg.DeveloperMode, ExtraBody: p.ExtraBody, ReportOrigin: p.ReportOrigin,
+	}
+	if chem != nil {
+		opts.Chemotion = chem // the agent derives the tool list and prompt flags from it
+	}
+	toolMode := "skill"
+	if chem != nil {
+		toolMode = "mcp"
 	}
 	if subagents {
 		opts.MaxSubagents = MaxSubagents
@@ -122,9 +186,9 @@ func (s *Server) newConversation(raw json.RawMessage) (any, *failure) {
 	s.convs[id] = c
 	s.mu.Unlock()
 	if !sess.jupyter {
-		return map[string]any{"conversation": id, "exchange": nil, "notebook_url": ""}, nil
+		return map[string]any{"conversation": id, "exchange": nil, "notebook_url": "", "chemotion_tools": toolMode}, nil
 	}
-	return map[string]any{"conversation": id, "exchange": exchange, "notebook_url": runner.NotebookURL()}, nil
+	return map[string]any{"conversation": id, "exchange": exchange, "notebook_url": runner.NotebookURL(), "chemotion_tools": toolMode}, nil
 }
 
 // onEvent keeps the outcome of the turn and passes warnings and status on to the wrapper.
@@ -168,6 +232,22 @@ func subagentField(ctx context.Context) any {
 		return nil
 	}
 	return map[string]any{"id": sub.ID, "index": sub.Index, "task": sub.Task}
+}
+
+// chemotionFields are the tool, arguments and effect members of approve and execution events: the
+// chemotion_ call on ctx (name without prefix), else all null.
+func chemotionFields(ctx context.Context) (name, args, effect any) {
+	call, ok := agent.ChemotionCallFrom(ctx)
+	if !ok {
+		return nil, nil, nil
+	}
+	var a any
+	if call.Arguments != nil {
+		a = call.Arguments
+	} else {
+		a = map[string]any{}
+	}
+	return call.Name, a, call.Effect
 }
 
 // cancel ends the running prompt (and rejects the code waiting for approval).
@@ -257,6 +337,7 @@ func toolCalls(m agent.Message) []any {
 // to the wrapper (the evals' list of executions).
 func (c *conversation) Execute(ctx context.Context, purpose, code, target, tool string) string {
 	started := time.Now()
+	toolName, toolArgs, effect := chemotionFields(ctx)
 	req := executor.Request{Purpose: purpose, Code: code, Target: target, Tool: tool}
 	ran, ok := false, false
 	var answer string
@@ -277,7 +358,7 @@ func (c *conversation) Execute(ctx context.Context, purpose, code, target, tool 
 	}
 	c.srv.w.event("execution", map[string]any{"conversation": c.id, "target": target, "purpose": purpose, "code": code,
 		"seconds": time.Since(started).Seconds(), "ran": ran, "ok": ok, "answer": answer,
-		"subagent": subagentField(ctx)})
+		"subagent": subagentField(ctx), "tool": toolName, "arguments": toolArgs, "effect": effect})
 	return answer
 }
 
@@ -289,8 +370,12 @@ func HeadlessAnswer(req executor.Request, res executor.Result) string {
 // approve sends the approve event and waits for the wrapper's answer, a cancel or the end of the input.
 func (c *conversation) approve(ctx context.Context, req executor.Request) bool {
 	s := c.srv
+	toolName, toolArgs, effect := chemotionFields(ctx)
 	readOnly := false
-	if req.Target == executor.TargetChemotion || req.Target == executor.TargetJupyter {
+	// A chemotion_ tool the catalog marks as changing data is never read-only, whatever the heuristic says.
+	e, _ := effect.(string)
+	changes := e == chemmcp.EffectWrite || e == chemmcp.EffectDestructive
+	if !changes && (req.Target == executor.TargetChemotion || req.Target == executor.TargetJupyter) {
 		rctx, cancel := context.WithTimeout(ctx, readOnlyTimeout)
 		ro, _, err := c.runner.ReadOnly(rctx, req.Code)
 		cancel()
@@ -315,7 +400,8 @@ func (c *conversation) approve(ctx context.Context, req executor.Request) bool {
 		s.mu.Unlock()
 	}()
 	s.w.event("approve", map[string]any{"request": id, "conversation": c.id, "purpose": req.Purpose, "code": req.Code,
-		"target": req.Target, "read_only": readOnly, "subagent": subagentField(ctx)})
+		"target": req.Target, "read_only": readOnly, "subagent": subagentField(ctx),
+		"tool": toolName, "arguments": toolArgs, "effect": effect})
 	select {
 	case ok := <-answers:
 		return ok

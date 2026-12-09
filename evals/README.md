@@ -62,6 +62,17 @@ When Chemotion holds a requested write for approval, the report includes its act
 marks the attempt `pending_approval`. The test collection stays available for the proposed
 write. Pending attempts are excluded from graded results.
 
+### Chemotion tool mode
+
+`--tools auto|skill|mcp` (default `auto`; headless backend) is passed to
+`new_conversation(chemotion_tools=…)`: `skill` = the agent writes Python with the chemotion_api skill
+only, `mcp` = it gets chemotion_api's MCP tools as `chemotion_<tool>` functions (an error when the
+installed release has no tool catalog), `auto` = `mcp` when the release has the catalog. Each record
+holds `tool_mode` (what the conversation really used) and `chemotion_tool_calls` (the names of its
+`chemotion_*` calls); `summary.md` has a "Tools" column (mode and median number of such calls),
+`results.json` meta has `tools`, and the output folder is `chemotion-headless-<mode>-…`.
+Run the same tasks with `--tools skill` and `--tools mcp` to compare.
+
 ### Measurements
 
 Reports are written under `evals/results/chemotion-<backend>-…` after each attempt. Use

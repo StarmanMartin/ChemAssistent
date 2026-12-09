@@ -249,6 +249,40 @@ func TestReplayedCardsAreReadOnly(t *testing.T) {
 	}
 }
 
+// G18: a chemotion_ tool card says which tool it is; a destructive one is marked.
+func TestChemotionToolCardHeader(t *testing.T) {
+	gtkTest(t)
+	chat, err := NewChatPanel(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := waitingView(1, "List", "result = 1")
+	read.ChemotionTool, read.Effect, read.Tag = "list_collections", "read", app.ChemotionTag("list_collections")
+	del := waitingView(2, "Delete", "instance.delete()")
+	del.ChemotionTool, del.Effect, del.Tag = "delete_collection", "destructive", app.ChemotionTag("delete_collection")
+	plain := waitingView(3, "Plain", "result = 2")
+	cards := map[int]*requestCard{}
+	for _, v := range []app.CardView{read, del, plain} {
+		chat.AddCard(app.CardAdded{Card: v}, false)
+		cards[v.Number] = chat.Card(v.Number)
+	}
+	if cards[1].tag == nil || labelText(cards[1].tag) != "chemotion · list_collections" || hasClass(cards[1].tag, "request-destructive") {
+		t.Error("read tool card header")
+	}
+	if cards[2].tag == nil || labelText(cards[2].tag) != "chemotion · delete_collection" ||
+		!hasClass(cards[2].tag, "request-destructive") || !hasClass(cards[2].Box, "destructive") {
+		t.Error("destructive tool card must be marked")
+	}
+	if cards[3].tag != nil {
+		t.Error("a plain code card has no tag")
+	}
+}
+
+func hasClass(w gtk.IWidget, css string) bool {
+	ctx, err := w.ToWidget().GetStyleContext()
+	return err == nil && ctx.HasClass(css)
+}
+
 func labelText(l *gtk.Label) string {
 	s, _ := l.GetText()
 	return s

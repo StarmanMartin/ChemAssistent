@@ -885,3 +885,31 @@ func TestSaveSettingKeepsAnUnreadableFile(t *testing.T) {
 		t.Fatalf("config.json changed:\n%s", after)
 	}
 }
+
+func TestChemotionToolSettings(t *testing.T) {
+	setup(t)
+	base := MapOf("url", "https://eln.example.org", "user", "u", "password", "p", "ai_url", "https://x/v1", "ai_model", "m", "ai_token", "t")
+	for _, c := range []struct {
+		set      []any
+		tools    string
+		extended bool
+	}{
+		{nil, "auto", false},
+		{[]any{"chemotion_tools", "skill"}, "skill", false},
+		{[]any{"chemotion_tools", " skill "}, "skill", false},
+		{[]any{"chemotion_tools", "mcp"}, "auto", false},
+		{[]any{"chemotion_tools", 5}, "auto", false},
+		{[]any{"chemotion_extended_tools", true}, "auto", true},
+	} {
+		cfg, err := ConfigFromMap(with(base, c.set...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.ChemotionTools != c.tools || cfg.ChemotionExtendedTools != c.extended {
+			t.Fatalf("%v: got %q %v", c.set, cfg.ChemotionTools, cfg.ChemotionExtendedTools)
+		}
+	}
+	if Example().Str("chemotion_tools") != "auto" || Example().BoolDefault("chemotion_extended_tools", true) {
+		t.Fatal("example defaults")
+	}
+}

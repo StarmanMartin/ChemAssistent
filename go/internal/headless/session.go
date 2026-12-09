@@ -39,6 +39,47 @@ type session struct {
 	mu      sync.Mutex // guards checker and codeRun
 	checker Checker
 	codeRun *codeRunner
+
+	catMu     sync.Mutex // guards the catalog fields (listed once per session)
+	catDone   bool
+	catSrc    chemmcp.Source
+	catTools  []chemmcp.Tool
+	catErr    error     // the last failed listing
+	catFailed time.Time // when it failed: no new attempt before catalogRetry
+}
+
+// catalogRetry is how long a failed listing is remembered: new_conversation blocks the request loop
+// while it lists (up to catalogLimit), so a broken catalog must not cost that on every conversation.
+var catalogRetry = 5 * time.Minute
+
+// catalog is the release's MCP catalog (source and all tools), listed once per session; nil tools
+// when the release has none. The source is the shared catalog kernel: never closed per conversation.
+// A failed listing is answered from memory for catalogRetry, then tried again.
+func (se *session) catalog(ctx context.Context) (chemmcp.Source, []chemmcp.Tool, error) {
+	se.catMu.Lock()
+	defer se.catMu.Unlock()
+	if se.catDone {
+		return se.catSrc, se.catTools, nil
+	}
+	if se.catErr != nil && time.Since(se.catFailed) < catalogRetry {
+		return nil, nil, se.catErr
+	}
+	if !chemmcp.Available(se.workspace) {
+		se.catDone = true
+		return nil, nil, nil
+	}
+	if se.catSrc == nil {
+		se.catSrc = se.deps.NewCatalog(se.cfg, se.tag)
+	}
+	lctx, cancel := context.WithTimeout(ctx, catalogLimit)
+	defer cancel()
+	tools, err := chemmcp.Tools(lctx, se.workspace, apiversions.InstalledTag(se.workspace), se.catSrc)
+	if err != nil {
+		se.catErr, se.catFailed = err, time.Now()
+		return nil, nil, err
+	}
+	se.catDone, se.catTools, se.catErr = true, tools, nil
+	return se.catSrc, tools, nil
 }
 
 // realRunner is executor.Executor as a Runner.

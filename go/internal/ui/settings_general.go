@@ -34,6 +34,11 @@ func (s *SettingsWindow) buildGeneral() {
 	s.historyAccess = newSwitch(s.data.BoolDefault("history_access", false))
 	s.historyAccess.SetTooltipText(settingsform.HistoryTip)
 	row, _ = addRow(grid, row, "Assistant may read earlier conversations", s.historyAccess)
+	s.extendedTools = newSwitch(s.data.BoolDefault("chemotion_extended_tools", false))
+	s.extendedTools.SetTooltipText(settingsform.ExtendedToolsTip)
+	row, _ = addRow(grid, row, "Extended Chemotion tools", s.extendedTools)
+	grid.Attach(noteLabel(settingsform.ExtendedToolsTip), 1, row, 1, 1)
+	row++
 	s.clearHistory = newButton("Clear history", "Delete the saved conversations in "+paths.HistoryDir(), func() { s.onClearHistory() })
 	s.historyNote = newLabel("", "dim-label", false, false)
 	historyRow := newBox(gtk.ORIENTATION_HORIZONTAL, 10)

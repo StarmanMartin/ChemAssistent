@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/StarmanMartin/ChemAssistent/go/internal/agent"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/chemmcp"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/executor"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/training"
 )
@@ -100,17 +102,23 @@ type CardView struct {
 	Language   string // "python" or "json"
 	Target     string
 	Tool       string
-	Tag        string // in the head, right ("JupyterLab", "MCP · server")
-	Time       string // "15:04:05"
-	Auto       string // "", AutoReadOnly, AutoAlways
-	AutoBadge  string // "auto · read-only" / "auto-run" / ""
-	AutoReason string // why auto-run was skipped ("" = not skipped)
-	Subagent   string // G14: the subagent's ID (its block holds the card); "" = the main agent
-	RunLabel   string
-	RunTooltip string
-	Noun       string
-	State      string
-	Status     string
+	// G18: a chemotion_ tool call (execute_python whose code the catalog wrote). ChemotionTool is the
+	// name without prefix (Tool keeps the prefixed one), Effect read/write/destructive, Arguments the
+	// call's JSON arguments.
+	ChemotionTool string
+	Effect        string
+	Arguments     string
+	Tag           string // in the head, right ("JupyterLab", "MCP · server")
+	Time          string // "15:04:05"
+	Auto          string // "", AutoReadOnly, AutoAlways
+	AutoBadge     string // "auto · read-only" / "auto-run" / ""
+	AutoReason    string // why auto-run was skipped ("" = not skipped)
+	Subagent      string // G14: the subagent's ID (its block holds the card); "" = the main agent
+	RunLabel      string
+	RunTooltip    string
+	Noun          string
+	State         string
+	Status        string
 	// Editable: the code may be edited (waiting, not auto). Actions: Run/Reject are shown.
 	Editable bool
 	Actions  bool
@@ -134,6 +142,7 @@ type Card struct {
 	auto   string
 	reason string
 	event  *training.Event
+	chem   *agent.ChemotionCall // G18: the chemotion_ tool call behind the code (nil = plain code)
 
 	mu      sync.Mutex
 	state   string
@@ -178,6 +187,11 @@ func (c *Card) view() CardView {
 	if c.req.Target == executor.TargetMCP {
 		tag = "MCP · " + splitToolServer(c.req.Tool)
 	}
+	chemTool, effect, arguments := "", "", ""
+	if c.chem != nil {
+		chemTool, effect, arguments = c.chem.Name, c.chem.Effect, c.chem.Raw
+		tag = ChemotionTag(chemTool)
+	}
 	language := "python"
 	if isMCPTarget(c.req.Target) {
 		language = "json"
@@ -190,11 +204,14 @@ func (c *Card) view() CardView {
 		badge = "auto-run"
 	}
 	return CardView{Number: c.number, Purpose: purpose, RawPurpose: c.req.Purpose, Code: c.req.Code, Language: language, Target: c.req.Target,
-		Tool: c.req.Tool, Tag: tag, Time: c.when.Format("15:04:05"), Auto: c.auto, AutoBadge: badge, AutoReason: c.reason,
+		Tool: c.req.Tool, ChemotionTool: chemTool, Effect: effect, Arguments: arguments, Tag: tag, Time: c.when.Format("15:04:05"), Auto: c.auto, AutoBadge: badge, AutoReason: c.reason,
 		Subagent: c.subagent, RunLabel: info.RunLabel, RunTooltip: info.RunTooltip, Noun: info.Noun, State: c.state, Status: c.status,
 		Editable: c.state == StateWaiting && c.auto == "", Actions: c.state == StateWaiting && c.auto == "",
 		Running: c.running, Result: c.result}
 }
+
+// ChemotionTag is the card header's tag of a chemotion_ tool call.
+func ChemotionTag(tool string) string { return "chemotion · " + tool }
 
 // splitToolServer is the server of an agent's MCP tool name mcp__<server>__<tool>.
 func splitToolServer(name string) string {
@@ -407,6 +424,12 @@ func (c *Card) Finished() bool {
 
 // --- auto-run ---------------------------------------------------------------------------
 
+// DestructiveReason is why a destructive chemotion_ tool call is not run automatically (T44).
+const DestructiveReason = "deletions and transfers are always confirmed"
+
+// WriteReason is why a chemotion_ tool that changes data is not run automatically in read-only mode.
+const WriteReason = "this Chemotion tool changes data"
+
 // ReadOnlyFunc says whether code only reads (executor.Checker); an error means "not read-only".
 type ReadOnlyFunc func(ctx context.Context, code string) (bool, string, error)
 
@@ -414,7 +437,19 @@ type ReadOnlyFunc func(ctx context.Context, code string) (bool, string, error)
 // mode: auto is AutoReadOnly, AutoAlways or "" (wait for Run/Reject); reason says why auto-run was
 // skipped (shown on the card). mcpReadOnly is the MCP tool's readOnlyHint.
 func DecideAuto(ctx context.Context, mode, target, code string, mcpReadOnly bool, readOnly ReadOnlyFunc) (auto, reason string) {
+	effect := ""
+	if call, ok := agent.ChemotionCallFrom(ctx); ok && target == executor.TargetChemotion {
+		effect = call.Effect
+	}
 	switch {
+	case effect == chemmcp.EffectDestructive:
+		// T44: deletions and transfers are confirmed in every mode.
+		if mode != "off" {
+			reason = DestructiveReason
+		}
+	case effect == chemmcp.EffectWrite && mode == "readonly":
+		// The catalog says the tool changes data: the read-only heuristic must not overrule it.
+		reason = WriteReason
 	case target == executor.TargetMCPAdd || target == executor.TargetMCPRemove:
 		if mode != "off" {
 			reason = "MCP servers are only added or removed with your confirmation"

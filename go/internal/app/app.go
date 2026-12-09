@@ -12,6 +12,7 @@ import (
 
 	"github.com/StarmanMartin/ChemAssistent/go/internal/agent"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/apiversions"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/chemmcp"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/config"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/executor"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/history"
@@ -80,6 +81,9 @@ type Deps struct {
 	NewRunner func(cfg config.Config, info executor.ConversationInfo, opts executor.Options) (Runner, error)
 	// NewChecker makes the one read-only checker (default executor.NewChecker on a client of cfg).
 	NewChecker func(cfg config.Config) Checker
+	// NewCatalog makes the one catalog kernel for the release tag (default executor.NewCatalog on a
+	// client of cfg).
+	NewCatalog func(cfg config.Config, tag string) CatalogHandle
 	// ModelInfos lists the endpoint's models (default agent.ModelInfos).
 	ModelInfos func(ctx context.Context, url, token string) (map[string]agent.ModelInfo, error)
 	// ServerVersion reads the ELN's version (default apiversions.ServerELNVersion).
@@ -135,7 +139,15 @@ type App struct {
 	current    *Conversation   // the active one (the selected tab)
 	checker    Checker
 	checkerKey string
-	tagsClient *apiversions.Client
+	catalog    CatalogHandle // G18: the Chemotion tool catalog (chemotion.go)
+	catalogKey string
+	// catalogFailed: when the catalog of catalogKey last failed to list (zero = not failed); see
+	// ChemotionRetry.
+	catalogFailed time.Time
+	// catalogListing: the running listing of catalogKey's tools (nil = none); catalogTools its result.
+	catalogListing chan struct{}
+	catalogTools   []chemmcp.Tool
+	tagsClient     *apiversions.Client
 	// the model list: nil models = loading or failed
 	models      []string
 	modelsErr   string
@@ -225,6 +237,11 @@ func (a *App) Close(wait time.Duration) {
 			ctx, cancel := context.WithTimeout(context.Background(), wait)
 			defer cancel()
 			_ = checker.Close(ctx)
+		}
+		{
+			ctx, cancel := context.WithTimeout(context.Background(), wait)
+			defer cancel()
+			a.closeCatalog(ctx)
 		}
 		close(done)
 	}()

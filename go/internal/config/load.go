@@ -45,6 +45,10 @@ type Config struct {
 	GithubToken   string
 	// HistoryAccess: the agent may read the saved conversations when asked.
 	HistoryAccess bool
+	// ChemotionTools: "auto" (chemotion_api's MCP tools when the release has them) or "skill".
+	ChemotionTools string
+	// ChemotionExtendedTools: also the admin, optional-service and version-history tools.
+	ChemotionExtendedTools bool
 	// TrainingData: record the built-in agent's conversations as teaching data.
 	TrainingData bool
 	// MCPServers are the MCP servers the user added, disabled ones included.
@@ -314,28 +318,30 @@ func buildConfig(data *Map, givenPassword bool) Config {
 		password = data.Str("password")
 	}
 	cfg := Config{
-		URL:              strings.TrimRight(trim("url"), "/"),
-		User:             trim("user"),
-		Password:         password,
-		ChemotionToken:   trim("chemotion_token"),
-		VerifyTLS:        data.BoolDefault("verify_tls", true),
-		AIModel:          trim(keys.Model),
-		ExecutionTimeout: max(10, timeout),
-		RestartWait:      restart,
-		PromptWidth:      max(360, width),
-		Hotkey:           trim("hotkey"),
-		AutoRun:          autoRun,
-		JupyterToken:     trim("jupyter_token"),
-		JupyterPassword:  data.Str("jupyter_password"),
-		JupyterFolder:    JupyterFolder(data),
-		JupyterVerifyTLS: data.BoolDefault("jupyter_verify_tls", true),
-		Agent:            agent,
-		DeveloperMode:    data.BoolDefault("developer_mode", false),
-		GithubToken:      trim("github_token"),
-		HistoryAccess:    data.BoolDefault("history_access", false),
-		TrainingData:     data.BoolDefault("training_data", false),
-		MCPServers:       MCPServers(data),
-		ExplorerTypes:    ExplorerTypes(data),
+		URL:                    strings.TrimRight(trim("url"), "/"),
+		User:                   trim("user"),
+		Password:               password,
+		ChemotionToken:         trim("chemotion_token"),
+		VerifyTLS:              data.BoolDefault("verify_tls", true),
+		AIModel:                trim(keys.Model),
+		ExecutionTimeout:       max(10, timeout),
+		RestartWait:            restart,
+		PromptWidth:            max(360, width),
+		Hotkey:                 trim("hotkey"),
+		AutoRun:                autoRun,
+		JupyterToken:           trim("jupyter_token"),
+		JupyterPassword:        data.Str("jupyter_password"),
+		JupyterFolder:          JupyterFolder(data),
+		JupyterVerifyTLS:       data.BoolDefault("jupyter_verify_tls", true),
+		Agent:                  agent,
+		DeveloperMode:          data.BoolDefault("developer_mode", false),
+		GithubToken:            trim("github_token"),
+		HistoryAccess:          data.BoolDefault("history_access", false),
+		TrainingData:           data.BoolDefault("training_data", false),
+		ChemotionTools:         ChemotionToolsOf(data),
+		ChemotionExtendedTools: data.BoolDefault("chemotion_extended_tools", false),
+		MCPServers:             MCPServers(data),
+		ExplorerTypes:          ExplorerTypes(data),
 	}
 	if keys.URL != "" {
 		cfg.AIURL = strings.TrimRight(trim(keys.URL), "/")
@@ -357,4 +363,12 @@ func orDefault(data *Map, key string, def any) any {
 		return v
 	}
 	return def
+}
+
+// ChemotionToolsOf is the chemotion_tools setting: "skill", else "auto".
+func ChemotionToolsOf(data *Map) string {
+	if strings.TrimSpace(data.Str("chemotion_tools")) == "skill" {
+		return "skill"
+	}
+	return "auto"
 }

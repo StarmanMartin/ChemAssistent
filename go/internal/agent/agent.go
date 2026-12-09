@@ -122,6 +122,9 @@ type Options struct {
 	// Subagent is set in a child agent (made by delegate_task): no delegate_task, save_lesson or MCP
 	// admin tools, and every execute call carries it (CallFrom).
 	Subagent *Subagent
+	// Chemotion (G18): chemotion_api's MCP tools offered as chemotion_<name> tools (also to
+	// children); nil = skill mode.
+	Chemotion ChemotionTools
 }
 
 // Agent is one conversation.
@@ -204,7 +207,7 @@ func validMode(mode string) string {
 func (a *Agent) buildTools() []tools.Tool {
 	return tools.BuildTools(tools.Options{Mode: a.autoRun, Jupyter: a.jupyter, Developer: a.opts.Developer,
 		Headless: a.opts.Headless, Vision: a.vision == nil || *a.vision,
-		Subagents: a.canDelegate(), Subagent: a.opts.Subagent != nil})
+		Subagents: a.canDelegate(), Subagent: a.opts.Subagent != nil, ChemotionMCP: a.opts.Chemotion != nil})
 }
 
 func (a *Agent) emit(kind string, data any) {
@@ -336,6 +339,7 @@ func (a *Agent) ToolDefinitions() []tools.Tool {
 
 func (a *Agent) currentTools() []tools.Tool {
 	list := append([]tools.Tool(nil), a.tools...)
+	list = append(list, a.chemotionToolDefs()...)
 	if a.opts.MCP != nil {
 		list = append(list, a.opts.MCP.OpenAITools()...)
 		if a.mcpAdmin {
@@ -854,19 +858,9 @@ func (a *Agent) dispatch(ctx context.Context, name string, arguments map[string]
 			return "No code given."
 		}
 		answer := a.execute(ctx, argString(arguments, "purpose"), code, target, "")
-		if strings.Contains(answer, tools.FailedText) {
-			a.mu.Lock()
-			a.failedRun = true
-			a.mu.Unlock()
-		} else if strings.Contains(answer, tools.RanText) {
-			a.mu.Lock()
-			reminder := a.failedRun
-			a.failedRun = false // one reminder per fixed failure
-			a.mu.Unlock()
-			if reminder && !a.opts.Headless && a.opts.Subagent == nil { // a child has no save_lesson
-				answer += "\n\n" + tools.LessonReminder
-			}
-		}
+		return a.noteRun(answer)
+	}
+	if answer, ok := a.dispatchChemotion(ctx, name, arguments, raw); ok {
 		return answer
 	}
 	if hub != nil && strings.HasPrefix(name, tools.MCPToolPrefix) && hub.Has(name) {

@@ -111,6 +111,12 @@ const css = `/* The window is transparent around the rounded prompt box. */
     font-size: 11px;
     font-weight: bold;
 }
+.request-target.request-destructive {
+    color: #ff7b72;
+}
+.request-card.waiting.destructive {
+    border-color: #c0505a;
+}
 .request-purpose {
     color: #ffffff;
     font-weight: bold;

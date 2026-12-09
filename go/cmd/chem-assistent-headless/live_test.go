@@ -158,3 +158,118 @@ func TestLiveProgramFakeAIJupyterELN(t *testing.T) {
 	}
 	t.Logf("stderr:\n%s", p.stderr)
 }
+
+// G18: a conversation in MCP mode creates a collection through chemotion_create_collection inside the
+// test collection; the approve event carries tool/arguments/effect. The collection is removed again.
+func TestLiveChemotionToolCreateCollection(t *testing.T) {
+	if os.Getenv("CHEMASSISTENT_JUPYTER") != "1" || os.Getenv("CHEMASSISTENT_ELN") != "1" {
+		t.Skip("set CHEMASSISTENT_JUPYTER=1 and CHEMASSISTENT_ELN=1 for the live test")
+	}
+	home, _ := os.UserHomeDir()
+	token := strings.TrimSpace(string(readOr(t, "CHEMASSISTENT_JUPYTER_TOKEN_FILE", filepath.Join(home, "Deveolop/KIT/ChemAssistent/dev/g0/jupyter-token"))))
+	var eln struct {
+		User     string `json:"ELN_USER"`
+		Password string `json:"ELN_PASS"`
+	}
+	if err := json.Unmarshal(readOr(t, "CHEMASSISTENT_ELN_CONFIG", filepath.Join(home, "Deveolop/KIT/chemotionapi/tests/config.json")), &eln); err != nil {
+		t.Fatal(err)
+	}
+	folder := fmt.Sprintf("go-tests/headless-chem-%d", time.Now().UnixNano())
+	label := fmt.Sprintf("g18-live-%d", time.Now().UnixNano())
+	parent := "/AIExamples/ChemAssistent tests"
+	ai := fakeai.New(
+		fakeai.Turn{ToolCalls: []fakeai.Call{{Name: "chemotion_create_collection",
+			Arguments: map[string]any{"label": label, "parent": map[string]any{"path": parent}}}}},
+		fakeai.Turn{Content: "Created."},
+	)
+	defer ai.Close()
+	p := start(t, "XDG_STATE_HOME="+t.TempDir(), "XDG_CONFIG_HOME="+t.TempDir(), "APPDATA="+t.TempDir(), "LOCALAPPDATA="+t.TempDir())
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("stderr:\n%s", p.stderr)
+		}
+	})
+	jupyterURL := envOr("CHEMASSISTENT_JUPYTER_URL", "http://localhost:8899")
+	cfg := map[string]any{"url": envOr("CHEMASSISTENT_ELN_URL", "http://0.0.0.0:3579"), "user": eln.User, "password": eln.Password,
+		"ai_url": ai.URL(), "ai_token": "t", "ai_model": "fake", "execution_timeout": 300,
+		"jupyter_url": jupyterURL, "jupyter_token": token, "jupyter_folder": folder}
+	params := map[string]any{"config": cfg, "check_version": true, "jupyter": true, "workspace": filepath.Join(t.TempDir(), "ws"), "exchange_dir": t.TempDir()}
+	if tag := os.Getenv("CHEMASSISTENT_API_TAG"); tag != "" {
+		params["api_tag"] = tag
+	}
+	t.Cleanup(func() {
+		req, err := http.NewRequest(http.MethodDelete, strings.TrimRight(jupyterURL, "/")+"/api/contents/"+folder, nil)
+		if err == nil {
+			req.Header.Set("Authorization", "token "+token)
+			if resp, err := http.DefaultClient.Do(req); err == nil {
+				resp.Body.Close()
+			}
+		}
+	})
+	r := p.ok(p.call("start", params, nil))
+	t.Logf("start: release %s chemotion_tools %s", p.str(r, "release"), r["chemotion_tools"])
+	if string(r["chemotion_tools"]) == "null" {
+		t.Skip("this release has no MCP tool catalog")
+	}
+	shutDown := false
+	remove := func() {
+		if shutDown {
+			return
+		}
+		p.call("run_code", map[string]any{"code": "root = instance.get_root_collection()\nroot.delete(variables['path'])\nroot.save()\nresult = True",
+			"variables": map[string]any{"path": parent + "/" + label}, "timeout_s": 120}, nil)
+	}
+	t.Cleanup(func() { // a failed test still removes the collection
+		if t.Failed() {
+			remove()
+		}
+	})
+
+	c := p.ok(p.call("new_conversation", map[string]any{"chemotion_tools": "mcp"}, nil))
+	if p.str(c, "chemotion_tools") != "mcp" {
+		t.Fatalf("conversation: %v", c)
+	}
+	id := p.str(c, "conversation")
+	a := p.ok(p.call("prompt", map[string]any{"conversation": id, "text": "Create a collection."}, func(m map[string]json.RawMessage) bool { return true }))
+	if p.str(a, "answer") != "Created." {
+		t.Fatalf("answer: %v", a)
+	}
+	var approves, execs []map[string]json.RawMessage
+	for _, e := range p.events {
+		switch p.str(e, "event") {
+		case "approve":
+			approves = append(approves, e)
+		case "execution":
+			execs = append(execs, e)
+		}
+	}
+	if len(approves) != 1 || len(execs) != 1 {
+		t.Fatalf("approves %d executions %d: %v", len(approves), len(execs), p.events)
+	}
+	ap := approves[0]
+	var args struct {
+		Label string `json:"label"`
+	}
+	_ = json.Unmarshal(ap["arguments"], &args)
+	if p.str(ap, "tool") != "create_collection" || p.str(ap, "effect") != "write" || args.Label != label || p.str(ap, "target") != "chemotion" {
+		t.Fatalf("approve event: %v", ap)
+	}
+	if ans := p.str(execs[0], "answer"); !strings.Contains(ans, "The code ran successfully.") || p.str(execs[0], "tool") != "create_collection" {
+		t.Fatalf("execution: %v", execs[0])
+	}
+	found := p.ok(p.call("run_code", map[string]any{"code": "result = instance.get_root_collection().get_collection(variables['path']).label",
+		"variables": map[string]any{"path": parent + "/" + label}, "timeout_s": 120}, nil))
+	if string(found["ok"]) != "true" || !strings.Contains(string(found["result"]), label) {
+		t.Fatalf("the collection was not created: %v", found)
+	}
+	remove()
+	gone := p.ok(p.call("run_code", map[string]any{"code": "try:\n    instance.get_root_collection().get_collection(variables['path'])\n    result = 'still there'\nexcept Exception:\n    result = 'gone'",
+		"variables": map[string]any{"path": parent + "/" + label}, "timeout_s": 120}, nil))
+	if !strings.Contains(string(gone["result"]), "gone") {
+		t.Errorf("cleanup: %v", gone)
+	}
+	p.ok(p.call("close", map[string]any{"conversation": id}, nil))
+	p.ok(p.call("shutdown", nil, nil))
+	shutDown = true
+	_ = p.cmd.Wait()
+}

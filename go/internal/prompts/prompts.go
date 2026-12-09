@@ -138,6 +138,9 @@ type Options struct {
 	// SubagentTask (no delegation paragraph, no lesson/MCP-management instructions, an addendum).
 	SubagentIndex int
 	SubagentTask  string
+	// ChemotionMCP (G18): the chemotion_ tools are offered; the first two bullets about Chemotion
+	// change (ChemotionMCPBullets). Zero = off, the recorded prompts stay byte-identical.
+	ChemotionMCP bool
 }
 
 // SystemPrompt is workspace.system_prompt.
@@ -158,10 +161,14 @@ func SystemPrompt(o Options) string {
 	if o.Jupyter {
 		skillsDir = o.SkillsDir
 	}
+	template := SystemPromptTemplate
+	if o.ChemotionMCP {
+		template = chemotionMCPTemplate()
+	}
 	prompt := strings.NewReplacer(
 		"{intro}", intro, "{api_version}", version, "{skills}", SkillLines(o.Workspace, skillsDir),
 		"{running}", running, "{answers}", answers,
-	).Replace(SystemPromptTemplate)
+	).Replace(template)
 	if o.Jupyter {
 		jobs := JupyterJobsText
 		if o.Headless {
@@ -225,4 +232,15 @@ func SubagentAddendum(index int, task string) string {
 		text += "- Your task: " + task + "\n"
 	}
 	return text
+}
+
+// chemotionMCPTemplate is SystemPromptTemplate with its first two Chemotion bullets (from "- The only
+// way" up to the "{skills}{running}" line) replaced by ChemotionMCPBullets.
+func chemotionMCPTemplate() string {
+	const first = "- The only way to read or change data in Chemotion"
+	i, j := strings.Index(SystemPromptTemplate, first), strings.Index(SystemPromptTemplate, "{skills}{running}")
+	if i < 0 || j < i {
+		return SystemPromptTemplate
+	}
+	return SystemPromptTemplate[:i] + ChemotionMCPBullets + SystemPromptTemplate[j:]
 }

@@ -120,6 +120,7 @@ type SettingsWindow struct {
 	// General, Developer, Lessons
 	hotkey                       *gtk.Entry
 	historyAccess, trainingData  *gtk.Switch
+	extendedTools                *gtk.Switch
 	clearHistory                 *gtk.Button
 	historyNote, trainingNote    *gtk.Label
 	exportButton, deleteTraining *gtk.Button
@@ -656,6 +657,7 @@ func (s *SettingsWindow) collect() *settingsform.Values {
 	v.DeveloperMode = s.developer.GetActive()
 	v.GithubToken = entryText(s.githubToken)
 	v.HistoryAccess, v.TrainingData = s.historyAccess.GetActive(), s.trainingData.GetActive()
+	v.ChemotionExtendedTools = s.extendedTools.GetActive()
 	v.StoreFields(s.agentFields())
 	for key, spin := range s.spins {
 		v.Numbers[key] = spin.GetValueAsInt()
