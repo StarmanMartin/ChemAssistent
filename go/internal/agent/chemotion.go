@@ -27,6 +27,9 @@ type ChemotionCall struct {
 	Arguments map[string]any // as the model sent them (decoded)
 	Raw       string         // the raw JSON arguments
 	Effect    string         // "read" | "write" | "destructive"
+	// Operation (G19): for run_read_operation/run_write_operation the delegated tool (arguments
+	// "operation"); "" otherwise.
+	Operation string
 }
 
 type chemotionCallKey struct{}

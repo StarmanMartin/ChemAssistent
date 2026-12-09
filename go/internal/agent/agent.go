@@ -117,6 +117,9 @@ type Options struct {
 
 	// MaxSubagents (G14): the number of subagents that run at once; 0 = no delegate_task tool.
 	MaxSubagents int
+	// HistoryTurns (G19): tool results older than the last HistoryTurns user turns are shortened in
+	// requests (stored messages stay complete); 0 = never.
+	HistoryTurns int
 	// SubagentPrompt is a subagent's system prompt; nil = this agent's SystemPrompt plus a short addendum.
 	SubagentPrompt func(Subagent) string
 	// Subagent is set in a child agent (made by delegate_task): no delegate_task, save_lesson or MCP
