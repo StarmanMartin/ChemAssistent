@@ -240,7 +240,7 @@ func TestLiveSmoke(t *testing.T) {
 	pw.shot(t, "live-5-details")
 	t.Logf("details: %v", labelTexts(w.Details().Content()))
 
-	// 4. the settings install v402.0.1 on the Jupyter server (the real default installer)
+	// 4. the settings install the newest 4.0.2 release on the Jupyter server (the real default installer)
 	closeWindow()
 	var se *settingsEnv
 	se = newSettingsEnv(t, func(o *SettingsOptions) { o.Install = nil; o.ListTags = nil; o.ServerVersion = nil })
@@ -248,8 +248,10 @@ func TestLiveSmoke(t *testing.T) {
 	pumpLong(t, "the version list", 2*time.Minute, func() bool { return se.versionRow.listed && se.versionRow.combo.GetActiveID() != "" })
 	se.versionRow.combo.SetActiveID("4.0.2")
 	pumpFor(300 * time.Millisecond)
-	if se.versionRow.state.SelectedRef(se.versionRow.chosen()) != "v402.0.1" {
-		t.Fatalf("the choice is %q", se.versionRow.chosen())
+	// The newest release of the 4.0.2 line (v402.0.1 until chemotion_api v402.1.0 came out).
+	want := se.versionRow.state.SelectedRef(se.versionRow.chosen())
+	if !strings.HasPrefix(want, "v402.") {
+		t.Fatalf("the choice is %q (ref %q)", se.versionRow.chosen(), want)
 	}
 	settingsShot(t, se, "live-6-settings-ready")
 	click(se.versionRow.button)
@@ -258,10 +260,10 @@ func TestLiveSmoke(t *testing.T) {
 	pumpLong(t, "the install", 6*time.Minute, func() bool { return !se.versionRow.state.Busy })
 	pumpFor(500 * time.Millisecond)
 	settingsShot(t, se, "live-8-settings-installed")
-	if got := se.versionRow.state.InstallText; !strings.Contains(got, "v402.0.1 installed") {
+	if got := se.versionRow.state.InstallText; !strings.Contains(got, want+" installed") {
 		t.Errorf("install text %q", got)
 	}
-	if tag := strings.TrimSpace(readFile(t, filepath.Join(paths.WorkspaceDir(), "chemotionapi.tag"))); tag != "v402.0.1" {
+	if tag := strings.TrimSpace(readFile(t, filepath.Join(paths.WorkspaceDir(), "chemotionapi.tag"))); tag != want {
 		t.Errorf("workspace tag %q", tag)
 	}
 	t.Logf("settings note: %s", se.versionRow.state.Note())

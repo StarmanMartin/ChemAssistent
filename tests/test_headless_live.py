@@ -70,7 +70,7 @@ def test_wrapper_program_jupyter_eln(program, live_config, fake_ai, tmp_path):
     with headless.ChemAssistent(live_config, approve=approve, program=str(program), jupyter=True,
                                 exchange_dir=tmp_path / "exchange", on_execution=executions.append) as assistant:
         assert assistant.release.startswith("v")  # chosen from the server's ELN version (T22)
-        conversation = assistant.conversations.new_conversation()
+        conversation = assistant.conversations.new_conversation(chemotion_tools="skill")  # plain execute_python (tool mode gates it, G20)
         answer = conversation.prompt("Look at my collections, then clean up.")
         assert answer == "The root collection is there; I did not delete anything."
 

@@ -96,7 +96,10 @@ func TestLiveProgramFakeAIJupyterELN(t *testing.T) {
 		t.Fatalf("release: %v", r)
 	}
 
-	c := p.ok(p.call("new_conversation", map[string]any{"extra_body": map[string]any{"cache": map[string]any{"no-cache": true}}}, nil))
+	// Skill mode: this test is about plain execute_python (tool mode would refuse the first one until
+	// chemotion_find_operation was called, G20).
+	c := p.ok(p.call("new_conversation", map[string]any{"extra_body": map[string]any{"cache": map[string]any{"no-cache": true}},
+		"chemotion_tools": "skill"}, nil))
 	id := p.str(c, "conversation")
 	a := p.ok(p.call("prompt", map[string]any{"conversation": id, "text": "Read the root collection, analyse it, then try to delete everything."},
 		func(m map[string]json.RawMessage) bool {
