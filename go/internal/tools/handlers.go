@@ -217,3 +217,60 @@ func UnknownTool(name string, names []string) string {
 	}
 	return fmt.Sprintf("There is no tool %s. Use one of: %s.%s", name, strings.Join(names, ", "), hint)
 }
+
+// DidYouMean is the offered tool name closest to name, or "" when none is close (G20): a bare
+// chemotion tool name finds its chemotion_ tool, else a prefix or small edit-distance match.
+func DidYouMean(name string, names []string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return ""
+	}
+	for _, n := range names {
+		if n == name {
+			return ""
+		}
+	}
+	for _, n := range names {
+		if n == ChemotionPrefix+name {
+			return n
+		}
+	}
+	lower := strings.ToLower(name)
+	best, bestDist := "", 1<<30
+	limit := len(name) / 4
+	if limit < 2 {
+		limit = 2
+	}
+	for _, n := range names {
+		ln := strings.ToLower(n)
+		d := min(editDistance(lower, ln), editDistance(lower, strings.TrimPrefix(ln, ChemotionPrefix)))
+		if len(lower) >= 4 && (strings.HasPrefix(ln, lower) || strings.HasPrefix(lower, ln) ||
+			strings.HasPrefix(ln, ChemotionPrefix+lower)) {
+			d = 0
+		}
+		if d < bestDist && d <= limit {
+			best, bestDist = n, d
+		}
+	}
+	return best
+}
+
+func editDistance(a, b string) int {
+	prev := make([]int, len(b)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		cur := make([]int, len(b)+1)
+		cur[0] = i
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev = cur
+	}
+	return prev[len(b)]
+}

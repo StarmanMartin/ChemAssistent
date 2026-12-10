@@ -91,7 +91,7 @@ func TestChemotionRenderErrorIsTheAnswerWithoutExecuting(t *testing.T) {
 	if len(ex.calls) != 0 {
 		t.Fatalf("executor called: %+v", ex.calls)
 	}
-	eq(t, toolMessages(e.agent), []string{"Error: delete_sample needs confirm: true"})
+	eq(t, toolMessages(e.agent), []string{"Error: delete_sample needs confirm: true\nArguments of chemotion_delete_sample: none"})
 }
 
 func TestChemotionUnknownToolFallsThrough(t *testing.T) {

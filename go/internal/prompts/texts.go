@@ -13,8 +13,11 @@ const ChemotionMCPBullets = "- Read and change Chemotion data with the `chemotio
 	"  Find ids with the read tools before changing anything; a tool that deletes needs `confirm: true`.\n" +
 	"- `chemotion_find_operation` finds any other ELN operation by what it does; a tool it returns can be\n" +
 	"  called directly afterwards.\n" +
-	"- Only when no `chemotion_` tool fits: `execute_python` (package `chemotion_api`{api_version});\n" +
-	"  read `CHEMOTION_API.md` first, never guess method names.\n"
+	"- Write code with `execute_python` (package `chemotion_api`{api_version}) only for what no\n" +
+	"  `chemotion_` tool covers: check `chemotion_find_operation` first, read `CHEMOTION_API.md` before\n" +
+	"  writing code, never guess method names.\n" +
+	"- Work only in the collection the user named; never move, rename or create collections elsewhere\n" +
+	"  unless asked.\n"
 
 // ChemotionMCPSandbox replaces the "execute_python runs in the app's own Python environment" and
 // "Elements are loaded through collections" bullets in that mode (G19; the second is kept, shorter

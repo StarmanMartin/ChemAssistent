@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 
 	"github.com/StarmanMartin/ChemAssistent/go/internal/paths"
 )
@@ -117,12 +118,28 @@ func writeCache(file string, c cacheFile) error {
 	return werr
 }
 
-// Visible is the part of tools the agent may use: the minimum tools always, the extended ones
-// only when extended is on.
+// StandardExtended (G20, owner D3) are catalog tools marked extended that are visible without the
+// "Extended Chemotion tools" setting (found with find_operation, not core).
+var StandardExtended = []string{"create_samples", "create_reaction"}
+
+func isStandardExtended(name string) bool {
+	for _, n := range StandardExtended {
+		if n == name {
+			return true
+		}
+	}
+	return false
+}
+
+// standard reports whether t is offered without the extended setting.
+func standard(t Tool) bool { return !t.Extended || isStandardExtended(t.Name) }
+
+// Visible is the part of tools the agent may use: the standard tools always (the minimum ones and
+// StandardExtended), the other extended ones only when extended is on.
 func Visible(tools []Tool, extended bool) []Tool {
 	out := make([]Tool, 0, len(tools))
 	for _, t := range tools {
-		if extended || !t.Extended {
+		if extended || standard(t) {
 			out = append(out, t)
 		}
 	}
@@ -146,16 +163,17 @@ func Render(ctx context.Context, src Source, tools []Tool, name string, args map
 	if !ok {
 		return "", fmt.Errorf("%q is not a Chemotion tool", name)
 	}
-	if t.Extended && !extended {
+	if !standard(t) && !extended {
 		return "", fmt.Errorf("%s is an extended Chemotion tool; switch on Extended Chemotion tools in the settings", name)
 	}
 	return src.RenderTool(ctx, name, args, extended)
 }
 
-// Counts returns how many minimum and how many extended tools there are.
+// Counts returns how many standard (offered without the setting: the minimum tools and
+// StandardExtended) and how many extended tools there are.
 func Counts(tools []Tool) (minimum, extended int) {
 	for _, t := range tools {
-		if t.Extended {
+		if !standard(t) {
 			extended++
 		} else {
 			minimum++
@@ -164,12 +182,75 @@ func Counts(tools []Tool) (minimum, extended int) {
 	return
 }
 
-// CoreTools (G19, owner D1) are the catalog tools every conversation gets; the rest of the catalog
+// ArgumentsHelp lists the arguments of t from its input schema, required ones first, e.g.
+// "name (string, required), id (integer)" (G20: appended to a render error so the model can correct the call).
+func ArgumentsHelp(t Tool) string {
+	props, _ := t.InputSchema["properties"].(map[string]any)
+	if len(props) == 0 {
+		return "none"
+	}
+	required := map[string]bool{}
+	switch r := t.InputSchema["required"].(type) {
+	case []any:
+		for _, v := range r {
+			if s, ok := v.(string); ok {
+				required[s] = true
+			}
+		}
+	case []string:
+		for _, s := range r {
+			required[s] = true
+		}
+	}
+	names := make([]string, 0, len(props))
+	for n := range props {
+		names = append(names, n)
+	}
+	sort.Slice(names, func(i, j int) bool {
+		if required[names[i]] != required[names[j]] {
+			return required[names[i]]
+		}
+		return names[i] < names[j]
+	})
+	parts := make([]string, 0, len(names))
+	for _, n := range names {
+		typ := ""
+		if p, ok := props[n].(map[string]any); ok {
+			switch v := p["type"].(type) {
+			case string:
+				typ = v
+			case []any:
+				var ts []string
+				for _, x := range v {
+					if s, ok := x.(string); ok {
+						ts = append(ts, s)
+					}
+				}
+				typ = strings.Join(ts, "|")
+			}
+		}
+		var tags []string
+		if typ != "" {
+			tags = append(tags, typ)
+		}
+		if required[n] {
+			tags = append(tags, "required")
+		}
+		if len(tags) == 0 {
+			parts = append(parts, n)
+		} else {
+			parts = append(parts, n+" ("+strings.Join(tags, ", ")+")")
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// CoreTools (G19, owner D1; G20 D3: 17 with create_research_plan) are the catalog tools every conversation gets; the rest of the catalog
 // is found with find_operation and grows into the tool list on demand. Order = order in the request.
 var CoreTools = []string{
 	"get_collection", "list_collections", "list_elements", "search_elements", "get_sample",
 	"create_collection", "update_collection", "get_analyses", "organize", "get_reaction",
-	"get_research_plan", "update_sample", "update_records", "find_operation", "run_read_operation", "run_write_operation",
+	"get_research_plan", "create_research_plan", "update_sample", "update_records", "find_operation", "run_read_operation", "run_write_operation",
 }
 
 // IsCore reports whether name is one of CoreTools.
