@@ -662,7 +662,8 @@ def save_outputs(out, metadata, records):
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", choices=("headless", "opencode"), default="headless")
-    parser.add_argument("--model", choices=MODELS, action="append", help="repeat to select both, the default")
+    parser.add_argument("--model", action="append",
+                        help=f"model id at the AI endpoint; repeat for several (default: {', '.join(MODELS)})")
     parser.add_argument("--runs", type=int, default=1, help="repetitions per task and model")
     parser.add_argument("--only", action="append", choices=[task.id for task in catalog.TASKS])
     parser.add_argument("--list", action="store_true", help="list tasks without contacting services")
@@ -675,6 +676,8 @@ def parse_args(argv=None):
     parser.add_argument("--headless-bin", help="path to the ChemAssistant headless binary")
     parser.add_argument("--saved-chemotion", action="store_true", help="use the saved ELN instead of the local test config")
     parser.add_argument("--ai-url", help="override KI-Toolbox API URL for headless mode")
+    parser.add_argument("--ai-key-env", default="KI_TOOLBOX_API_KEY",
+                        help="environment variable holding the endpoint's API key (default KI_TOOLBOX_API_KEY)")
     parser.add_argument("--server-cache", action="store_true", help="allow the KI-Toolbox response cache in headless mode")
     parser.add_argument("--keep", action="store_true", help="keep the test collections")
     parser.add_argument("--no-transcripts", action="store_true")
@@ -771,13 +774,13 @@ def main(argv=None):
         if eln is not None:
             config = dataclasses.replace(config, **eln)
         endpoint = args.ai_url or base.KI_TOOLBOX_URL
-        key = os.environ.get("KI_TOOLBOX_API_KEY") or (
+        key = os.environ.get(args.ai_key_env) or (
             config.ai_token if config.ai_url.rstrip("/") == endpoint.rstrip("/") else ""
         )
         config = dataclasses.replace(config, agent="api", ai_url=endpoint, ai_token=key)
         if args.backend == "headless":
             if not config.ai_token:
-                raise SystemExit("Set KI_TOOLBOX_API_KEY or save a KI-Toolbox token in ChemAssistant.")
+                raise SystemExit(f"Set {args.ai_key_env} or save a KI-Toolbox token in ChemAssistant.")
 
             def backend(model, prompt):
                 return native_run(config, program, model, prompt, args.timeout, args.server_cache, args.tools)
