@@ -17,9 +17,13 @@ const ChemotionMCPBullets = "- Read and change Chemotion data with the `chemotio
 	"  read `CHEMOTION_API.md` first, never guess method names.\n"
 
 // ChemotionMCPSandbox replaces the "execute_python runs in the app's own Python environment" and
-// "Elements are loaded through collections" bullets in that mode (G19).
+// "Elements are loaded through collections" bullets in that mode (G19; the second is kept, shorter
+// framing: without it the model guessed collection access in the benchmark).
 const ChemotionMCPSandbox = "- `execute_python` has only chemotion_api, its dependencies and the standard library: never install\n" +
-	"  packages or start other programs, even if the auto-run settings would let it run.\n"
+	"  packages or start other programs, even if the auto-run settings would let it run.\n" +
+	"- In that code, elements are loaded through collections, e.g.\n" +
+	"  `instance.get_root_collection().get_collection('Name').get_samples()`;\n" +
+	"  new elements must be `.save()`d.\n"
 
 // SystemPromptTemplate is workspace.SYSTEM_PROMPT after its f-string: {intro}, {api_version}, {skills}, {running}, {answers}.
 const SystemPromptTemplate = "You are ChemAssistent, an assistant for the Chemotion electronic lab notebook (ELN).\n" +

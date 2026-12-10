@@ -59,15 +59,11 @@ func SelectionNote(texts []string) string {
 // (skills/<name>/SKILL.md with name and description in the front matter) as
 // prompt lines; the agent reads them on demand. skillsDir != "" adds the app's
 // own skills (by absolute path), as with JupyterLab.
-func SkillLines(workspace, skillsDir string) string { return skillLines(workspace, skillsDir, false) }
-
-// skillLines is SkillLines; noRelease leaves out the chemotion_api release's skills (G19: with the
-// chemotion_ tools they are about writing code the conversation does not write).
-func skillLines(workspace, skillsDir string, noRelease bool) string {
+func SkillLines(workspace, skillsDir string) string {
 	workspace = filepath.Clean(workspace)
 	var skills []string
-	for i, base := range []string{filepath.Join(workspace, SourceDir, "skills"), skillsDir} {
-		if base == "" || (i == 0 && noRelease) {
+	for _, base := range []string{filepath.Join(workspace, SourceDir, "skills"), skillsDir} {
+		if base == "" {
 			continue
 		}
 		entries, err := os.ReadDir(base)
@@ -170,7 +166,7 @@ func SystemPrompt(o Options) string {
 		template = chemotionMCPTemplate()
 	}
 	prompt := strings.NewReplacer(
-		"{intro}", intro, "{api_version}", version, "{skills}", skillLines(o.Workspace, skillsDir, o.ChemotionMCP),
+		"{intro}", intro, "{api_version}", version, "{skills}", SkillLines(o.Workspace, skillsDir),
 		"{running}", running, "{answers}", answers,
 	).Replace(template)
 	if o.Jupyter {

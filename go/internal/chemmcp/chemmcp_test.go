@@ -166,7 +166,7 @@ func opsCatalog() []Tool {
 }
 
 func TestCoreTools(t *testing.T) {
-	if len(CoreTools) != 14 || CoreTools[0] != "get_collection" || CoreTools[13] != "run_write_operation" {
+	if len(CoreTools) != 16 || CoreTools[0] != "get_collection" || CoreTools[15] != "run_write_operation" {
 		t.Fatalf("core tools: %v", CoreTools)
 	}
 	if !IsCore("find_operation") || IsCore("delete_analysis") {

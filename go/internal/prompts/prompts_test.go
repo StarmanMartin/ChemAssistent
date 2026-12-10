@@ -108,7 +108,7 @@ func TestChemotionMCPPromptSection(t *testing.T) {
 		t.Error("placeholder or old bullet left")
 	}
 	// G19: the code-environment/element-loading bullets are shortened; the rest after them is as in skill mode.
-	if strings.Contains(got, "Elements are loaded through collections") || !strings.Contains(got, ChemotionMCPSandbox) {
+	if strings.Contains(got, "Elements are loaded through collections") || !strings.Contains(got, ChemotionMCPSandbox) || !strings.Contains(got, "elements are loaded through collections") {
 		t.Error("sandbox bullets")
 	}
 	if !strings.HasSuffix(got, base[strings.Index(base, "\n\nAnswer in the language"):]) &&
@@ -117,7 +117,7 @@ func TestChemotionMCPPromptSection(t *testing.T) {
 	}
 }
 
-// The release's skills are code-writing guides: not listed in MCP mode; the app's own skills stay.
+// MCP mode lists the release's skills too (the model needs them for code no tool covers) and the app's own.
 func TestChemotionMCPPromptSizes(t *testing.T) {
 	setLessons(t, "", false)
 	ws := t.TempDir()
@@ -151,7 +151,7 @@ func TestChemotionMCPPromptSizes(t *testing.T) {
 		SystemPromptTemplate[:strings.Index(SystemPromptTemplate, "- The only way")] + oldBullets +
 			SystemPromptTemplate[strings.Index(SystemPromptTemplate, "{skills}{running}"):])
 	t.Logf("system prompt chars: skill mode %d, MCP mode %d (G18 MCP mode: its Chemotion part alone %d)", len(skill), len(mcp), len(g18))
-	if strings.Contains(mcp, "chemotionapi/skills/chemotion-api") || !strings.Contains(mcp, "jupyter-calculations") {
+	if !strings.Contains(mcp, "chemotionapi/skills/chemotion-api") || !strings.Contains(mcp, "jupyter-calculations") {
 		t.Error("skill lines in MCP mode")
 	}
 	if len(mcp) >= len(skill) {
@@ -161,8 +161,10 @@ func TestChemotionMCPPromptSizes(t *testing.T) {
 	part := func(p string) string {
 		return p[strings.Index(p, "How you work with Chemotion:"):strings.Index(p, DesktopAnswers)]
 	}
-	if len(part(mcp)) > len(part(g18)) {
-		t.Errorf("MCP Chemotion part %d longer than G18's %d", len(part(mcp)), len(part(g18)))
+	// Kept about G18's size: the find_operation bullet replaces what the shorter sandbox bullet saves
+	// (the element-loading hint stays; without it the benchmark's model guessed collection access).
+	if len(part(mcp)) > len(part(g18))+100 {
+		t.Errorf("MCP Chemotion part %d much longer than G18's %d", len(part(mcp)), len(part(g18)))
 	}
 	t.Logf("Chemotion part: MCP now %d, G18 %d", len(part(mcp)), len(part(g18)))
 }

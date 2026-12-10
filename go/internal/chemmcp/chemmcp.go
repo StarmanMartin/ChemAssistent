@@ -169,7 +169,7 @@ func Counts(tools []Tool) (minimum, extended int) {
 var CoreTools = []string{
 	"get_collection", "list_collections", "list_elements", "search_elements", "get_sample",
 	"create_collection", "update_collection", "get_analyses", "organize", "get_reaction",
-	"get_research_plan", "find_operation", "run_read_operation", "run_write_operation",
+	"get_research_plan", "update_sample", "update_records", "find_operation", "run_read_operation", "run_write_operation",
 }
 
 // IsCore reports whether name is one of CoreTools.

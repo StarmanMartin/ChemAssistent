@@ -18,7 +18,7 @@ func newOpsCatalog() opsCatalog {
 		return chemmcp.Tool{Name: name, Description: name, Effect: effect}
 	}
 	return opsCatalog{[]chemmcp.Tool{
-		mk("update_sample", "write"), mk("delete_analysis", "destructive"), mk("get_sample", "read"),
+		mk("update_wellplate", "write"), mk("delete_analysis", "destructive"), mk("get_sample", "read"),
 		mk("get_collection", "read"), mk("create_collection", "write"), mk("create_wellplate", "write"),
 		mk("find_operation", "read"), mk("run_read_operation", "read"), mk("run_write_operation", "destructive"),
 	}}
@@ -40,7 +40,7 @@ func chemNames(request map[string]any) []string {
 }
 
 func TestCoreToolsThenGrowthAtTheEnd(t *testing.T) {
-	ex := &chemExec{reply: "The code ran successfully.\n\nresult = [{\"name\":\"delete_analysis\",\"effect\":\"destructive\"},{\"name\":\"nope\"},{\"name\":\"update_sample\"}]"}
+	ex := &chemExec{reply: "The code ran successfully.\n\nresult = [{\"name\":\"delete_analysis\",\"effect\":\"destructive\"},{\"name\":\"nope\"},{\"name\":\"update_wellplate\"}]"}
 	step := 0
 	e := newSubEnv(t, ex, func(body map[string]any) fakeai.Turn {
 		if isChild(body) {
@@ -66,8 +66,8 @@ func TestCoreToolsThenGrowthAtTheEnd(t *testing.T) {
 	core := []string{"chemotion_get_collection", "chemotion_get_sample", "chemotion_create_collection", "chemotion_find_operation",
 		"chemotion_run_read_operation", "chemotion_run_write_operation"}
 	eq(t, chemNames(reqs[0]), core)
-	eq(t, chemNames(reqs[1]), append(append([]string(nil), core...), "chemotion_delete_analysis", "chemotion_update_sample"))
-	eq(t, chemNames(reqs[3]), append(append([]string(nil), core...), "chemotion_delete_analysis", "chemotion_update_sample", "chemotion_create_wellplate"))
+	eq(t, chemNames(reqs[1]), append(append([]string(nil), core...), "chemotion_delete_analysis", "chemotion_update_wellplate"))
+	eq(t, chemNames(reqs[3]), append(append([]string(nil), core...), "chemotion_delete_analysis", "chemotion_update_wellplate", "chemotion_create_wellplate"))
 	// The tools array of request k is a prefix of request k+1's.
 	for k := 0; k+1 < len(reqs); k++ {
 		a, b := reqs[k]["tools"].([]any), reqs[k+1]["tools"].([]any)
@@ -104,7 +104,7 @@ func TestEffectOfWriteOperation(t *testing.T) {
 		if lastOf(body)["role"] == "tool" {
 			step++
 			if step == 1 {
-				return fakeai.Turn{ToolCalls: []fakeai.Call{call("chemotion_run_write_operation", args("operation", "update_sample"), "w2")}}
+				return fakeai.Turn{ToolCalls: []fakeai.Call{call("chemotion_run_write_operation", args("operation", "update_wellplate"), "w2")}}
 			}
 			return fakeai.Turn{Content: "done"}
 		}
@@ -116,7 +116,7 @@ func TestEffectOfWriteOperation(t *testing.T) {
 	}
 	eq(t, ex.calls[0].call.Effect, "destructive")
 	eq(t, ex.calls[1].call.Effect, "write")
-	eq(t, ex.calls[1].call.Operation, "update_sample")
+	eq(t, ex.calls[1].call.Operation, "update_wellplate")
 }
 
 func TestSubagentGrowsFromItsOwnMessages(t *testing.T) {
@@ -126,7 +126,7 @@ func TestSubagentGrowsFromItsOwnMessages(t *testing.T) {
 			if lastOf(body)["role"] == "tool" {
 				return fakeai.Turn{Content: "child done"}
 			}
-			return fakeai.Turn{ToolCalls: []fakeai.Call{call("chemotion_update_sample", args(), "k1")}}
+			return fakeai.Turn{ToolCalls: []fakeai.Call{call("chemotion_update_wellplate", args(), "k1")}}
 		}
 		if lastOf(body)["role"] == "tool" {
 			return fakeai.Turn{Content: "merged"}
@@ -145,15 +145,15 @@ func TestSubagentGrowsFromItsOwnMessages(t *testing.T) {
 	if len(childReqs) != 2 {
 		t.Fatalf("child requests %d", len(childReqs))
 	}
-	if n := chemNames(childReqs[0]); n[len(n)-1] == "chemotion_update_sample" {
+	if n := chemNames(childReqs[0]); n[len(n)-1] == "chemotion_update_wellplate" {
 		t.Fatalf("grown too early: %v", n)
 	}
-	if n := chemNames(childReqs[1]); n[len(n)-1] != "chemotion_update_sample" {
+	if n := chemNames(childReqs[1]); n[len(n)-1] != "chemotion_update_wellplate" {
 		t.Fatalf("child did not grow: %v", n)
 	}
 	for _, b := range parentReqs { // the parent never called it
 		for _, n := range chemNames(b) {
-			if n == "chemotion_update_sample" {
+			if n == "chemotion_update_wellplate" {
 				t.Fatal("parent grew from the child's calls")
 			}
 		}
