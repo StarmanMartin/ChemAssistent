@@ -27,6 +27,9 @@ type ChemotionCall struct {
 	Arguments map[string]any // as the model sent them (decoded)
 	Raw       string         // the raw JSON arguments
 	Effect    string         // "read" | "write" | "destructive"
+	// Operation (G19): for run_read_operation/run_write_operation the delegated tool (arguments
+	// "operation"); "" otherwise.
+	Operation string
 }
 
 type chemotionCallKey struct{}
@@ -46,14 +49,64 @@ func ChemotionCallFrom(ctx context.Context) (ChemotionCall, bool) {
 	return c, ok
 }
 
-// chemotionToolDefs are the model's definitions of the catalog's tools.
-func (a *Agent) chemotionToolDefs() []tools.Tool {
+// chemotionCoreDefs are the model's definitions of the core catalog tools (G19, chemmcp.CoreTools
+// order; only the visible ones).
+func (a *Agent) chemotionCoreDefs() []tools.Tool {
 	if a.opts.Chemotion == nil {
 		return nil
 	}
+	visible := a.opts.Chemotion.Tools()
 	var list []tools.Tool
-	for _, t := range a.opts.Chemotion.Tools() {
-		list = append(list, tools.ChemotionTool(t))
+	for _, name := range chemmcp.CoreTools {
+		if t, ok := chemmcp.Find(visible, name); ok {
+			list = append(list, tools.ChemotionTool(t))
+		}
+	}
+	return list
+}
+
+// chemotionGrownDefs are the definitions of the non-core tools the conversation has used or found
+// (G19, owner D1), first seen first. Derived from a.messages alone, so Restore and subagents (their
+// own messages) get the same list, and it never shrinks: messages are only appended.
+func (a *Agent) chemotionGrownDefs() []tools.Tool {
+	if a.opts.Chemotion == nil {
+		return nil
+	}
+	visible := a.opts.Chemotion.Tools()
+	var list []tools.Tool
+	seen := map[string]bool{}
+	add := func(name string) {
+		if seen[name] || chemmcp.IsCore(name) {
+			return
+		}
+		if t, ok := chemmcp.Find(visible, name); ok {
+			seen[name] = true
+			list = append(list, tools.ChemotionTool(t))
+		}
+	}
+	finds := map[string]bool{} // ids of find_operation calls
+	for _, m := range a.messages {
+		switch m["role"] {
+		case "assistant":
+			for _, call := range toolCallsOf(m) {
+				name := pyStr(asMap(call["function"])["name"])
+				if !strings.HasPrefix(name, tools.ChemotionPrefix) {
+					continue
+				}
+				short := strings.TrimPrefix(name, tools.ChemotionPrefix)
+				if short == "find_operation" {
+					finds[pyStr(call["id"])] = true
+				} else {
+					add(short)
+				}
+			}
+		case "tool":
+			if finds[pyStr(m["tool_call_id"])] {
+				for _, n := range chemmcp.FoundNames(MessageText(m["content"]), visible) {
+					add(n)
+				}
+			}
+		}
 	}
 	return list
 }
@@ -97,7 +150,10 @@ func CallChemotion(ctx context.Context, cat ChemotionTools, ex Executor, name st
 	if raw == "" {
 		raw = "{}"
 	}
-	call := ChemotionCall{Name: short, Arguments: arguments, Raw: raw, Effect: tool.Effect}
+	call := ChemotionCall{Name: short, Arguments: arguments, Raw: raw, Effect: chemmcp.EffectOf(cat.Tools(), short, arguments)}
+	if short == chemmcp.RunReadOperation || short == chemmcp.RunWriteOperation {
+		call.Operation, _ = arguments["operation"].(string)
+	}
 	return ex.Execute(WithChemotionCall(ctx, call), tools.ToolSummary(name, arguments), code, "chemotion", name), true
 }
 

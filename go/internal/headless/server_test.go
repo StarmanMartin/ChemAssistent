@@ -764,10 +764,12 @@ func (h *harness) newChemConversation(params map[string]any) message {
 	return h.call("new_conversation", params, nil)
 }
 
+// sentTools is the tool list of the last request (G19: a non-core tool called directly joins the list
+// at its end, so it is in the requests after the call).
 func sentTools(h *harness) []string {
 	var names []string
 	reqs := h.ai.Requests()
-	list, _ := reqs[0]["tools"].([]any)
+	list, _ := reqs[len(reqs)-1]["tools"].([]any)
 	for _, t := range list {
 		fn, _ := t.(map[string]any)["function"].(map[string]any)
 		names = append(names, fn["name"].(string))

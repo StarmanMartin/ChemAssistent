@@ -217,7 +217,7 @@ func (c *Conversation) newBuiltinAgent() Agent {
 	prompt := prompts.SystemPrompt(main)
 	return agent.New(agent.Options{
 		URL: cfg.AIURL, Token: cfg.AIToken, Model: cfg.AIModel, SystemPrompt: prompt, Execute: c,
-		MaxSubagents: MaxSubagents, Chemotion: c.chem,
+		MaxSubagents: MaxSubagents, Chemotion: c.chem, HistoryTurns: historyTurns(c.chem != nil),
 		SubagentPrompt: func(s agent.Subagent) string {
 			o := base // a copy: Subagents stays false in a child
 			o.SubagentIndex, o.SubagentTask = s.Index, s.Task
@@ -945,7 +945,7 @@ func (c *Conversation) Execute(ctx context.Context, purpose, code, target, tool 
 		text += " · MCP"
 	}
 	if card.chem != nil {
-		text += " · " + ChemotionTag(card.chem.Name)
+		text += " · " + ChemotionTag(ChemotionLabel(*card.chem))
 	}
 	if auto != "" {
 		text += " · auto-run"

@@ -100,6 +100,9 @@ func AnswerText(req Request, res Result) string {
 	if isMCP(req.Target) {
 		return mcpAnswerText(req, res)
 	}
+	if isChemotionTool(req) {
+		return chemotionAnswerText(req, res)
+	}
 	var parts []string
 	jupyter := req.Target == TargetJupyter || req.Target == TargetJob
 	if req.edited() {

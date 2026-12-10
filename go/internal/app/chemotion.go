@@ -114,6 +114,13 @@ func (c *chemotionCatalog) Render(ctx context.Context, name string, args map[str
 	return chemmcp.Render(ctx, c.src, c.all, name, args, c.extended)
 }
 
+func historyTurns(toolMode bool) int {
+	if toolMode {
+		return executor.HistoryTurnsToolMode
+	}
+	return 0
+}
+
 // Chemotion is the conversation's chemotion_ tools; nil in skill mode.
 func (c *Conversation) Chemotion() agent.ChemotionTools { return c.chem }
 

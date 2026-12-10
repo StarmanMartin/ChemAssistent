@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -152,5 +153,63 @@ func TestAvailable(t *testing.T) {
 	}
 	if !Available(ws) {
 		t.Fatal("min_tools.json exists")
+	}
+}
+
+func opsCatalog() []Tool {
+	return []Tool{
+		{Name: "find_operation", Effect: EffectRead}, {Name: "run_read_operation", Effect: EffectRead},
+		{Name: "run_write_operation", Effect: EffectDestructive},
+		{Name: "delete_analysis", Effect: EffectDestructive}, {Name: "update_sample", Effect: EffectWrite},
+		{Name: "get_sample", Effect: EffectRead}, {Name: "create_wellplate", Effect: EffectWrite},
+	}
+}
+
+func TestCoreTools(t *testing.T) {
+	if len(CoreTools) != 16 || CoreTools[0] != "get_collection" || CoreTools[15] != "run_write_operation" {
+		t.Fatalf("core tools: %v", CoreTools)
+	}
+	if !IsCore("find_operation") || IsCore("delete_analysis") {
+		t.Error("IsCore")
+	}
+}
+
+func TestEffectOf(t *testing.T) {
+	cat := opsCatalog()
+	cases := []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"get_sample", nil, EffectRead},
+		{"delete_analysis", nil, EffectDestructive},
+		{"run_write_operation", map[string]any{"operation": "delete_analysis"}, EffectDestructive},
+		{"run_write_operation", map[string]any{"operation": "update_sample"}, EffectWrite},
+		{"run_write_operation", map[string]any{"operation": "nope"}, EffectDestructive},
+		{"run_write_operation", nil, EffectDestructive},
+		{"run_read_operation", map[string]any{"operation": "get_sample"}, EffectRead},
+		{"run_read_operation", map[string]any{"operation": "nope"}, EffectRead},
+		{"run_read_operation", map[string]any{"operation": "delete_analysis"}, EffectDestructive}, // never lowered
+		{"unknown_tool", nil, EffectDestructive},
+	}
+	for _, c := range cases {
+		if got := EffectOf(cat, c.name, c.args); got != c.want {
+			t.Errorf("%s %v: %s, want %s", c.name, c.args, got, c.want)
+		}
+	}
+}
+
+func TestFoundNames(t *testing.T) {
+	cat := opsCatalog()
+	indented := "The code ran successfully.\n\nresult = [\n {\n  \"name\": \"delete_analysis\",\n  \"effect\": \"destructive\",\n  \"description\": \"x\",\n  \"input_schema\": {\"properties\": {\"name\": {\"type\": \"string\"}}}\n },\n {\n  \"name\": \"hidden_tool\",\n  \"effect\": \"read\"\n },\n {\n  \"name\": \"update_sample\"\n },\n {\"name\": \"delete_analysis\"}\n]\n"
+	if got := FoundNames(indented, cat); !reflect.DeepEqual(got, []string{"delete_analysis", "update_sample"}) {
+		t.Errorf("indented: %v", got)
+	}
+	compact := `result = [{"name":"create_wellplate","effect":"write"},{"name":"get_sample"}]`
+	if got := FoundNames(compact, cat); !reflect.DeepEqual(got, []string{"create_wellplate", "get_sample"}) {
+		t.Errorf("compact: %v", got)
+	}
+	if got := FoundNames("Error: nothing", cat); got != nil {
+		t.Errorf("none: %v", got)
 	}
 }

@@ -117,6 +117,9 @@ type Options struct {
 
 	// MaxSubagents (G14): the number of subagents that run at once; 0 = no delegate_task tool.
 	MaxSubagents int
+	// HistoryTurns (G19): tool results older than the last HistoryTurns user turns are shortened in
+	// requests (stored messages stay complete); 0 = never.
+	HistoryTurns int
 	// SubagentPrompt is a subagent's system prompt; nil = this agent's SystemPrompt plus a short addendum.
 	SubagentPrompt func(Subagent) string
 	// Subagent is set in a child agent (made by delegate_task): no delegate_task, save_lesson or MCP
@@ -339,14 +342,15 @@ func (a *Agent) ToolDefinitions() []tools.Tool {
 
 func (a *Agent) currentTools() []tools.Tool {
 	list := append([]tools.Tool(nil), a.tools...)
-	list = append(list, a.chemotionToolDefs()...)
+	list = append(list, a.chemotionCoreDefs()...)
 	if a.opts.MCP != nil {
 		list = append(list, a.opts.MCP.OpenAITools()...)
 		if a.mcpAdmin {
 			list = append(list, tools.MCPAdminTools()...)
 		}
 	}
-	return list
+	// G19: the tools the conversation has grown go last, so the list only ever grows at its end.
+	return append(list, a.chemotionGrownDefs()...)
 }
 
 func resolvePath(p string) string {
@@ -641,7 +645,11 @@ func (a *Agent) imagesRefused(err error) bool {
 }
 
 func (a *Agent) request() Request {
-	return Request{Model: a.model, Messages: RequestMessages(a.messages), Tools: a.currentTools(), ExtraBody: a.opts.ExtraBody}
+	msgs := RequestMessages(a.messages)
+	if a.opts.HistoryTurns > 0 { // G19: only the request is cut, a.messages stay complete
+		msgs = CutOldToolResults(msgs, a.opts.HistoryTurns, CutKeepChars)
+	}
+	return Request{Model: a.model, Messages: msgs, Tools: a.currentTools(), ExtraBody: a.opts.ExtraBody}
 }
 
 // complete is one streamed chat completion; it appends the assistant message

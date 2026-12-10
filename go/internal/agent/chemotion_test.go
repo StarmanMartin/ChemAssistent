@@ -130,8 +130,8 @@ func TestChemotionToolListAndSubagents(t *testing.T) {
 		if !strings.Contains(strings.Join(names, ","), "chemotion_create_collection") {
 			t.Fatalf("tools without chemotion_: %v", names)
 		}
-		// after the built-in ones
-		if names[len(names)-1] != "chemotion_delete_sample" {
+		// G19: the core tools come after the built-in ones; delete_sample is not core and not found yet
+		if names[len(names)-1] != "chemotion_create_collection" || strings.Contains(strings.Join(names, ","), "delete_sample") {
 			t.Fatalf("order %v", names)
 		}
 	}

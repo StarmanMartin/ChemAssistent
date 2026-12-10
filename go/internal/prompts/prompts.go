@@ -235,12 +235,17 @@ func SubagentAddendum(index int, task string) string {
 }
 
 // chemotionMCPTemplate is SystemPromptTemplate with its first two Chemotion bullets (from "- The only
-// way" up to the "{skills}{running}" line) replaced by ChemotionMCPBullets.
+// way" up to the "{skills}{running}" line) replaced by ChemotionMCPBullets, and the bullets about the
+// code's environment and loading elements (from "- `execute_python` runs in the app's" up to the blank
+// line before {answers}) replaced by ChemotionMCPSandbox.
 func chemotionMCPTemplate() string {
 	const first = "- The only way to read or change data in Chemotion"
+	const env = "- `execute_python` runs in the app's own Python environment"
+	const tail = "\n\n{answers}"
 	i, j := strings.Index(SystemPromptTemplate, first), strings.Index(SystemPromptTemplate, "{skills}{running}")
-	if i < 0 || j < i {
+	k, l := strings.Index(SystemPromptTemplate, env), strings.Index(SystemPromptTemplate, tail)
+	if i < 0 || j < i || k < j || l < k {
 		return SystemPromptTemplate
 	}
-	return SystemPromptTemplate[:i] + ChemotionMCPBullets + SystemPromptTemplate[j:]
+	return SystemPromptTemplate[:i] + ChemotionMCPBullets + SystemPromptTemplate[j:k] + ChemotionMCPSandbox + SystemPromptTemplate[l:]
 }
