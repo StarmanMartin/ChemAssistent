@@ -14,7 +14,8 @@ const ChemotionMCPBullets = "- Read and change Chemotion data with the `chemotio
 	"- `chemotion_find_operation` finds any other ELN operation by what it does; a tool it returns can be\n" +
 	"  called directly afterwards.\n" +
 	"- Write code with `execute_python` (package `chemotion_api`{api_version}) only for what no\n" +
-	"  `chemotion_` tool covers: check `chemotion_find_operation` first, read `CHEMOTION_API.md` before\n" +
+	"  `chemotion_` tool covers: `execute_python` is refused until you have called\n" +
+	"  `chemotion_find_operation` once; read `CHEMOTION_API.md` before\n" +
 	"  writing code, never guess method names.\n" +
 	"- Work only in the collection the user named; never move, rename or create collections elsewhere\n" +
 	"  unless asked.\n"
