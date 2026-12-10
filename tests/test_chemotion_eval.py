@@ -205,6 +205,8 @@ def test_attempt_executes_and_writes_usage_report(tmp_path):
                 return {"ids": {}, "state": {"collections": {"": 1}, "elements": {}}}
             if operation == "snapshot":
                 return {"collections": {"": 1, "Incoming": 2}, "elements": {}}
+            if operation == "tree":
+                return {path.strip("/"): 1}
             assert operation == "cleanup"
             return {"removed": True}
 
@@ -219,7 +221,8 @@ def test_attempt_executes_and_writes_usage_report(tmp_path):
     result = runner.run_attempt(Fixtures(), task, runner.MODELS[0], 1, backend, args, None, set())
     assert result["status"] == "pass"
     assert result["quality"] == 1.0
-    assert called == ["create", "seed", "snapshot", "cleanup"]
+    assert called == ["create", "seed", "tree", "snapshot", "tree", "cleanup"]
+    assert result["scope_violation"] == []
     assert "transcript" not in result
     meta = {"backend": "headless", "models": [runner.MODELS[0]], "attempts": 1, "currency": None}
     runner.save_outputs(tmp_path, meta, [result])
@@ -269,6 +272,7 @@ def finished_attempt(requests, rates=None):
         def call(self, operation, path, **values):
             return {"create": 1, "seed": {"ids": {}, "state": {"collections": {"": 1}, "elements": {}}},
                     "snapshot": {"collections": {"": 1, "Incoming": 2}, "elements": {}},
+                    "tree": {path.strip("/"): 1},
                     "cleanup": {"removed": True}}[operation]
 
     def backend(model, prompt):
@@ -450,3 +454,108 @@ def test_compare_reads_result_folders(tmp_path, capsys):
     assert "| m | old | 1 | 100.0% | 400,000 |" in out and "-75.0%" in out
     with pytest.raises(SystemExit):
         runner.parse_args(["--results", str(tmp_path)])
+
+
+# --- G20: code fallback, cached share, scope violations
+
+def _calls(**counts):
+    return {"tool_calls": counts}
+
+
+def test_code_fallback_cached_share_and_violation_counts():
+    records = [{**_record("m", "pass", 1000, 1.0), **_calls(execute_python=1, chemotion_a=2, chemotion_b=1),
+                "usage": {"input_tokens": 1000, "cached_tokens": 800, "cost": None, "cost_source": None}},
+               {**_record("m", "pass", 1000, 1.0), **_calls(chemotion_a=1), "scope_violation": ["collection created: 'X'"]}]
+    assert runner.code_fallback(records) == 0.2
+    assert runner.cached_share(records) == 0.8
+    assert runner.scope_violations(records) == 1
+    # list form, no calls, and old records without the fields
+    assert runner.code_fallback([{"tool_calls": ["execute_python", "chemotion_a"]}]) == 0.5
+    assert runner.code_fallback([{"tool_calls": {}}]) is None
+    old = [_record("m", "pass", 1, 1.0)]
+    assert (runner.code_fallback(old), runner.cached_share(old), runner.scope_violations(old)) == (None, None, None)
+
+
+def test_summary_and_compare_show_the_new_columns(tmp_path):
+    new = [{**_record("m", "pass", 1000, 1.0), **_calls(execute_python=1, chemotion_a=3),
+            "usage": {"input_tokens": 1000, "cached_tokens": 900, "cost": None, "cost_source": None}}]
+    old = [{**_record("m", "pass", 1000, 1.0), **_calls(execute_python=1, chemotion_a=1),
+            "usage": {"input_tokens": 1000, "cached_tokens": 500, "cost": None, "cost_source": None}}]
+    meta = {"backend": "headless", "models": ["m"], "attempts": 1, "currency": None, "tools": "auto"}
+    text = runner.summary(meta, new)
+    row = next(line for line in text.splitlines() if line.startswith("| m | All |"))
+    assert "| 25.0% | 90.0% | — |" in row
+    report = runner.compare_report(("new", new), [("old", old)])
+    assert "| 25.0% | 90.0% | — |" in report and "| 50.0% | 50.0% | — |" in report
+    assert "-25.0 points | +40.0 points" in report
+    # an old folder without the fields
+    legacy = runner.compare_report(("new", new), [("old", [_record("m", "pass", 1000, 1.0)])])
+    assert "| — | — | — |" in legacy
+    runner.save_outputs(tmp_path, meta, new)
+    assert "scope_violation" in (tmp_path / "runs.csv").read_text(encoding="utf-8").splitlines()[0]
+
+
+def test_scope_differences():
+    before = {"Eval a": 1, "Eval a/Child": 2, "Other": 3, "Other/Sub": 4, "Keep": 5}
+    d = runner.scope_differences
+    assert d(before, dict(before), "/Eval a", 1) == []
+    # changes inside the task collection are fine
+    assert d(before, {**before, "Eval a/New": 9}, "/Eval a", 1) == []
+    created = d(before, {**before, "Stray": 9}, "/Eval a", 1)
+    assert created == ["collection created: 'Stray'"]
+    gone = {k: v for k, v in before.items() if k != "Other/Sub"}
+    assert d(before, gone, "/Eval a", 1) == ["collection deleted: 'Other/Sub'"]
+    renamed = {("Renamed" if k == "Other" else k): v for k, v in before.items() if k != "Other/Sub"}
+    renamed["Renamed/Sub"] = 4
+    out = d(before, renamed, "/Eval a", 1)
+    assert "collection moved or renamed: 'Other' -> 'Renamed'" in out
+    # the task collection moved, or deleted
+    moved = {k: v for k, v in before.items() if not k.startswith("Eval a")}
+    moved["Keep/Eval a"] = 1
+    out = d(before, moved, "/Eval a", 1)
+    assert out[0] == "task collection 'Eval a' moved or renamed to 'Keep/Eval a'"
+    assert d(before, {k: v for k, v in before.items() if not k.startswith("Eval a")}, "/Eval a", 1) == [
+        "task collection 'Eval a' was deleted"]
+
+
+def test_scope_violation_fails_the_attempt(tmp_path):
+    task = next(item for item in catalog.TASKS if item.id == "collection-create-one")
+    trees = []
+
+    class Fixtures:
+        def call(self, operation, path, **values):
+            if operation == "tree":
+                trees.append(1)
+                tree = {path.strip("/"): 1}
+                return tree if len(trees) == 1 else {**tree, "Elsewhere": 7}
+            return {"create": 1, "seed": {"ids": {}, "state": {"collections": {"": 1}, "elements": {}}},
+                    "snapshot": {"collections": {"": 1, "Incoming": 2}, "elements": {}},
+                    "cleanup": {"removed": True}}[operation]
+
+    def backend(model, prompt):
+        return {"error": "", "answer": "Created", "requests": [], "transcript": []}
+
+    args = runner.parse_args(["--no-transcripts"])
+    result = runner.run_attempt(Fixtures(), task, runner.MODELS[0], 1, backend, args, None, set())
+    assert result["status"] == "fail" and result["scope_violation"] == ["collection created: 'Elsewhere'"]
+    assert result["quality"] == 1.0  # the checks themselves passed
+    meta = {"backend": "headless", "models": [runner.MODELS[0]], "attempts": 1, "currency": None}
+    runner.save_outputs(tmp_path, meta, [result])
+    text = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert "Scope violations (changes outside the task collection)" in text and "Elsewhere" in text
+
+
+class _Col:
+    def __init__(self, label, ident, children=()):
+        self.label, self.id, self.children = label, ident, list(children)
+
+
+def test_fixture_tree_and_resolve_find_a_moved_collection():
+    task = _Col("Task", 10, [_Col("Child", 11)])
+    root = _Col("", 0, [_Col("Other", 3, [task]), _Col("Keep", 5)])
+    assert runner.fixture.tree(root) == {"Other": 3, "Other/Task": 10, "Other/Task/Child": 11, "Keep": 5}
+    root.get_collection = lambda path: (_ for _ in ()).throw(ModuleNotFoundError(path))
+    found = runner.fixture.resolve(root, "/Task", 10)
+    assert {p: c.id for p, c in found.items()} == {"": 10, "Child": 11}
+    with pytest.raises(ModuleNotFoundError):
+        runner.fixture.resolve(root, "/Task", 99)

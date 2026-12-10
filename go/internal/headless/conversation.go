@@ -379,7 +379,10 @@ func (c *conversation) approve(ctx context.Context, req executor.Request) bool {
 	// A chemotion_ tool the catalog marks as changing data is never read-only, whatever the heuristic says.
 	e, _ := effect.(string)
 	changes := e == chemmcp.EffectWrite || e == chemmcp.EffectDestructive
-	if !changes && (req.Target == executor.TargetChemotion || req.Target == executor.TargetJupyter) {
+	// D1 (G20): the catalog's "read" is trusted: no heuristic check for such a call.
+	if e == chemmcp.EffectRead && req.Target == executor.TargetChemotion {
+		readOnly = true
+	} else if !changes && (req.Target == executor.TargetChemotion || req.Target == executor.TargetJupyter) {
 		rctx, cancel := context.WithTimeout(ctx, readOnlyTimeout)
 		ro, _, err := c.runner.ReadOnly(rctx, req.Code)
 		cancel()
