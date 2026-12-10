@@ -145,7 +145,7 @@ func CallChemotion(ctx context.Context, cat ChemotionTools, ex Executor, name st
 	}
 	code, err := cat.Render(ctx, short, arguments)
 	if err != nil {
-		return "Error: " + err.Error(), true
+		return "Error: " + err.Error() + "\nArguments of " + name + ": " + chemmcp.ArgumentsHelp(*tool), true
 	}
 	if raw == "" {
 		raw = "{}"

@@ -166,7 +166,7 @@ func opsCatalog() []Tool {
 }
 
 func TestCoreTools(t *testing.T) {
-	if len(CoreTools) != 16 || CoreTools[0] != "get_collection" || CoreTools[15] != "run_write_operation" {
+	if len(CoreTools) != 17 || CoreTools[0] != "get_collection" || CoreTools[16] != "run_write_operation" || CoreTools[11] != "create_research_plan" {
 		t.Fatalf("core tools: %v", CoreTools)
 	}
 	if !IsCore("find_operation") || IsCore("delete_analysis") {
@@ -211,5 +211,43 @@ func TestFoundNames(t *testing.T) {
 	}
 	if got := FoundNames("Error: nothing", cat); got != nil {
 		t.Errorf("none: %v", got)
+	}
+}
+
+func TestStandardExtendedVisibleWithoutTheSetting(t *testing.T) {
+	cat := []Tool{
+		{Name: "get_sample", Effect: EffectRead},
+		{Name: "create_samples", Effect: EffectWrite, Extended: true},
+		{Name: "create_reaction", Effect: EffectWrite, Extended: true},
+		{Name: "delete_all", Effect: EffectDestructive, Extended: true},
+	}
+	if got := Visible(cat, false); len(got) != 3 || got[1].Name != "create_samples" || got[2].Name != "create_reaction" {
+		t.Fatalf("visible: %v", got)
+	}
+	if got := Visible(cat, true); len(got) != 4 {
+		t.Fatalf("visible extended: %v", got)
+	}
+	if m, e := Counts(cat); m != 3 || e != 1 {
+		t.Errorf("counts %d %d", m, e)
+	}
+	if IsCore("create_samples") || IsCore("create_reaction") || !IsCore("create_research_plan") {
+		t.Error("core set")
+	}
+	if _, err := Render(context.Background(), &fake{}, cat, "create_samples", nil, false); err != nil {
+		t.Errorf("render of a standard tool: %v", err)
+	}
+	if _, err := Render(context.Background(), &fake{}, cat, "delete_all", nil, false); err == nil {
+		t.Error("render of an extended tool")
+	}
+}
+
+func TestArgumentsHelp(t *testing.T) {
+	tl := Tool{InputSchema: map[string]any{"required": []any{"id"}, "properties": map[string]any{
+		"z": map[string]any{"type": "string"}, "id": map[string]any{"type": "integer"}, "a": map[string]any{}}}}
+	if got := ArgumentsHelp(tl); got != "id (integer, required), a, z (string)" {
+		t.Errorf("%q", got)
+	}
+	if got := ArgumentsHelp(Tool{}); got != "none" {
+		t.Errorf("%q", got)
 	}
 }
