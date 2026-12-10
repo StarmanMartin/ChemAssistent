@@ -196,10 +196,10 @@ func TestChemotionWriteAutoRunsInAlways(t *testing.T) {
 	}
 }
 
-func TestChemotionReadAutoRunsInReadonlyThroughTheCheck(t *testing.T) {
+func TestChemotionReadAutoRunsInReadonlyWithoutTheCheck(t *testing.T) {
 	e, _ := chemEnv(t, chemCall("chemotion_list_collections", map[string]any{}), fakeai.Turn{Content: "Listed."})
 	e.cfg.AutoRun = "readonly"
-	e.runner.readOnly = func(code string) (bool, string, error) { return true, "", nil }
+	e.runner.readOnly = func(code string) (bool, string, error) { return false, "heuristic must not be asked", nil }
 	conv := e.start(StartOptions{Text: "List"})
 	conv.Begin()
 	ev, _ := e.col.waitFor(isCardAdded, 0)
@@ -207,7 +207,7 @@ func TestChemotionReadAutoRunsInReadonlyThroughTheCheck(t *testing.T) {
 		t.Fatalf("view = %+v", ev.(CardAdded).Card)
 	}
 	e.col.waitFor(isTurnEnded("done"), 0)
-	if len(e.runner.checks) != 1 || e.runner.checks[0] != "result = instance.tool(list_collections)\n" {
+	if len(e.runner.checks) != 0 { // D1 (G20): trust the catalog's read
 		t.Fatalf("checks = %v", e.runner.checks)
 	}
 }
@@ -330,7 +330,7 @@ func TestDecideAutoByModeAndEffect(t *testing.T) {
 		{"off", "write", false, "", ""},
 		{"off", "destructive", true, "", ""},
 		{"readonly", "read", true, AutoReadOnly, ""},
-		{"readonly", "read", false, "", "writes"},
+		{"readonly", "read", false, AutoReadOnly, ""}, // D1 (G20): the catalog's read is trusted, the heuristic is not asked
 		{"readonly", "write", false, "", WriteReason},
 		{"readonly", "write", true, "", WriteReason}, // the catalog's effect wins over the heuristic
 		{"readonly", "destructive", true, "", DestructiveReason},
@@ -343,6 +343,19 @@ func TestDecideAutoByModeAndEffect(t *testing.T) {
 		if auto != c.auto || reason != c.reason {
 			t.Errorf("%s/%s/ro=%v: auto %q reason %q", c.mode, c.effect, c.readOnly, auto, reason)
 		}
+	}
+	// the checker is not called for a read call, still for plain code
+	calls := 0
+	counting := func(context.Context, string) (bool, string, error) { calls++; return true, "", nil }
+	for _, effect := range []string{"read", "write", "destructive"} {
+		DecideAuto(call(effect), "readonly", executor.TargetChemotion, "code", false, counting)
+	}
+	if calls != 0 {
+		t.Errorf("checker called %d times for chemotion calls", calls)
+	}
+	DecideAuto(context.Background(), "readonly", executor.TargetChemotion, "code", false, counting)
+	if calls != 1 {
+		t.Errorf("checker called %d times for plain code", calls)
 	}
 	// plain code and a destructive effect on another target do not change anything
 	if auto, _ := DecideAuto(context.Background(), "always", executor.TargetChemotion, "c", false, nil); auto != AutoAlways {

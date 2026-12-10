@@ -459,6 +459,9 @@ func DecideAuto(ctx context.Context, mode, target, code string, mcpReadOnly bool
 	case effect == chemmcp.EffectWrite && mode == "readonly":
 		// The catalog says the tool changes data: the read-only heuristic must not overrule it.
 		reason = WriteReason
+	case effect == chemmcp.EffectRead && mode == "readonly":
+		// D1 (G20): the catalog's "read" is trusted; the heuristic is not asked.
+		auto = AutoReadOnly
 	case target == executor.TargetMCPAdd || target == executor.TargetMCPRemove:
 		if mode != "off" {
 			reason = "MCP servers are only added or removed with your confirmation"

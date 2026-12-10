@@ -94,6 +94,19 @@ Reports are written under `evals/results/chemotion-<backend>-…` after each att
   `runs.csv` the estimated tokens in `ctx_system` … `ctx_tool_results`. The split is an estimate
   (one tokenizer rate for all parts). OpenCode runs and older programs report no `context`; the
   table and columns are then empty or omitted.
+- G20 columns (`summary.md` and `--compare`, with the change against each compared folder in
+  points; "—" for result folders that lack the data): "Code fallback" = `execute_python` calls /
+  (`execute_python` + `chemotion_` tool calls), summed over the attempts' `tool_calls`; "Cached share"
+  = sum of `cached_tokens` / sum of `input_tokens` (attempts with usage); "Scope violations" = the
+  number of attempts with a scope violation.
+- Scope check: after seeding, the fixture kernel lists the whole collection tree (`tree`: path and id
+  of every own collection, no elements); after the agent it does so again. The task collection must
+  still have its id at its path, and outside its subtree no collection may be created, deleted, moved
+  or renamed. Differences go into the record's `scope_violation` (list of texts; `runs.csv` column,
+  "Scope violations" section of `summary.md`) and the attempt is `fail` whatever its other checks say
+  (error statuses stay, the list is still recorded). Cleanup finds a moved or renamed task collection
+  by its id. Parallel runs that create collections elsewhere at the same time would show up as
+  violations.
 
 Quality is the fraction of task criteria met. A strict pass also requires checks such as keeping
 the identity of renamed or moved records and leaving unrelated fixtures intact. Read tasks check
