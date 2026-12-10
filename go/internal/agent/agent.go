@@ -876,6 +876,10 @@ func (a *Agent) dispatch(ctx context.Context, name string, arguments map[string]
 		if strings.TrimSpace(code) == "" {
 			return "No code given."
 		}
+		callID, _ := CallFrom(ctx)
+		if target == "chemotion" && a.findFirstGate(callID) {
+			return FindFirstAnswer
+		}
 		answer := a.execute(ctx, argString(arguments, "purpose"), code, target, "")
 		return a.noteRun(answer)
 	}

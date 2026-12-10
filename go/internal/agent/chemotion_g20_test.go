@@ -9,6 +9,7 @@ import (
 
 	"github.com/StarmanMartin/ChemAssistent/go/internal/chemmcp"
 	"github.com/StarmanMartin/ChemAssistent/go/internal/fakeai"
+	"github.com/StarmanMartin/ChemAssistent/go/internal/tools"
 )
 
 // argsCatalog: a tool with a schema whose render fails.
@@ -137,5 +138,142 @@ func TestRequestsAreCacheStable(t *testing.T) {
 	}
 	if len(toolNames(reqs[len(reqs)-1])) <= len(toolNames(reqs[0])) {
 		t.Fatal("the tool list did not grow")
+	}
+}
+
+// ---- G20 round 2: find before code ----
+
+func findGatePick(turns func(step int) []fakeai.Call) func(map[string]any) fakeai.Turn {
+	step := 0
+	return func(body map[string]any) fakeai.Turn {
+		if isChild(body) {
+			if lastOf(body)["role"] == "tool" {
+				return fakeai.Turn{Content: "child done"}
+			}
+			return fakeai.Turn{ToolCalls: []fakeai.Call{call("execute_python", args("purpose", "p", "code", "child_code()"), "cc1")}}
+		}
+		if lastOf(body)["role"] == "tool" {
+			step++
+			if c := turns(step); c != nil {
+				return fakeai.Turn{ToolCalls: c}
+			}
+			return fakeai.Turn{Content: "done"}
+		}
+		return fakeai.Turn{ToolCalls: turns(0)}
+	}
+}
+
+func py(id string) fakeai.Call {
+	return call("execute_python", args("purpose", "p", "code", "x = 1"), id)
+}
+
+func TestFindFirstGate(t *testing.T) {
+	ex := &chemExec{}
+	e := newSubEnv(t, ex, findGatePick(func(step int) []fakeai.Call {
+		if step <= 1 {
+			return []fakeai.Call{py("p1")}
+		}
+		return nil
+	}), func(o *Options) { o.Chemotion = newOpsCatalog(); o.MaxSubagents = 0 })
+	e.agent.Send("go", nil)
+	eq(t, toolMessages(e.agent), []string{FindFirstAnswer, tools.RanText + " ok"})
+	if len(ex.calls) != 1 {
+		t.Fatalf("executor calls %d", len(ex.calls))
+	}
+}
+
+func TestFindFirstGateOpensAfterFind(t *testing.T) {
+	ex := &chemExec{}
+	e := newSubEnv(t, ex, findGatePick(func(step int) []fakeai.Call {
+		switch step {
+		case 0:
+			return []fakeai.Call{call("chemotion_find_operation", args("query", "q"), "f1")}
+		case 1:
+			return []fakeai.Call{py("p1")}
+		}
+		return nil
+	}), func(o *Options) { o.Chemotion = newOpsCatalog(); o.MaxSubagents = 0 })
+	e.agent.Send("go", nil)
+	if len(ex.calls) != 2 || strings.Contains(strings.Join(toolMessages(e.agent), "|"), "Not run") {
+		t.Fatalf("calls %d, answers %q", len(ex.calls), toolMessages(e.agent))
+	}
+}
+
+func TestFindFirstGateSkillModeAndJupyter(t *testing.T) {
+	ex := &chemExec{}
+	e := newSubEnv(t, ex, func(body map[string]any) fakeai.Turn {
+		if lastOf(body)["role"] == "tool" {
+			return fakeai.Turn{Content: "done"}
+		}
+		return fakeai.Turn{ToolCalls: []fakeai.Call{py("p1")}}
+	}, func(o *Options) { o.MaxSubagents = 0 })
+	e.agent.Send("go", nil)
+	if len(ex.calls) != 1 {
+		t.Fatalf("skill mode: %d calls", len(ex.calls))
+	}
+	// execute_jupyter is not gated.
+	ex3 := &chemExec{}
+	e3 := newSubEnv(t, ex3, func(body map[string]any) fakeai.Turn {
+		if lastOf(body)["role"] == "tool" {
+			return fakeai.Turn{Content: "done"}
+		}
+		return fakeai.Turn{ToolCalls: []fakeai.Call{call("execute_jupyter", args("purpose", "p", "code", "1+1"), "j1")}}
+	}, func(o *Options) { o.Chemotion = newOpsCatalog(); o.Exchange = t.TempDir(); o.MaxSubagents = 0 })
+	e3.agent.Send("go", nil)
+	if len(ex3.calls) != 1 || ex3.calls[0].target != "jupyter" {
+		t.Fatalf("jupyter: %+v", ex3.calls)
+	}
+}
+
+func TestFindFirstGateParallelCalls(t *testing.T) {
+	ex := &chemExec{}
+	e := newSubEnv(t, ex, findGatePick(func(step int) []fakeai.Call {
+		if step == 0 {
+			return []fakeai.Call{py("p1"), py("p2")}
+		}
+		if step == 1 {
+			return []fakeai.Call{py("p3")}
+		}
+		return nil
+	}), func(o *Options) { o.Chemotion = newOpsCatalog(); o.MaxSubagents = 0 })
+	e.agent.Send("go", nil)
+	eq(t, toolMessages(e.agent), []string{FindFirstAnswer, FindFirstAnswer, tools.RanText + " ok"})
+	if len(ex.calls) != 1 {
+		t.Fatalf("executor calls %d", len(ex.calls))
+	}
+}
+
+func TestFindFirstGateSubagentHasItsOwn(t *testing.T) {
+	ex := &chemExec{}
+	e := newSubEnv(t, ex, findGatePick(func(step int) []fakeai.Call {
+		if step == 0 {
+			return []fakeai.Call{call("chemotion_find_operation", args("query", "q"), "f1"), call("delegate_task", args("task", "t"), "d1")}
+		}
+		return nil
+	}), func(o *Options) { o.Chemotion = newOpsCatalog() })
+	e.agent.Send("go", nil)
+	// The parent found; the child has not: its execute_python is refused and the executor never ran.
+	for _, c := range ex.calls {
+		if c.code == "child_code()" {
+			t.Fatalf("the child's code ran: %+v", ex.calls)
+		}
+	}
+	if len(ex.calls) != 1 {
+		t.Fatalf("executor calls %+v", ex.calls)
+	}
+}
+
+func TestFindFirstGateRestore(t *testing.T) {
+	ex := &chemExec{}
+	e := newSubEnv(t, ex, findGatePick(func(step int) []fakeai.Call { return nil }),
+		func(o *Options) { o.Chemotion = newOpsCatalog(); o.MaxSubagents = 0 })
+	e.agent.Restore([]Message{
+		{"role": "user", "content": "go"},
+		{"role": "assistant", "tool_calls": []any{map[string]any{"id": "p0", "type": "function",
+			"function": map[string]any{"name": "execute_python", "arguments": `{"purpose":"p","code":"x"}`}}}},
+		{"role": "tool", "tool_call_id": "p0", "content": FindFirstAnswer},
+	}, nil)
+	if e.agent.findFirstGate("new") {
+		t.Fatal("the gate fires a second time after Restore")
 	}
 }

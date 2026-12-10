@@ -175,3 +175,51 @@ func (a *Agent) noteRun(answer string) string {
 	}
 	return answer
 }
+
+// FindFirstAnswer is the answer to the first execute_python call of a tool-mode conversation that
+// came before any chemotion_find_operation call (G20 round 2, owner decision): nothing runs.
+const FindFirstAnswer = "Not run: call chemotion_find_operation first with what this code should do — a chemotion_ tool may already do it. If none fits, send the code again."
+
+// findFirstGate reports whether this execute_python call is refused: the agent offers
+// chemotion_find_operation, its messages hold no call of it and no earlier refusal. Derived from the
+// messages alone (Restore and subagents, which have their own, behave the same). Calls of one message
+// are all refused: only the messages before the one holding callID count.
+func (a *Agent) findFirstGate(callID string) bool {
+	if a.opts.Chemotion == nil {
+		return false
+	}
+	if _, ok := chemmcp.Find(a.opts.Chemotion.Tools(), "find_operation"); !ok {
+		return false
+	}
+	find := tools.ChemotionPrefix + "find_operation"
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	end := len(a.messages)
+	if callID != "" { // the newest message holding this call: only what is before it counts
+		for i := len(a.messages) - 1; i >= 0; i-- {
+			found := false
+			for _, call := range toolCallsOf(a.messages[i]) {
+				found = found || pyStr(call["id"]) == callID
+			}
+			if found {
+				end = i
+				break
+			}
+		}
+	}
+	for _, m := range a.messages[:end] {
+		switch m["role"] {
+		case "assistant":
+			for _, call := range toolCallsOf(m) {
+				if pyStr(asMap(call["function"])["name"]) == find {
+					return false
+				}
+			}
+		case "tool":
+			if MessageText(m["content"]) == FindFirstAnswer {
+				return false
+			}
+		}
+	}
+	return true
+}
