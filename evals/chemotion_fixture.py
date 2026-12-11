@@ -27,6 +27,38 @@ def locate(root, path, expected_id):
     return dict(subtree(collection))
 
 
+def tree(root):
+    """{path: id} of every collection below the root (own tree, paths without a leading slash).
+
+    chemotion_api's walk() leaves out the collection it is called on, so this recurses on `children`.
+    Siblings with the same label keep apart: the oldest (lowest id) has the plain path, a later one
+    `<path> [id N]` (its descendants below that), so a duplicate the agent created is never hidden."""
+    found = {}
+
+    def walk(collection, prefix):
+        for child in sorted(collection.children, key=lambda c: c.id):
+            path = f"{prefix}/{child.label}" if prefix else child.label
+            if path in found:
+                path = f"{path} [id {child.id}]"
+            found[path] = child.id
+            walk(child, path)
+
+    walk(root, "")
+    return found
+
+
+def resolve(root, path, expected_id):
+    """The task collection's subtree: at `path`, else (moved or renamed by the agent) found by its id
+    anywhere in the tree. Raises ModuleNotFoundError when it is gone."""
+    try:
+        return locate(root, path, expected_id)
+    except (ModuleNotFoundError, ValueError):
+        for _, collection in subtree(root):
+            if collection.id == expected_id and collection is not root:
+                return dict(subtree(collection))
+        raise ModuleNotFoundError(f"Collection {expected_id} not found")
+
+
 def plain_text(value):
     """Text of a string or a Quill delta; chemotion_api wraps deltas in a PropertyDict, not a dict."""
     if value is not None and not isinstance(value, str):
@@ -156,7 +188,7 @@ def clean(root, collections, owned_ids):
         if targets:
             collection.delete_elements(*targets, delete_subsamples=True)
     root.load_collection()
-    collections = locate(root, path, root_id)
+    collections = resolve(root, path, root_id)
     remaining = [f"{kind}:{obj.id}" for collection in collections.values() for kind, obj in inventory(collection)]
     if remaining:
         return {"removed": False, "preserved": sorted(set(remaining))}
@@ -185,8 +217,10 @@ def run_fixture(instance, variables):
             return root.get_collection(path).id
         raise ValueError(f"Collection already exists at {path}")
 
+    if operation == "tree":
+        return tree(root)
     try:
-        collections = locate(root, path, variables["collection_id"])
+        collections = resolve(root, path, variables["collection_id"])
     except (ModuleNotFoundError, ValueError):
         if operation != "snapshot":
             raise

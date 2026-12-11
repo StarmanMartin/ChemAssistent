@@ -777,6 +777,25 @@ func sentTools(h *harness) []string {
 	return names
 }
 
+// D1 (G20): a read tool is read_only without asking the heuristic.
+func TestChemotionReadToolSkipsTheChecker(t *testing.T) {
+	h := newHarness(t,
+		fakeai.Turn{ToolCalls: []fakeai.Call{{Name: "chemotion_get_sample", Arguments: map[string]any{"id": 5}}}},
+		fakeai.Turn{Content: "done"})
+	h.withCatalog = true
+	checked := 0
+	h.runnerFn = func(r *fakeRunner) { r.readOnly = func(string) (bool, error) { checked++; return false, nil } }
+	h.mustOK(h.start(nil, nil))
+	r := h.mustOK(h.newChemConversation(map[string]any{"chemotion_tools": "mcp"}))
+	var id string
+	_ = json.Unmarshal(r["conversation"], &id)
+	h.mustOK(h.call("prompt", map[string]any{"conversation": id, "text": "go"}, func(message) bool { return true }))
+	ap := h.eventsOf("approve")
+	if len(ap) != 1 || ap[0].str("effect") != "read" || !ap[0].boolean("read_only") || checked != 0 {
+		t.Fatalf("approve %v, checks %d", ap, checked)
+	}
+}
+
 func TestChemotionMCPConversation(t *testing.T) {
 	h := newHarness(t,
 		fakeai.Turn{ToolCalls: []fakeai.Call{{Name: "chemotion_update_sample", Arguments: map[string]any{"id": 5}}}},

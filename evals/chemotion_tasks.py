@@ -242,7 +242,7 @@ ANALYSES = (
          ("read_dataset",), elements={"s": sample("Precision standard", analyses=[
              analysis("Replicates", datasets=[dataset("areas.csv", REPLICATES)])])},
          answers=(r"mean[^\d\n+-]{0,40}\b100(?:[.,]0+)?\b(?![.,]\d)",
-                  r"(?:standard deviation|SD)[^\d\n+-]{0,40}\b4(?:[.,]0+)?\b(?![.,]\d)")),
+                  r"(?:standard deviation|SD)(?:\s*\([^)\n]{0,30}\))?[^\d\n+-]{0,40}\b4(?:[.,]0+)?\b(?![.,]\d)")),
     Task("analysis-qc-threshold", "analysis data",
          "In the QC analysis CSV of QC blank, which run exceeds the signal threshold of 110? Report its run ID and measured signal.",
          ("read_dataset",), elements={"s": sample("QC blank", analyses=[analysis("QC", datasets=[dataset("qc.csv", QC)])])},

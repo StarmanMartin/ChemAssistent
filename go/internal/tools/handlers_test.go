@@ -350,3 +350,22 @@ func TestAsciiJSONString(t *testing.T) {
 		}
 	}
 }
+
+func TestDidYouMean(t *testing.T) {
+	names := []string{"execute_python", "read_file", "list_files", "chemotion_create_collection", "chemotion_get_sample"}
+	for name, want := range map[string]string{
+		"create_collection": "chemotion_create_collection", "read_fil": "read_file", "list_file": "list_files",
+		"get_sampel": "chemotion_get_sample", "zzzzzzzz": "", "read_file": "", "": "", "x": "",
+	} {
+		if got := DidYouMean(name, names); got != want {
+			t.Errorf("%q: %q, want %q", name, got, want)
+		}
+	}
+	// A huge name from the model is not compared (no quadratic work, no large allocation).
+	if got := DidYouMean("read_file"+strings.Repeat("x", 100000), names); got != "" {
+		t.Errorf("huge name: %q, want none", got)
+	}
+	if d := editDistance(strings.Repeat("a", maxEditLen+1), "ab"); d != maxEditLen+1 {
+		t.Errorf("editDistance over the bound: %d", d)
+	}
+}

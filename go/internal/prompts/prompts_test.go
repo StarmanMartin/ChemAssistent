@@ -154,8 +154,10 @@ func TestChemotionMCPPromptSizes(t *testing.T) {
 	if !strings.Contains(mcp, "chemotionapi/skills/chemotion-api") || !strings.Contains(mcp, "jupyter-calculations") {
 		t.Error("skill lines in MCP mode")
 	}
-	if len(mcp) >= len(skill) {
-		t.Errorf("MCP prompt %d not shorter than skill prompt %d", len(mcp), len(skill))
+	// G20: the tools-first execute_python bullet and the collection-scope bullet make the MCP prompt a
+	// little longer than the skill one (about 150 chars); it must stay close to it.
+	if len(mcp) > len(skill)+250 {
+		t.Errorf("MCP prompt %d much longer than skill prompt %d", len(mcp), len(skill))
 	}
 	// Compare the Chemotion part only (the shared remainder is identical): G18's bullets+skills+tail vs. now.
 	part := func(p string) string {
@@ -163,7 +165,7 @@ func TestChemotionMCPPromptSizes(t *testing.T) {
 	}
 	// Kept about G18's size: the find_operation bullet replaces what the shorter sandbox bullet saves
 	// (the element-loading hint stays; without it the benchmark's model guessed collection access).
-	if len(part(mcp)) > len(part(g18))+100 {
+	if len(part(mcp)) > len(part(g18))+300 { // G20: +300 for the two new bullets (tools first, collection scope)
 		t.Errorf("MCP Chemotion part %d much longer than G18's %d", len(part(mcp)), len(part(g18)))
 	}
 	t.Logf("Chemotion part: MCP now %d, G18 %d", len(part(mcp)), len(part(g18)))

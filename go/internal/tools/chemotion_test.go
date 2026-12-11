@@ -38,7 +38,7 @@ func TestChemotionMCPNoteOnlyWhenSet(t *testing.T) {
 					withNote = tl["function"].(obj)["description"].(string)
 				}
 			}
-			if withNote != plain+ChemotionMCPNote || !strings.HasSuffix(withNote, "for what they do not cover.") {
+			if withNote != plain+ChemotionMCPNote || !strings.HasSuffix(withNote, "try `chemotion_find_operation` first.") {
 				t.Fatalf("%s/%v: %q", mode, headless, withNote)
 			}
 			for _, tl := range BuildTools(Options{Mode: mode, Headless: headless}) {

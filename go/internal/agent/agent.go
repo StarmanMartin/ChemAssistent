@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -143,6 +144,7 @@ type Agent struct {
 	autoRun       string
 	tools         []tools.Tool
 	mcpAdmin      bool
+	invalidNames  map[string]string // call id -> the original name of an invalid_tool_name call (G20)
 	failedRun     bool
 	busy          bool
 	attachments   []string
@@ -686,6 +688,7 @@ func (a *Agent) complete(ctx context.Context) (Message, error) {
 			defer a.mu.Unlock()
 			a.usage = append(a.usage, result.Entry)
 			if result.Keep() {
+				a.normalizeToolNames(result.Message)
 				a.messages = append(a.messages, result.Message)
 			}
 		}()
@@ -802,6 +805,14 @@ func (a *Agent) toolResultIndexed(ctx context.Context, call Message, index int) 
 	function := asMap(call["function"])
 	name := pyStr(function["name"])
 	rawArguments := pyStr(function["arguments"])
+	if name == InvalidToolName {
+		a.mu.Lock()
+		original, known := a.invalidNames[pyStr(call["id"])]
+		a.mu.Unlock()
+		if known {
+			return a.unknownToolAnswer(original, true)
+		}
+	}
 	arguments, err := decodeArguments(rawArguments)
 	if err != nil {
 		return fmt.Sprintf("Invalid JSON arguments (%s); call %s again with a JSON object.", err, name)
@@ -864,6 +875,10 @@ func (a *Agent) dispatch(ctx context.Context, name string, arguments map[string]
 		code := argString(arguments, "code")
 		if strings.TrimSpace(code) == "" {
 			return "No code given."
+		}
+		callID, _ := CallFrom(ctx)
+		if target == "chemotion" && a.findFirstGate(callID) {
+			return FindFirstAnswer
 		}
 		answer := a.execute(ctx, argString(arguments, "purpose"), code, target, "")
 		return a.noteRun(answer)
@@ -936,6 +951,12 @@ func (a *Agent) dispatch(ctx context.Context, name string, arguments map[string]
 		}
 		return answer.Text
 	}
+	return a.unknownToolAnswer(name, false)
+}
+
+// unknownToolAnswer is the answer to a tool that is not offered: the list of offered tools, plus a
+// "did you mean" when one of them is close (G20). quote: the name is shown quoted (an invalid name).
+func (a *Agent) unknownToolAnswer(name string, quote bool) string {
 	var names []string
 	func() {
 		a.mu.Lock()
@@ -948,5 +969,45 @@ func (a *Agent) dispatch(ctx context.Context, name string, arguments map[string]
 	if tools.IsMCPAdminTool(name) {
 		hint = " MCP servers can only be added or removed in a turn whose message starts with /mcp; tell the user to write one."
 	}
-	return fmt.Sprintf("There is no tool %s. Use one of: %s.%s", name, strings.Join(names, ", "), hint)
+	shown := name
+	if quote {
+		shown = fmt.Sprintf("%q", name)
+	}
+	text := fmt.Sprintf("There is no tool %s. Use one of: %s.%s", shown, strings.Join(names, ", "), hint)
+	if near := tools.DidYouMean(name, names); near != "" {
+		text += fmt.Sprintf(" Did you mean `%s`?", near)
+	}
+	return text
+}
+
+// InvalidToolName replaces a streamed tool name that is empty or not a valid function name, so the next
+// request stays valid (G20).
+const InvalidToolName = "invalid_tool_name"
+
+var validToolName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+
+// normalizeToolNames trims the names of message's tool calls in place (a padded name made the next
+// request fail with HTTP 400) and replaces an invalid one by InvalidToolName, remembering the
+// original by call id. Called with a.mu held.
+func (a *Agent) normalizeToolNames(message Message) {
+	for _, call := range toolCallsOf(message) {
+		function := asMap(call["function"])
+		if function == nil {
+			continue
+		}
+		name, ok := function["name"].(string)
+		if !ok {
+			continue
+		}
+		trimmed := strings.TrimSpace(name)
+		if validToolName.MatchString(trimmed) {
+			function["name"] = trimmed
+			continue
+		}
+		if a.invalidNames == nil {
+			a.invalidNames = map[string]string{}
+		}
+		a.invalidNames[pyStr(call["id"])] = name
+		function["name"] = InvalidToolName
+	}
 }

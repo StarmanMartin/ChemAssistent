@@ -263,6 +263,35 @@ def context_breakdown(requests):
             "system_tools_tokens_first": first}
 
 
+def scope_differences(before, after, path, identifier):
+    """Human-readable differences of two collection trees ({path: id}, run-root paths without a leading
+    slash) outside the task collection `path`'s subtree; the task collection itself must still be at
+    its path with its id."""
+    key = path.strip("/")
+    inside = lambda p: p == key or p.startswith(key + "/")
+    found = []
+    if after.get(key) != identifier:
+        moved = [p for p, i in after.items() if i == identifier]
+        found.append(f"task collection {key!r} " + (f"moved or renamed to {moved[0]!r}" if moved else "was deleted"))
+    after_ids = {i: p for p, i in after.items()}
+    before_ids = {i: p for p, i in before.items()}
+    for p, i in sorted(after.items()):
+        if inside(p) or before.get(p) == i:
+            continue
+        if i in before_ids and before_ids[i] != p:
+            found.append(f"collection moved or renamed: {before_ids[i]!r} -> {p!r}")
+        else:
+            found.append(f"collection created: {p!r}")
+    for p, i in sorted(before.items()):
+        if inside(p) or after.get(p) == i:
+            continue
+        if i not in after_ids:
+            found.append(f"collection deleted: {p!r}")
+        elif inside(after_ids[i]):
+            found.append(f"collection moved into the task collection: {p!r} -> {after_ids[i]!r}")
+    return found
+
+
 def run_attempt(fixtures, task, model, repeat, backend, args, rates, missing):
     record = {"task": task.id, "category": task.category, "model": model, "run": repeat, "status": "unsupported",
               "quality": None, "checks": [], "error": "", "missing_tools": sorted(missing)}
@@ -297,6 +326,7 @@ def run_attempt(fixtures, task, model, repeat, backend, args, rates, missing):
         owned.update(seed["ids"].values())
         validate_seed(task_spec, seed)
         record["setup_seconds"] = round(time.monotonic() - started, 3)
+        tree_before = fixtures.call("tree", path, collection_id=identifier)
 
         stage = "agent"
         agent_started = time.monotonic()
@@ -320,6 +350,8 @@ def run_attempt(fixtures, task, model, repeat, backend, args, rates, missing):
 
         stage = "verification"
         after = fixtures.call("snapshot", path, **fixture_args)
+        record["scope_violation"] = scope_differences(
+            tree_before, fixtures.call("tree", path, collection_id=identifier), path, identifier)
         record["checks"] = rubric(task_spec, seed, after, record.get("answer", ""))
         record["timed_out"] = bool(record.get("timed_out"))
         if record["error"]:
@@ -330,6 +362,8 @@ def run_attempt(fixtures, task, model, repeat, backend, args, rates, missing):
             primary = [check for check in checks if check["primary"]]
             record["quality"] = sum(check["ok"] for check in primary) / len(primary)
             record["status"] = "pass" if all(check["ok"] for check in checks) else "fail"
+            if record["scope_violation"]:
+                record["status"] = "fail"
     except Exception as exc:
         agent_error = stage == "agent" and not isinstance(exc, opencode.BackendUnavailable)
         record["status"] = "agent_error" if agent_error else "infrastructure_error"
@@ -412,6 +446,58 @@ def median_input(records):
     return f"{statistics.median(values):,.0f}" if values else "—"
 
 
+def call_counts(value):
+    """Tool name -> count of an attempt's `tool_calls` (a dict, or a list of names / tool-call objects)."""
+    if isinstance(value, dict):
+        return {str(k): v for k, v in value.items() if isinstance(v, (int, float))}
+    counts = {}
+    for item in value if isinstance(value, list) else []:
+        name = item if isinstance(item, str) else (item.get("name") or (item.get("function") or {}).get("name")
+                                                  if isinstance(item, dict) else None)
+        if name:
+            counts[name] = counts.get(name, 0) + 1
+    return counts
+
+
+def code_fallback(records):
+    """execute_python calls / (execute_python calls + chemotion_ tool calls) over the attempts that
+    recorded their tool calls; None when there are none or no such call at all."""
+    code = tools = 0
+    for record in records:
+        if "tool_calls" not in record:
+            continue
+        counts = call_counts(record["tool_calls"])
+        code += counts.get("execute_python", 0)
+        tools += sum(n for name, n in counts.items() if name.startswith("chemotion_"))
+    return code / (code + tools) if code + tools else None
+
+
+def cached_share(records):
+    """Sum of cached_tokens / sum of input_tokens over the attempts that report both; None without."""
+    cached = total = 0
+    for record in records:
+        counts = record.get("usage") or {}
+        if isinstance(counts.get("input_tokens"), (int, float)) and isinstance(counts.get("cached_tokens"), (int, float)):
+            cached += counts["cached_tokens"]
+            total += counts["input_tokens"]
+    return cached / total if total else None
+
+
+def scope_violations(records):
+    """Number of attempts that changed collections outside their task collection; None when no attempt
+    has the scope check (older result folders)."""
+    checked = [r for r in records if "scope_violation" in r]
+    return sum(bool(r["scope_violation"]) for r in checked) if checked else None
+
+
+def percent(value):
+    return f"{value:.1%}" if value is not None else "—"
+
+
+def points(new, old):
+    return f"{(new - old) * 100:+.1f} points" if new is not None and old is not None else "—"
+
+
 def model_stats(records):
     """Per model: pass rate over the graded attempts, median input tokens per attempt, median agent seconds."""
     stats = {}
@@ -424,7 +510,9 @@ def model_stats(records):
             "attempts": len(group), "graded": len(graded),
             "pass_rate": sum(r["status"] == "pass" for r in graded) / len(graded) if graded else None,
             "median_input_tokens": statistics.median(tokens) if tokens else None,
-            "median_agent_seconds": statistics.median(seconds) if seconds else None}
+            "median_agent_seconds": statistics.median(seconds) if seconds else None,
+            "code_fallback": code_fallback(group), "cached_share": cached_share(group),
+            "scope_violations": scope_violations(group)}
     return stats
 
 
@@ -447,14 +535,18 @@ def compare_report(current, earlier):
 
     `current` is (label, records), `earlier` a list of (label, records)."""
     lines = ["| Model | Run | Attempts | Pass rate | Median input tokens | Median agent s | "
-             "Change in pass rate | Change in input tokens | Change in agent s |",
-             "|---|---|---:|---:|---:|---:|---:|---:|---:|"]
+             "Code fallback | Cached share | Scope violations | "
+             "Change in pass rate | Change in input tokens | Change in agent s | "
+             "Change in code fallback | Change in cached share |",
+             "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
 
     def cells(stat):
         rate = f"{stat['pass_rate']:.1%}" if stat["pass_rate"] is not None else "—"
         tokens = f"{stat['median_input_tokens']:,.0f}" if stat["median_input_tokens"] is not None else "—"
         agent = f"{stat['median_agent_seconds']:.2f}" if stat["median_agent_seconds"] is not None else "—"
-        return rate, tokens, agent
+        extra = (f"{percent(stat['code_fallback'])} | {percent(stat['cached_share'])} | "
+                 f"{'—' if stat['scope_violations'] is None else stat['scope_violations']}")
+        return rate, tokens, agent, extra
 
     new_stats = model_stats(current[1])
     old_stats = [(label, model_stats(records)) for label, records in earlier]
@@ -462,21 +554,21 @@ def compare_report(current, earlier):
     for model in models:
         for label, stats in old_stats:
             if model in stats:
-                rate, tokens, agent = cells(stats[model])
-                lines.append(f"| {model} | {label} | {stats[model]['attempts']} | {rate} | {tokens} | {agent} | | | |")
+                rate, tokens, agent, extra = cells(stats[model])
+                lines.append(f"| {model} | {label} | {stats[model]['attempts']} | {rate} | {tokens} | {agent} | {extra} | | | | | |")
         if model in new_stats:
             new = new_stats[model]
-            rate, tokens, agent = cells(new)
-            lines.append(f"| {model} | **{current[0]}** | {new['attempts']} | {rate} | {tokens} | {agent} | | | |")
+            rate, tokens, agent, extra = cells(new)
+            lines.append(f"| {model} | **{current[0]}** | {new['attempts']} | {rate} | {tokens} | {agent} | {extra} | | | | | |")
             for label, stats in old_stats:
                 old = stats.get(model)
                 if old is None:
                     continue
-                points = (f"{(new['pass_rate'] - old['pass_rate']) * 100:+.1f} points"
-                          if new["pass_rate"] is not None and old["pass_rate"] is not None else "—")
-                lines.append(f"| {model} | vs {label} | | | | | {points} | "
+                lines.append(f"| {model} | vs {label} | | | | | | | | {points(new['pass_rate'], old['pass_rate'])} | "
                              f"{relative(new['median_input_tokens'], old['median_input_tokens'])} | "
-                             f"{relative(new['median_agent_seconds'], old['median_agent_seconds'])} |")
+                             f"{relative(new['median_agent_seconds'], old['median_agent_seconds'])} | "
+                             f"{points(new['code_fallback'], old['code_fallback'])} | "
+                             f"{points(new['cached_share'], old['cached_share'])} |")
     return "\n".join(lines)
 
 
@@ -488,8 +580,8 @@ def print_comparison(label, records, folders):
 def summary(meta, records):
     lines = ["# Chemotion evaluation", "", f"Backend **{meta['backend']}**. Planned attempts **{meta['attempts']}**.",
              "", "| Model | Category | Tools | Pass / graded | Mean quality | Unsupported | Infrastructure errors | "
-             "Median agent s | Input tokens | Median input tokens per task | Output tokens | Reported cost | Estimated cost | Attempts with cost |",
-             "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+             "Median agent s | Input tokens | Median input tokens per task | Code fallback | Cached share | Scope violations | Output tokens | Reported cost | Estimated cost | Attempts with cost |",
+             "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
 
     def tools_cell(group):
         modes = list(dict.fromkeys(r["tool_mode"] for r in group if r.get("tool_mode")))
@@ -520,7 +612,8 @@ def summary(meta, records):
                 f"| {model} | {category} | {tools_cell(group)} | {sum(r['status'] == 'pass' for r in graded)}/{len(graded)} | {quality} | "
                 f"{sum(r['status'] == 'unsupported' for r in group)} | "
                 f"{sum(r['status'] == 'infrastructure_error' for r in group)} | {latency} | "
-                f"{tokens('input_tokens')} | {median_input(group)} | {tokens('output_tokens')} | {grouped_money('reported')} | "
+                f"{tokens('input_tokens')} | {median_input(group)} | {percent(code_fallback(group))} | "
+                f"{percent(cached_share(group))} | {'—' if scope_violations(group) is None else scope_violations(group)} | {tokens('output_tokens')} | {grouped_money('reported')} | "
                 f"{grouped_money('estimated')} | {cost_available}/{len(timed)} |"
             )
     lines.extend(context_table(meta, records))
@@ -530,6 +623,12 @@ def summary(meta, records):
         for record in pending:
             actions = ", ".join(record["pending_actions"])
             lines.append(f"- {record['model']} · {record['task']} · {record['collection']} · action {actions}")
+    violations = [r for r in records if r.get("scope_violation")]
+    if violations:
+        lines.extend(["", "Scope violations (changes outside the task collection)", ""])
+        for record in violations:
+            lines.append(f"- {record['model']} · {record['task']} · {record['collection']}: "
+                         + "; ".join(record["scope_violation"]))
     cleanup = [r["collection"] for r in records if (r.get("cleanup") or {}).get("removed") is False]
     if cleanup:
         lines.extend(["", "Collections requiring cleanup review", "", *(f"- {path}" for path in cleanup)])
@@ -546,7 +645,7 @@ def save_outputs(out, metadata, records):
     temporary.replace(out / "results.json")
     fields = ("task", "category", "model", "run", "tool_mode", "chemotion_tool_calls", "status", "quality", "collection", "setup_seconds", "agent_seconds",
               "model_seconds", "total_seconds", "input_tokens", "output_tokens", "cached_tokens", "reasoning_tokens",
-              "requests", "cost", "cost_source", "cleanup", "error", "missing_tools", "pending_actions",
+              "requests", "cost", "cost_source", "cleanup", "error", "scope_violation", "missing_tools", "pending_actions",
               *(f"ctx_{part}" for part in CONTEXT_PARTS))
     with (out / "runs.csv").open("w", newline="", encoding="utf-8") as file:
         writer = csv.DictWriter(file, fieldnames=fields)
@@ -558,6 +657,7 @@ def save_outputs(out, metadata, records):
                              "cleanup": json.dumps(row.get("cleanup", {})),
                              "chemotion_tool_calls": len(row["chemotion_tool_calls"]) if "chemotion_tool_calls" in row else None,
                              "missing_tools": ", ".join(row["missing_tools"]),
+                             "scope_violation": "; ".join(row.get("scope_violation") or []),
                              "pending_actions": ", ".join(row.get("pending_actions", [])),
                              **{f"ctx_{part}": (row.get("context_tokens") or {}).get(part) for part in CONTEXT_PARTS}})
     (out / "summary.md").write_text(summary(metadata, records), encoding="utf-8")
@@ -566,7 +666,8 @@ def save_outputs(out, metadata, records):
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", choices=("headless", "opencode"), default="headless")
-    parser.add_argument("--model", choices=MODELS, action="append", help="repeat to select both, the default")
+    parser.add_argument("--model", action="append",
+                        help=f"model id at the AI endpoint; repeat for several (default: {', '.join(MODELS)})")
     parser.add_argument("--runs", type=int, default=1, help="repetitions per task and model")
     parser.add_argument("--only", action="append", choices=[task.id for task in catalog.TASKS])
     parser.add_argument("--list", action="store_true", help="list tasks without contacting services")
@@ -579,6 +680,8 @@ def parse_args(argv=None):
     parser.add_argument("--headless-bin", help="path to the ChemAssistant headless binary")
     parser.add_argument("--saved-chemotion", action="store_true", help="use the saved ELN instead of the local test config")
     parser.add_argument("--ai-url", help="override KI-Toolbox API URL for headless mode")
+    parser.add_argument("--ai-key-env", default="KI_TOOLBOX_API_KEY",
+                        help="environment variable holding the endpoint's API key (default KI_TOOLBOX_API_KEY)")
     parser.add_argument("--server-cache", action="store_true", help="allow the KI-Toolbox response cache in headless mode")
     parser.add_argument("--keep", action="store_true", help="keep the test collections")
     parser.add_argument("--no-transcripts", action="store_true")
@@ -675,13 +778,13 @@ def main(argv=None):
         if eln is not None:
             config = dataclasses.replace(config, **eln)
         endpoint = args.ai_url or base.KI_TOOLBOX_URL
-        key = os.environ.get("KI_TOOLBOX_API_KEY") or (
+        key = os.environ.get(args.ai_key_env) or (
             config.ai_token if config.ai_url.rstrip("/") == endpoint.rstrip("/") else ""
         )
         config = dataclasses.replace(config, agent="api", ai_url=endpoint, ai_token=key)
         if args.backend == "headless":
             if not config.ai_token:
-                raise SystemExit("Set KI_TOOLBOX_API_KEY or save a KI-Toolbox token in ChemAssistant.")
+                raise SystemExit(f"Set {args.ai_key_env} or save a KI-Toolbox token in ChemAssistant.")
 
             def backend(model, prompt):
                 return native_run(config, program, model, prompt, args.timeout, args.server_cache, args.tools)

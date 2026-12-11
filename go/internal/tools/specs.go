@@ -104,7 +104,7 @@ func ExecutePythonTool(mode string, headless bool) Tool {
 
 // ChemotionMCPNote is the sentence execute_python's description gains when the chemotion_ tools are
 // offered (Options.ChemotionMCP).
-const ChemotionMCPNote = " Use a `chemotion_` tool when one fits; this tool is for what they do not cover."
+const ChemotionMCPNote = " Use this tool only for what no `chemotion_` tool covers; try `chemotion_find_operation` first."
 
 func executePythonTool(mode string, headless, chemotionMCP bool) Tool {
 	var confirm string
