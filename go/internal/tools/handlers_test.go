@@ -361,4 +361,11 @@ func TestDidYouMean(t *testing.T) {
 			t.Errorf("%q: %q, want %q", name, got, want)
 		}
 	}
+	// A huge name from the model is not compared (no quadratic work, no large allocation).
+	if got := DidYouMean("read_file"+strings.Repeat("x", 100000), names); got != "" {
+		t.Errorf("huge name: %q, want none", got)
+	}
+	if d := editDistance(strings.Repeat("a", maxEditLen+1), "ab"); d != maxEditLen+1 {
+		t.Errorf("editDistance over the bound: %d", d)
+	}
 }

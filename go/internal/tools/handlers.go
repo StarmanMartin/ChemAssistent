@@ -222,7 +222,7 @@ func UnknownTool(name string, names []string) string {
 // chemotion tool name finds its chemotion_ tool, else a prefix or small edit-distance match.
 func DidYouMean(name string, names []string) string {
 	name = strings.TrimSpace(name)
-	if name == "" {
+	if name == "" || len(name) > maxEditLen {
 		return ""
 	}
 	for _, n := range names {
@@ -255,7 +255,14 @@ func DidYouMean(name string, names []string) string {
 	return best
 }
 
+// maxEditLen bounds editDistance's input: tool names are at most 64 characters, and a longer
+// name from the model must not cost quadratic time or a large allocation.
+const maxEditLen = 256
+
 func editDistance(a, b string) int {
+	if len(a) > maxEditLen || len(b) > maxEditLen {
+		return max(len(a), len(b))
+	}
 	prev := make([]int, len(b)+1)
 	for j := range prev {
 		prev[j] = j
