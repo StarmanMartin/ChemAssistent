@@ -113,13 +113,11 @@ func TestChemotionToolCardAndRun(t *testing.T) {
 		view.Tag != "chemotion · create_collection" || !strings.Contains(view.Arguments, `"name"`) || !view.Actions {
 		t.Fatalf("view = %+v", view)
 	}
-	found := false
-	for _, n := range e.col.noteTexts() {
-		found = found || strings.HasSuffix(n, "· chemotion · create_collection")
-	}
-	if !found {
-		t.Fatalf("notes = %v", e.col.noteTexts())
-	}
+	// The card's note follows CardAdded: wait for it (reading the notes right away raced).
+	e.col.waitFor(func(ev Event) bool {
+		n, ok := ev.(Note)
+		return ok && strings.HasSuffix(n.Text, "· chemotion · create_collection")
+	}, pos)
 	conv.cardList()[0].Run(view.Code)
 	e.col.waitFor(isTurnEnded("done"), pos)
 	if e.runner.runCount() != 1 || e.runner.runs[0].Target != "chemotion" || e.runner.runs[0].Code != view.Code {
