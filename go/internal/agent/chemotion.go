@@ -30,6 +30,9 @@ type ChemotionCall struct {
 	// Operation (G19): for run_read_operation/run_write_operation the delegated tool (arguments
 	// "operation"); "" otherwise.
 	Operation string
+	// Guessed: Effect is EffectOf's fallback by wrapper name, not the catalog's (a run_*_operation whose
+	// operation the visible tools do not list). The "read" auto-run (D1) does not trust it.
+	Guessed bool
 }
 
 type chemotionCallKey struct{}
@@ -153,6 +156,8 @@ func CallChemotion(ctx context.Context, cat ChemotionTools, ex Executor, name st
 	call := ChemotionCall{Name: short, Arguments: arguments, Raw: raw, Effect: chemmcp.EffectOf(cat.Tools(), short, arguments)}
 	if short == chemmcp.RunReadOperation || short == chemmcp.RunWriteOperation {
 		call.Operation, _ = arguments["operation"].(string)
+		t, found := chemmcp.Find(cat.Tools(), call.Operation)
+		call.Guessed = !found || t.Effect == ""
 	}
 	return ex.Execute(WithChemotionCall(ctx, call), tools.ToolSummary(name, arguments), code, "chemotion", name), true
 }

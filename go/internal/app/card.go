@@ -446,9 +446,9 @@ type ReadOnlyFunc func(ctx context.Context, code string) (bool, string, error)
 // mode: auto is AutoReadOnly, AutoAlways or "" (wait for Run/Reject); reason says why auto-run was
 // skipped (shown on the card). mcpReadOnly is the MCP tool's readOnlyHint.
 func DecideAuto(ctx context.Context, mode, target, code string, mcpReadOnly bool, readOnly ReadOnlyFunc) (auto, reason string) {
-	effect := ""
+	effect, guessed := "", false
 	if call, ok := agent.ChemotionCallFrom(ctx); ok && target == executor.TargetChemotion {
-		effect = call.Effect
+		effect, guessed = call.Effect, call.Guessed
 	}
 	switch {
 	case effect == chemmcp.EffectDestructive:
@@ -459,8 +459,9 @@ func DecideAuto(ctx context.Context, mode, target, code string, mcpReadOnly bool
 	case effect == chemmcp.EffectWrite && mode == "readonly":
 		// The catalog says the tool changes data: the read-only heuristic must not overrule it.
 		reason = WriteReason
-	case effect == chemmcp.EffectRead && mode == "readonly":
-		// D1 (G20): the catalog's "read" is trusted; the heuristic is not asked.
+	case effect == chemmcp.EffectRead && mode == "readonly" && !guessed:
+		// D1 (G20): the catalog's "read" is trusted; the heuristic is not asked. A guessed "read"
+		// (run_read_operation of an operation the catalog does not list) goes to the heuristic below.
 		auto = AutoReadOnly
 	case target == executor.TargetMCPAdd || target == executor.TargetMCPRemove:
 		if mode != "off" {

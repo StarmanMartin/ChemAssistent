@@ -355,6 +355,15 @@ func TestDecideAutoByModeAndEffect(t *testing.T) {
 	if calls != 1 {
 		t.Errorf("checker called %d times for plain code", calls)
 	}
+	// a guessed read (run_read_operation of an operation the catalog does not list) is not trusted
+	guessed := agent.WithChemotionCall(context.Background(), agent.ChemotionCall{Name: "run_read_operation",
+		Operation: "delete_everything", Effect: "read", Guessed: true})
+	if auto, reason := DecideAuto(guessed, "readonly", executor.TargetChemotion, "code", false, readOnly(false)); auto != "" || reason == "" {
+		t.Errorf("guessed read, heuristic says no: auto %q reason %q", auto, reason)
+	}
+	if auto, _ := DecideAuto(guessed, "readonly", executor.TargetChemotion, "code", false, readOnly(true)); auto != AutoReadOnly {
+		t.Errorf("guessed read, heuristic says yes: auto %q", auto)
+	}
 	// plain code and a destructive effect on another target do not change anything
 	if auto, _ := DecideAuto(context.Background(), "always", executor.TargetChemotion, "c", false, nil); auto != AutoAlways {
 		t.Error("plain code in always")
