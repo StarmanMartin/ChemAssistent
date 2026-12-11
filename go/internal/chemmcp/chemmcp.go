@@ -119,7 +119,8 @@ func writeCache(file string, c cacheFile) error {
 }
 
 // StandardExtended (G20, owner D3) are catalog tools marked extended that are visible without the
-// "Extended Chemotion tools" setting (found with find_operation, not core).
+// "Extended Chemotion tools" setting; they are core tools, since find_operation never lists them
+// while the setting is off.
 var StandardExtended = []string{"create_samples", "create_reaction"}
 
 func isStandardExtended(name string) bool {
@@ -247,11 +248,12 @@ func ArgumentsHelp(t Tool) string {
 	return strings.Join(parts, ", ")
 }
 
-// CoreTools (G19, owner D1; G20 D3: 17 with create_research_plan) are the catalog tools every conversation gets; the rest of the catalog
+// CoreTools (G19, owner D1; G20: 19 with create_research_plan and the StandardExtended
+// create_samples/create_reaction — find_operation never lists those while the setting is off) are the catalog tools every conversation gets; the rest of the catalog
 // is found with find_operation and grows into the tool list on demand. Order = order in the request.
 var CoreTools = []string{
-	"get_collection", "list_collections", "list_elements", "search_elements", "get_sample",
-	"create_collection", "update_collection", "get_analyses", "organize", "get_reaction",
+	"get_collection", "list_collections", "list_elements", "search_elements", "get_sample", "create_samples",
+	"create_collection", "update_collection", "get_analyses", "organize", "get_reaction", "create_reaction",
 	"get_research_plan", "create_research_plan", "update_sample", "update_records", "find_operation", "run_read_operation", "run_write_operation",
 }
 

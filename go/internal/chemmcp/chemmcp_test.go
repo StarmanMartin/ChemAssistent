@@ -166,7 +166,7 @@ func opsCatalog() []Tool {
 }
 
 func TestCoreTools(t *testing.T) {
-	if len(CoreTools) != 17 || CoreTools[0] != "get_collection" || CoreTools[16] != "run_write_operation" || CoreTools[11] != "create_research_plan" {
+	if len(CoreTools) != 19 || CoreTools[0] != "get_collection" || CoreTools[18] != "run_write_operation" || CoreTools[13] != "create_research_plan" || CoreTools[5] != "create_samples" || CoreTools[11] != "create_reaction" {
 		t.Fatalf("core tools: %v", CoreTools)
 	}
 	if !IsCore("find_operation") || IsCore("delete_analysis") {
@@ -230,7 +230,7 @@ func TestStandardExtendedVisibleWithoutTheSetting(t *testing.T) {
 	if m, e := Counts(cat); m != 3 || e != 1 {
 		t.Errorf("counts %d %d", m, e)
 	}
-	if IsCore("create_samples") || IsCore("create_reaction") || !IsCore("create_research_plan") {
+	if !IsCore("create_samples") || !IsCore("create_reaction") || !IsCore("create_research_plan") {
 		t.Error("core set")
 	}
 	src := &fake{}
