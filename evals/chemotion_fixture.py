@@ -30,8 +30,21 @@ def locate(root, path, expected_id):
 def tree(root):
     """{path: id} of every collection below the root (own tree, paths without a leading slash).
 
-    chemotion_api's walk() leaves out the collection it is called on, so this recurses on `children`."""
-    return {path: collection.id for path, collection in subtree(root) if path}
+    chemotion_api's walk() leaves out the collection it is called on, so this recurses on `children`.
+    Siblings with the same label keep apart: the oldest (lowest id) has the plain path, a later one
+    `<path> [id N]` (its descendants below that), so a duplicate the agent created is never hidden."""
+    found = {}
+
+    def walk(collection, prefix):
+        for child in sorted(collection.children, key=lambda c: c.id):
+            path = f"{prefix}/{child.label}" if prefix else child.label
+            if path in found:
+                path = f"{path} [id {child.id}]"
+            found[path] = child.id
+            walk(child, path)
+
+    walk(root, "")
+    return found
 
 
 def resolve(root, path, expected_id):

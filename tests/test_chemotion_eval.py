@@ -516,6 +516,10 @@ def test_scope_differences():
     assert out[0] == "task collection 'Eval a' moved or renamed to 'Keep/Eval a'"
     assert d(before, {k: v for k, v in before.items() if not k.startswith("Eval a")}, "/Eval a", 1) == [
         "task collection 'Eval a' was deleted"]
+    # a foreign collection moved into the task collection
+    pulled = {k: v for k, v in before.items() if k != "Keep"}
+    pulled["Eval a/Keep"] = 5
+    assert d(before, pulled, "/Eval a", 1) == ["collection moved into the task collection: 'Keep' -> 'Eval a/Keep'"]
 
 
 def test_scope_violation_fails_the_attempt(tmp_path):
@@ -559,3 +563,13 @@ def test_fixture_tree_and_resolve_find_a_moved_collection():
     assert {p: c.id for p, c in found.items()} == {"": 10, "Child": 11}
     with pytest.raises(ModuleNotFoundError):
         runner.fixture.resolve(root, "/Task", 99)
+
+
+def test_fixture_tree_keeps_same_label_siblings_apart():
+    # the agent created a second "Task" (id 20, with a child) next to the task collection (id 10)
+    root = _Col("", 0, [_Col("Task", 20, [_Col("New", 21)]), _Col("Task", 10, [_Col("Child", 11)])])
+    after = runner.fixture.tree(root)
+    assert after == {"Task": 10, "Task/Child": 11, "Task [id 20]": 20, "Task [id 20]/New": 21}
+    before = {"Task": 10, "Task/Child": 11}
+    assert runner.scope_differences(before, after, "/Task", 10) == [
+        "collection created: 'Task [id 20]'", "collection created: 'Task [id 20]/New'"]

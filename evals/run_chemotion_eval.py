@@ -283,8 +283,12 @@ def scope_differences(before, after, path, identifier):
         else:
             found.append(f"collection created: {p!r}")
     for p, i in sorted(before.items()):
-        if not inside(p) and after.get(p) != i and i not in after_ids:
+        if inside(p) or after.get(p) == i:
+            continue
+        if i not in after_ids:
             found.append(f"collection deleted: {p!r}")
+        elif inside(after_ids[i]):
+            found.append(f"collection moved into the task collection: {p!r} -> {after_ids[i]!r}")
     return found
 
 
