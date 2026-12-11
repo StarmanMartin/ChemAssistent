@@ -233,8 +233,12 @@ func TestStandardExtendedVisibleWithoutTheSetting(t *testing.T) {
 	if IsCore("create_samples") || IsCore("create_reaction") || !IsCore("create_research_plan") {
 		t.Error("core set")
 	}
-	if _, err := Render(context.Background(), &fake{}, cat, "create_samples", nil, false); err != nil {
-		t.Errorf("render of a standard tool: %v", err)
+	src := &fake{}
+	if _, err := Render(context.Background(), src, cat, "create_samples", nil, false); err != nil || !src.lastExtended {
+		t.Errorf("render of a standard tool: %v (extended catalog %v; the kernel refuses it without)", err, src.lastExtended)
+	}
+	if _, err := Render(context.Background(), src, cat, "get_sample", nil, false); err != nil || src.lastExtended {
+		t.Errorf("render of a minimum tool: %v (extended catalog %v)", err, src.lastExtended)
 	}
 	if _, err := Render(context.Background(), &fake{}, cat, "delete_all", nil, false); err == nil {
 		t.Error("render of an extended tool")

@@ -166,7 +166,9 @@ func Render(ctx context.Context, src Source, tools []Tool, name string, args map
 	if !standard(t) && !extended {
 		return "", fmt.Errorf("%s is an extended Chemotion tool; switch on Extended Chemotion tools in the settings", name)
 	}
-	return src.RenderTool(ctx, name, args, extended)
+	// The kernel's catalog renders only its active tools: a StandardExtended tool needs the extended
+	// catalog even when the setting is off (chemotion_api's call() refuses it otherwise).
+	return src.RenderTool(ctx, name, args, extended || isStandardExtended(name))
 }
 
 // Counts returns how many standard (offered without the setting: the minimum tools and
